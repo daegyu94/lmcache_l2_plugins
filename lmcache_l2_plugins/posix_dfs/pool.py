@@ -66,7 +66,8 @@ fault_hook: Optional[Callable[[str], None]] = None
 # fcntl locks belong to the process and are dropped when *any* fd on the file
 # closes, so every lock-relevant file is opened once per process.
 _fd_lock = threading.Lock()
-_fd_table: dict[str, list[int]] = {}
+# path -> [fd, refs, writable, retired read-only fds]
+_fd_table: dict[str, list] = {}
 # Opens and last closes run under a per-path lock, never under _fd_lock: an
 # open or close that hangs on one file must not block every other file. A
 # second fd must never be opened and closed instead, as that drops the locks.
@@ -100,19 +101,43 @@ def fault(point: str) -> None:
         fault_hook(point)
 
 
-def acquire_fd(path: str, direct: bool, create: bool = False) -> int:
-    """Return the process-wide fd for ``path``, opening it on first use."""
+def acquire_fd(
+    path: str, direct: bool, create: bool = False, write: bool = True
+) -> int:
+    """Return the process-wide fd for ``path``, opening it on first use.
+
+    Args:
+        path: File to open.
+        direct: Open with O_DIRECT.
+        create: Create the file if it is missing (only with ``write``).
+        write: Open read-write. A reader passes False: on a DFS that grants
+            per-client capabilities, a write-open file the client never writes
+            still holds write caps, and another client's ``stat`` then waits
+            for this client to return them, which a partitioned client never
+            does. A read-only acquire reuses a read-write fd if the process
+            already has one.
+
+    Returns:
+        The fd; read-write if ``write``.
+    """
     key = os.path.realpath(path)
     with _path_lock(key):
         with _fd_lock:
             slot = _fd_table.get(key)
-            if slot is not None:
+            if slot is not None and (slot[2] or not write):
                 slot[1] += 1
                 return slot[0]
-        flags = os.O_RDWR | (os.O_CREAT if create else 0)
+        flags = (os.O_RDWR if write else os.O_RDONLY) | (os.O_CREAT if create else 0)
         fd = fmt.open_file(path, flags, direct)
         with _fd_lock:
-            _fd_table[key] = [fd, 1]
+            if slot is None:
+                _fd_table[key] = [fd, 1, write, []]
+            else:
+                # Upgrade: the read-only fd stays open until the last release,
+                # as its holders still use it and closing it drops the locks.
+                slot[3].append(slot[0])
+                slot[0], slot[2] = fd, True
+                slot[1] += 1
         return fd
 
 
@@ -126,7 +151,8 @@ def release_fd(path: str) -> None:
             if slot[1]:
                 return
             del _fd_table[key]
-        os.close(slot[0])
+        for fd in [slot[0], *slot[3]]:
+            os.close(fd)
 
 
 def _path_lock(key: str) -> threading.Lock:

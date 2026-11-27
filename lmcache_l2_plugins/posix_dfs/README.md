@@ -55,6 +55,7 @@ lmcache server ... --l2-adapter '{
 | `align_kb` | 4 | extent alignment in KiB: a multiple of 4 that divides `slab_mb` x 1024. A stripe- or block-sized value keeps objects out of each other's stripes, at the cost of padding (a 32 MiB object takes 36 MiB at 4 MiB); not measured. Fixed when the pool is created (another value later fails with `PoolMismatchError`) |
 | `grace_s` | 5 | quarantine before a freed extent is reused |
 | `lease_s` | 90 | the filesystem's lock lease (knfsd: 90 s); keep `lease_s / 2` at most the time the filesystem takes to drop a dead client's lock (NFS server lease, GlusterFS `network.ping-timeout`), so an owner stops writing before its pool can be taken over |
+| `refresh_ms` | 200 | period of the peer refresh tick |
 | `num_workers` | 4 | I/O threads |
 
 Operator settings:
@@ -144,12 +145,71 @@ table above for its cost):
 
 None of these was run on a real cluster.
 
+## How servers share
+
+Each server registers its pool in `<root>/registry` and tails every other
+pool's manifest log (at most 16 peers per tick, at most 32 peers indexed). A
+key found only in a peer pool is a lookup hint; the load reads the peer's file
+directly and validates it. A peer read is accepted only
+if it finished within `0.9 x grace_s` of the start of that peer's last complete
+refresh, so a reader that falls behind (GC, SIGSTOP, a hung mount) gets misses,
+never reused bytes. Peer objects are not counted in this server's usage and
+are never deleted by it.
+
+Each server indexes at most 32 peers, and slots go to live pools. A pool id
+stays registered after its server is gone (registry blocks are never
+removed), and a gone pool keeps its slot, still serving its objects, until a
+pool that is alive needs one: once this reader has seen a peer's `super`
+unchanged for 10 minutes, a pool that is not indexed but whose `super` keeps
+changing takes its slot. A pool that comes back (restart, takeover) is
+indexed again once a slot frees up. With more than 32 live pools, 32 are
+indexed and the rest wait (`peers_not_indexed` counts every pool without a
+slot, `peers_not_indexed_live` those seen alive); shard namespaces beyond
+that. Nothing is deleted: data files of gone pools stay until orphan reclaim
+(PR 4). Prefer stable pool ids to per-pod ones: each id ever used costs 4 KiB
+of registry, read once per server, and delete requests (PR 3) will address
+at most 65,536 ids per namespace.
+
+A peer whose refresh hits an unexpected error (a malformed block, an unknown
+format version, any non-I/O exception) is listed in `peers_failed` and its keys
+are misses until this server restarts, or until the peer, unchanged for 10
+minutes, gives its slot to a waiting live pool and is indexed afresh when it
+next wins one. I/O errors are retried on the next tick.
+Each peer is refreshed on its own thread and the registry is read on
+another, and every peer file and the registry are opened read-only: a peer
+whose files hang (a partitioned owner, a hung mount) is counted in
+`peers_refreshing` and fails closed alone, and a registry read that hangs
+delays only the discovery of new pools. A load already reading such a peer blocks its I/O thread until
+the filesystem returns. A peer load in flight for longer than `refresh_ms` counts
+as stuck: once `num_workers // 2` loads are stuck on one peer (or
+`num_workers - 1` over all peers) further loads from it miss as `busy`, so at
+least one I/O thread stays free once a stall is older than `refresh_ms`. Loads
+that start within `refresh_ms` of a stall are not capped and can take every
+I/O thread (own stores and loads share them) until the filesystem returns. This needs `num_workers >= 2`; with one worker
+a single stuck load blocks every task. Adapter `close()` and process exit wait
+for loads stuck in the filesystem (the I/O threads cannot be interrupted); the
+caps bound how many there are.
+
+On filesystems with per-client locks, tokens or caps (Lustre, GPFS, possibly
+CephFS; none validated), a partitioned reader may hold read grants that an
+owner's write must wait for until that client is evicted. If that takes longer
+than `lease_s / 2`, the owner fences itself, so one unreachable reader can stop
+stores on every pool it was reading. Reads stay correct (they fail closed).
+
 ## Sizing
 
 - **Grace headroom.** Keep `(1 - trigger_watermark) x capacity >= store
   bandwidth x (grace_s + 1 s)`. After an unclean restart all free space is
   quarantined for `grace_s + lease_s` (95 s by default), so stores fail for
   that long.
+- **Grace vs. polling.** `grace_s >= 2 x (ceil(peers / 16) x refresh_ms +
+  p99 tick)`; the default 5 s covers 32 peers at 200 ms. A peer whose
+  `grace_s` is too small for the reader is logged, and its hits fail closed.
+- **Peer index memory** is about 200 bytes per peer object (dict entry, key and
+  numpy row): `200 x sum over peers of (capacity / mean object size)`.
+- **Read load** on the filesystem is about `N x (2 x min(N, 16) + 1)` small reads
+  per `refresh_ms` for N servers; beyond 32 servers, use one namespace per
+  model or rack.
 - **Cold-start replay** reads at most `max(1024, 4 x live blocks)` manifest
   blocks (about 100 bytes plus the key per object).
 

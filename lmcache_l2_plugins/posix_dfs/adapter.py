@@ -52,6 +52,7 @@ except ImportError:  # lmcache < 0.5.9, which the >=0.5.7 pin still allows
 
 # First Party
 from lmcache_l2_plugins.posix_dfs import format as fmt
+from lmcache_l2_plugins.posix_dfs.peers import PeerSet, register_pool
 from lmcache_l2_plugins.posix_dfs.pool import OwnerPool
 
 # One handler for the package; pool.py and peers.py log through children.
@@ -88,6 +89,7 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
         align_kb: int = 4,
         grace_s: float = 5.0,
         lease_s: float = 90.0,
+        refresh_ms: int = 200,
         num_workers: int = 4,
     ) -> None:
         super().__init__()
@@ -99,6 +101,7 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
         self.align_kb = align_kb
         self.grace_s = grace_s
         self.lease_s = lease_s
+        self.refresh_ms = refresh_ms
         self.num_workers = num_workers
 
     @classmethod
@@ -134,6 +137,7 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
             align_kb=align_kb,
             grace_s=_positive(d, "grace_s", 5.0, float),
             lease_s=_positive(d, "lease_s", 90.0, float),
+            refresh_ms=_positive(d, "refresh_ms", 200, int),
             num_workers=_positive(d, "num_workers", 4, int),
         )
 
@@ -153,6 +157,7 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
             "divides slab_mb x 1024; fixed when the pool is created (default 4)\n"
             "- grace_s (float): reuse quarantine in seconds (default 5)\n"
             "- lease_s (float): filesystem lock lease in seconds (default 90)\n"
+            "- refresh_ms (int): peer refresh period (default 200)\n"
             "- num_workers (int): I/O threads (default 4)\n"
             "Set shared: true on the outer plugin entry when several "
             "servers mount the same root."
@@ -206,6 +211,18 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 "posix_dfs uses O_DIRECT and needs l1 align_bytes >= %d, got %d"
                 % (_MIN_L1_ALIGN, l1_memory_desc.align_bytes)
             )
+        try:
+            register_pool(config.root, config.pool_id, self._pool.direct)
+        except BaseException:
+            self._pool.close()
+            raise
+        self._peers = PeerSet(
+            config.root,
+            config.pool_id,
+            config.refresh_ms / 1000,
+            self._pool.direct,
+            max_reads=config.num_workers,
+        )
         super().__init__(max_capacity_bytes=self._pool.capacity_bytes)
         self._tags = MemoryTags(MemorySegment.STORAGE, MemoryResidency.LOCAL)
         self._store_efd = create_event_notifier()
@@ -274,7 +291,8 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         """Look keys up; an own hit is pinned against deletion until unlock.
 
         Lookups touch memory only, so they run inline: a store stuck on a
-        hung mount cannot delay them.
+        hung mount cannot delay them. A key found only in a fresh peer pool
+        is a hint: nothing is pinned, and the load validates it again.
         """
         tid = self._new_task_id()
         self._run_lookup(tid, keys)
@@ -286,7 +304,16 @@ class PosixDfsL2Adapter(L2AdapterInterface):
             return self._completed_lookup.pop(task_id, None)
 
     def submit_unlock(self, keys: list[ObjectKey]) -> None:
-        """Drop the pins taken by lookups; never fails."""
+        """Drop the pins taken by lookups; never fails.
+
+        Pins are counted per key, not per request. The prefetch controller
+        unlocks every key it planned, including peer hits that were never
+        pinned; if this server stored the same key meanwhile, that unlock
+        drops another request's pin. Bytes stay safe (own reads have the
+        same G - delta check as peer reads); only the delete protection of
+        the pin is advisory. Exact tracking needs request ids, which the
+        interface does not carry.
+        """
         for key in keys:
             self._pool.unpin(_hash(key))
 
@@ -299,8 +326,9 @@ class PosixDfsL2Adapter(L2AdapterInterface):
     ) -> L2TaskId:
         """Load into ``objects``; a key loads only if it validates exactly.
 
-        An own key that fails validation is a miss (and is deleted); there
-        is no fallback to another copy.
+        Own keys are read from this pool; others from a fresh peer that
+        lists them. An own key that fails validation is a miss (and is
+        deleted); there is no fallback to another copy.
         """
         return self._submit(self._run_load, keys, objects)
 
@@ -395,7 +423,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
 
     def report_status(self) -> dict:
         """Return health, pool metrics and misses by reason."""
-        status = self._pool.status()
+        status = {**self._pool.status(), **self._peers.status()}
         with self._lock:
             misses = dict(self._misses)
         return {
@@ -414,6 +442,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 return
             self._closed = True
         self._workers.shutdown(wait=True, cancel_futures=True)
+        self._peers.close()
         self._pool.close()
         self._store_efd.close()
         self._lookup_efd.close()
@@ -475,7 +504,10 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         bitmap = Bitmap(len(keys))
         try:
             for i, key in enumerate(keys):
-                if self._pool.lookup(_hash(key), pin=True) is not None:
+                khash = _hash(key)
+                if self._pool.lookup(khash, pin=True) is not None:
+                    bitmap.set(i)
+                elif self._peers.lookup(khash):
                     bitmap.set(i)
         except Exception:
             logger.exception("posix_dfs lookup task %d failed", tid)
@@ -493,16 +525,16 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 khash = _hash(key)
                 t0 = self._pool.clock.monotonic()
                 e = self._pool.lookup(khash)
-                if e is None:
-                    self._miss("absent")
-                    continue
                 dst = memoryview(obj.byte_array).cast("B")
-                reason = self._pool.read(
-                    khash, e, dst, fmt.fmt_fingerprint(obj.metadata), t0
-                )
+                fp = fmt.fmt_fingerprint(obj.metadata)
+                if e is not None:
+                    reason = self._pool.read(khash, e, dst, fp, t0)
+                    if reason is None:
+                        loaded.append(key)
+                else:
+                    reason = self._peers.read(khash, dst, fp)
                 if reason is None:
                     bitmap.set(i)
-                    loaded.append(key)
                 else:
                     self._miss(reason)
         except Exception:
