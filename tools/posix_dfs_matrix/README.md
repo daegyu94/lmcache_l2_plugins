@@ -1,0 +1,56 @@
+# posix_dfs multi-client filesystem matrix
+
+Correctness harness used to test the `posix_dfs` L2 plugin on shared
+filesystems. Four network namespaces on one host act as four clients of one
+filesystem server (knfsd, a one-brick GlusterFS volume or a MicroCeph CephFS);
+one plugin process runs per client. Every accepted read is compared byte for
+byte with content derived from the object name, and destination buffers carry
+guard pages, so `wrong` counts any accepted read with wrong bytes. It measures
+correctness and RPC counts, not throughput: everything runs on one host.
+
+Not part of the plugin; needs root and changes host state (netns, bridge
+`lmcbr0` on 10.77.0.0/24, exports, loop images, mounts).
+
+## Setup
+
+```bash
+cp local.env.example local.env      # then edit: Python, PYTHONPATH, paths
+sudo bash net.sh up                 # netns lmcn1..4, bridge lmcbr0
+sudo bash nfs.sh up                 # knfsd export of a 4 GiB XFS loop image
+sudo bash nfs.sh mount 4.2          # one NFS client per netns at $LMC_MNT/n<i>
+```
+
+`gluster.sh up|mount` and `ceph.sh up|mount` do the same for GlusterFS and
+CephFS (`ceph.sh install <snapdir>` installs MicroCeph from downloaded snaps;
+hold refreshes with `snap refresh --hold microceph`). `nfs.sh up` sets the
+knfsd lease to 30 s before nfsd starts; pass `--lease` to `scen.py` to match
+an already running server.
+
+## Run
+
+```bash
+python3 scen.py --fs nfs42 --counters nfs --scen probe,1,2,3,5,6,7,7b,7c,ops
+python3 mp.py --fs nfs42            # four real `lmcache server` processes
+python3 table.py                     # FS x scenario wrong-byte table
+python3 summarize.py nfs42           # per-scenario details
+sudo bash refusals.sh $LMC_SRV/nfs refusals.jsonl   # mount options the plugin refuses
+```
+
+Scenarios: `probe` filesystem semantics; `1` cross-node hits (4 owners x 64
+objects); `2` join and leave; `3` kill -9 mid-store and takeover; `5` capacity;
+`5b` ENOSPC; `6` reuse race (small owner pool, readers read live and deleted
+names; `--race-g`, `--race-s`); `7` owner partition, takeover, heal; `7b`
+bystander reads while an owner is partitioned; `7c` (NFS only) a second NFS
+mount over one peer's pool directory is cut, so only that peer's files hang;
+`7d` (NFS only) n1's registry file is bind-mounted from a second NFS mount
+that is then cut, so only its registry calls hang; `ops` filesystem RPCs per plugin operation (`--counters nfs|gluster|ceph`).
+Results go to `$LMC_LOGS/<fs>/<scenario>.json`, agent logs next to them.
+
+## Cleanup
+
+```bash
+sudo bash nfs.sh down; sudo bash gluster.sh down; sudo bash net.sh down
+```
+
+`*.sh down` unmounts, unexports, stops and disables the service and deletes
+the loop image. `ceph.sh down` purges the MicroCeph snap.
