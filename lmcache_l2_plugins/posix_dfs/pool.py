@@ -1,0 +1,1137 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The owner side of a posix_dfs pool: allocation, writes, log, recovery, fencing.
+
+One LMCache server owns one pool and is its only writer. An object is written
+once into one extent of one slab, and its PUT record is appended to the
+manifest log only after the data write has returned; a DEL is appended before
+the extent enters the quarantine, and only after the grace period ``G`` does
+the extent go back to the allocator. Readers (``peers.py``) depend on exactly
+that order. Stores and deletes are not synced: what a power loss leaves behind
+fails validation on load (design ``docs/design/posix_dfs/shared-l2.md`` §4.1).
+
+The space allocator is ``extent_allocator.py``, a byte-identical copy of
+``lmcache/v1/distributed/l2_adapters/raw_block/extent_allocator.py`` at LMCache
+PR #6955 head 9def7126e. shortcut: vendored copy of the raw_block extent
+allocator; import it from lmcache once the minimum lmcache pin includes it.
+"""
+
+# Future
+from __future__ import annotations
+
+# Standard
+from dataclasses import replace
+from typing import Any, Callable, Optional
+import errno
+import fcntl
+import heapq
+import logging
+import os
+import re
+import secrets
+import threading
+import time
+
+# Third Party
+import numpy as np
+
+# First Party
+from lmcache_l2_plugins.posix_dfs import format as fmt
+from lmcache_l2_plugins.posix_dfs.extent_allocator import ExtentAllocator
+from lmcache_l2_plugins.posix_dfs.format import (
+    BLOCK,
+    Entry,
+    PoolBusyError,
+    PoolCorruptError,
+    PoolMismatchError,
+    Super,
+)
+
+logger = logging.getLogger(__name__)
+
+LOG_NAME = re.compile(r"log\.(\d+)\.(\d+)")
+# A log is preallocated (written) to this many blocks, or 8x the live set.
+LOG_BLOCKS = 16384
+LOG_FILL_CHUNK = 4 << 20
+# Rotate when the log exceeds max(MIN_ROTATE_BLOCKS, 4 x live blocks) ...
+MIN_ROTATE_BLOCKS = 1024
+# ... or is older than this, which bounds cold replay of a long-lived log.
+ROTATE_AGE_S = 3600.0
+# Errnos after which the owner can no longer trust its lock or its files.
+FENCE_ERRNOS = frozenset({errno.EIO, errno.EBADF, errno.ESTALE, errno.ENOLCK})
+
+# Test seam: called with a crash-point name at each ordering step. Tests set
+# it (in a subprocess) to kill the process or delay it at that point.
+fault_hook: Optional[Callable[[str], None]] = None
+
+# fcntl locks belong to the process and are dropped when *any* fd on the file
+# closes, so every lock-relevant file is opened once per process.
+_fd_lock = threading.Lock()
+_fd_table: dict[str, list[int]] = {}
+# Opens and last closes run under a per-path lock, never under _fd_lock: an
+# open or close that hangs on one file must not block every other file. A
+# second fd must never be opened and closed instead, as that drops the locks.
+_path_locks: dict[str, threading.Lock] = {}
+_owned: set[str] = set()
+
+
+class PoolFencedError(RuntimeError):
+    """The owner stopped writing: superseded, lease stale or I/O error."""
+
+
+class Clock:
+    """Clocks of the pool: monotonic for quarantine, BOOTTIME for leases.
+
+    ``CLOCK_BOOTTIME`` keeps running during suspend, so a resumed owner sees
+    its lease as stale instead of fresh. Tests pass a fake.
+    """
+
+    def monotonic(self) -> float:
+        """Return the monotonic clock in seconds."""
+        return time.monotonic()
+
+    def boottime(self) -> float:
+        """Return CLOCK_BOOTTIME in seconds."""
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def fault(point: str) -> None:
+    """Call ``fault_hook`` at a named crash point, if a test set one."""
+    if fault_hook is not None:
+        fault_hook(point)
+
+
+def acquire_fd(path: str, direct: bool, create: bool = False) -> int:
+    """Return the process-wide fd for ``path``, opening it on first use."""
+    key = os.path.realpath(path)
+    with _path_lock(key):
+        with _fd_lock:
+            slot = _fd_table.get(key)
+            if slot is not None:
+                slot[1] += 1
+                return slot[0]
+        flags = os.O_RDWR | (os.O_CREAT if create else 0)
+        fd = fmt.open_file(path, flags, direct)
+        with _fd_lock:
+            _fd_table[key] = [fd, 1]
+        return fd
+
+
+def release_fd(path: str) -> None:
+    """Drop one reference; the last one closes the fd (and its locks)."""
+    key = os.path.realpath(path)
+    with _path_lock(key):
+        with _fd_lock:
+            slot = _fd_table[key]
+            slot[1] -= 1
+            if slot[1]:
+                return
+            del _fd_table[key]
+        os.close(slot[0])
+
+
+def _path_lock(key: str) -> threading.Lock:
+    with _fd_lock:
+        return _path_locks.setdefault(key, threading.Lock())
+
+
+def _aligned(view: memoryview) -> bool:
+    if view.nbytes == 0:
+        return True
+    return np.frombuffer(view, dtype=np.uint8).ctypes.data % BLOCK == 0
+
+
+def object_bytes(length: int) -> int:
+    """Bytes one I/O moves for an object: header plus payload in whole blocks."""
+    return BLOCK + fmt.round_up(length, BLOCK)
+
+
+def write_object(
+    fd: int, khash: bytes, e: Entry, src: memoryview, direct: bool
+) -> bool:
+    """Write header and payload of ``e`` with one ``pwritev``.
+
+    Only the last partial block goes through a bounce buffer, unless ``src``
+    itself is unaligned for O_DIRECT (no L1 descriptor), when the whole payload
+    is bounced.
+
+    Returns:
+        True when the payload had to be bounced whole.
+    """
+    hdr = fmt.aligned_buffer(BLOCK)
+    hdr[:] = fmt.encode_header(khash, e)
+    prefix = e.length // BLOCK * BLOCK
+    tail = e.length - prefix
+    bounced = direct and not _aligned(src)
+    if bounced:
+        body = fmt.aligned_buffer(fmt.round_up(e.length, BLOCK))
+        body[: e.length] = src
+        iov: list[Any] = [hdr, body]
+    else:
+        iov = [hdr] + ([src[:prefix]] if prefix else [])
+        if tail:
+            pad = fmt.aligned_buffer(BLOCK)
+            pad[:tail] = src[prefix:]
+            iov.append(pad)
+    fmt.pwrite_full(fd, iov, e.off, object_bytes(e.length))
+    return bounced
+
+
+def read_object(
+    fd: int, khash: bytes, e: Entry, dst: memoryview, fmt_fp: int, direct: bool
+) -> Optional[str]:
+    """Read and validate one object into ``dst``.
+
+    Accepts only an exact-length read whose header equals ``e`` field by field
+    and whose seeded payload CRC matches; ``dst`` must be exactly ``e.length``
+    bytes with fingerprint ``fmt_fp``. Bytes outside ``dst`` are never
+    written; on a miss ``dst`` may hold garbage.
+
+    Returns:
+        None on success, else the miss reason: ``length`` or ``fmt`` (the
+        destination does not match), ``short``, ``header``, ``format``,
+        ``generation``, ``crc``, ``einval`` or ``errno``.
+    """
+    if dst.nbytes != e.length:
+        return "length"
+    if fmt_fp != e.fmt_fp:
+        return "fmt"
+    prefix = e.length // BLOCK * BLOCK
+    tail = e.length - prefix
+    hdr = fmt.aligned_buffer(BLOCK)
+    bounce = fmt.aligned_buffer(BLOCK)
+    whole = None
+    if direct and not _aligned(dst):
+        whole = fmt.aligned_buffer(fmt.round_up(e.length, BLOCK))
+        iov: list[Any] = [hdr, whole]
+    else:
+        iov = [hdr] + ([dst[:prefix]] if prefix else []) + ([bounce] if tail else [])
+    try:
+        n = os.preadv(fd, iov, e.off)
+    except OSError as err:
+        return "einval" if err.errno == errno.EINVAL else "errno"
+    if n != object_bytes(e.length):
+        return "short"
+    reason = fmt.header_matches(hdr, khash, e)
+    if reason is not None:
+        return reason
+    if whole is not None:
+        body = memoryview(whole)[: e.length]
+        if fmt.crc32(body, fmt.payload_seed(e.gen, khash)) != e.crc:
+            return "crc"
+        dst[:] = body
+        return None
+    crc = fmt.crc32(dst[:prefix], fmt.payload_seed(e.gen, khash))
+    crc = fmt.crc32(memoryview(bounce)[:tail], crc)
+    if crc != e.crc:
+        return "crc"
+    if tail:
+        dst[prefix:] = memoryview(bounce)[:tail]
+    return None
+
+
+def _log_epoch(name: str) -> int:
+    m = LOG_NAME.fullmatch(name)
+    if m is None:
+        raise PoolCorruptError("bad log name %r" % name)
+    return int(m.group(1))
+
+
+class _Batch:
+    """The written objects of one ``store`` call, waiting for the group append."""
+
+    __slots__ = ("written", "done", "published")
+
+    def __init__(self, written: list[tuple[int, bytes, str, Entry]]) -> None:
+        self.written = written
+        self.done = False  # set under _log_lock by the thread that committed it
+        self.published = False
+
+
+class OwnerPool:
+    """The single writer of one pool.
+
+    Thread safety: every public method may be called from any thread.
+    ``_lock`` guards the index, pins, allocators and quarantine; ``_log_lock``
+    serialises log appends, super writes and rotation, and is always taken
+    before ``_lock``; ``_pending_lock`` guards only the store batches waiting
+    for the next append and is never held with another lock taken inside.
+    """
+
+    def __init__(
+        self,
+        root: str,
+        pool_id: str,
+        capacity_bytes: int,
+        slab_bytes: int,
+        nfiles: int,
+        align_bytes: int,
+        grace_s: float,
+        lease_s: float,
+        clock: Optional[Clock] = None,
+        mountinfo: Optional[str] = None,
+        heartbeat: bool = True,
+    ) -> None:
+        """Open (or create) the pool, recover it and start the heartbeat.
+
+        Args:
+            root: Namespace directory on the shared filesystem.
+            pool_id: This owner's pool name inside ``root``.
+            capacity_bytes: Pool capacity; rounded down to whole slabs.
+            slab_bytes: Slab size; a multiple of ``align_bytes``.
+            nfiles: Number of data files the slabs are spread over.
+            align_bytes: Extent alignment; a multiple of 4 KiB.
+            grace_s: Quarantine before a freed extent is reused (G).
+            lease_s: Lock lease of the filesystem; batches stop at lease/2
+                without a heartbeat, and an unclean takeover waits G + lease.
+            clock: Clock source; tests pass a fake.
+            mountinfo: ``/proc/self/mountinfo`` text; read when None.
+            heartbeat: Start the heartbeat thread (tests drive it by hand).
+
+        Raises:
+            ValueError: The geometry is invalid.
+            MountRefusedError: The filesystem cannot fence a single writer.
+            PoolBusyError: Another owner holds the pool.
+            PoolMismatchError: The pool on disk has another geometry.
+            PoolCorruptError: The directory is not empty but has no valid
+                superblock.
+            OSError: The filesystem refused O_DIRECT or an I/O failed.
+        """
+        if align_bytes % BLOCK or slab_bytes % align_bytes or nfiles < 1:
+            raise ValueError("align_bytes, slab_bytes or nfiles is invalid")
+        self.nslabs = capacity_bytes // slab_bytes
+        if self.nslabs < 1:
+            raise ValueError("capacity must hold at least one slab")
+        self.root = root
+        self.pool_id = pool_id
+        self.dir = os.path.join(root, "pools", pool_id)
+        self.slab_bytes = slab_bytes
+        self.nfiles = nfiles
+        self.align = align_bytes
+        self.max_object_bytes = slab_bytes // 4
+        self.grace_s = grace_s
+        self.lease_s = lease_s
+        self.capacity_bytes = self.nslabs * slab_bytes
+        self.clock = clock or Clock()
+
+        self._lock = threading.Lock()
+        self._log_lock = threading.Lock()
+        # Store batches whose data writes returned, waiting for the next append.
+        self._pending_lock = threading.Lock()
+        self._pending: list[_Batch] = []
+        self._index: dict[bytes, tuple[Entry, str, int]] = {}
+        self._live_rec_bytes = 0
+        self._pins: dict[bytes, int] = {}
+        self._inflight: dict[bytes, Entry] = {}
+        self._quarantine: list[tuple[float, int, int, int]] = []
+        self.quarantined_bytes = 0
+        self.counters = {
+            "alloc_fail_quarantine": 0,
+            "alloc_fail_other": 0,
+            "store_errors": 0,
+            "einval_errors": 0,
+            "bounced_objects": 0,
+            "rotations": 0,
+        }
+        self._unlinks: list[tuple[float, str]] = []
+        self._ctr = 0
+        self._rr = 0
+        self.fenced: Optional[str] = None
+        self._closed = False
+        self._data_fds: list[int] = []
+        self._log_fd = -1
+        self._super_fd = -1
+
+        if mountinfo is None:
+            with open("/proc/self/mountinfo", encoding="utf-8") as f:
+                mountinfo = f.read()
+        mount = fmt.find_mount(os.path.realpath(self.dir), mountinfo)
+        for line in fmt.check_mount(mount):
+            logger.warning("posix_dfs: %s", line)
+        os.makedirs(self.dir, exist_ok=True)
+        real = os.path.realpath(self.dir)
+        with _fd_lock:
+            if real in _owned:
+                raise PoolBusyError("pool %s is already open in this process" % real)
+            _owned.add(real)
+        try:
+            self._open(mount.fstype)
+        except BaseException:
+            self._release()
+            raise
+        self._stop = threading.Event()
+        self._hb_thread: Optional[threading.Thread] = None
+        if heartbeat:
+            self._hb_thread = threading.Thread(
+                target=self._heartbeat_loop, name="posix-dfs-heartbeat", daemon=True
+            )
+            self._hb_thread.start()
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    @property
+    def epoch(self) -> int:
+        """This incarnation's epoch."""
+        return self._sb.epoch
+
+    def store(
+        self, items: list[tuple[bytes, str, memoryview, int]]
+    ) -> tuple[list[tuple[int, Entry]], bool]:
+        """Write a batch of objects, then publish them with one log append.
+
+        Batches whose writes return while another append runs are published
+        together by the next append (group commit): one ``super`` check and
+        one log write for the group.
+
+        Args:
+            items: ``(key_hash, storage_key, payload, fmt_fp)`` per object.
+                Keys already stored or in flight are skipped.
+
+        Returns:
+            ``(stored, ok)``: the published ``(item index, entry)`` pairs and
+            whether every object that was not skipped was published.
+
+        Raises:
+            ValueError: An object exceeds ``max_object_bytes`` or a storage
+                key exceeds ``MAX_KEY_BYTES``; nothing is written.
+            PoolFencedError: The owner may not write.
+        """
+        for _, skey, src, _ in items:
+            if object_bytes(src.nbytes) > self.max_object_bytes:
+                raise ValueError(
+                    "object of %d bytes exceeds max_object_bytes %d"
+                    % (src.nbytes, self.max_object_bytes)
+                )
+            if len(skey.encode()) > fmt.MAX_KEY_BYTES:
+                # Caught here, not in the append, which would fence the pool.
+                raise ValueError("storage key longer than %d bytes" % fmt.MAX_KEY_BYTES)
+        plan: list[tuple[int, bytes, str, memoryview, Entry]] = []
+        ok = True
+        with self._lock:
+            self._check_writable()
+            for i, (khash, skey, src, fp) in enumerate(items):
+                if khash in self._index or khash in self._inflight:
+                    continue
+                need = fmt.round_up(object_bytes(src.nbytes), self.align)
+                place = self._allocate(need)
+                if place is None:
+                    ok = False
+                    break
+                file, off = place
+                gen = self._next_gen()
+                crc = 0  # filled in below, outside the lock
+                e = Entry(gen, 0, src.nbytes, fp, crc, file, off, need)
+                self._inflight[khash] = e
+                plan.append((i, khash, skey, src, e))
+
+        written: list[tuple[int, bytes, str, Entry]] = []
+        for n, (i, khash, skey, src, e) in enumerate(plan):
+            if self.fenced is not None:
+                self._abandon([(k, x) for _, k, _, _, x in plan[n:]])
+                ok = False
+                break
+            e = replace(e, crc=fmt.crc32(src, fmt.payload_seed(e.gen, khash)))
+            try:
+                if write_object(self._data_fds[e.file], khash, e, src, self.direct):
+                    self._count("bounced_objects")
+                written.append((i, khash, skey, e))
+            except OSError as err:
+                logger.exception("posix_dfs: write of %s failed", skey)
+                self._on_io_error(err)
+                ok = False
+                self._abandon([(khash, e)])
+        # Never synced: data not yet visible to a reader is a miss (design §4.1).
+        fault("store.after_data")
+        if not written:
+            return [], ok and not plan
+        batch = _Batch(written)
+        with self._pending_lock:
+            self._pending.append(batch)
+        with self._log_lock:
+            # A leader that took the log lock first may have published us.
+            if not batch.done:
+                self._commit()
+        if not batch.published:
+            return [], False
+        return [(i, e) for i, _, _, e in written], ok and len(written) == len(plan)
+
+    def lookup(self, khash: bytes, pin: bool = False) -> Optional[Entry]:
+        """Return the entry of ``khash`` (pinning it when ``pin``), or None."""
+        with self._lock:
+            if self.fenced is not None:
+                return None
+            hit = self._index.get(khash)
+            if hit is None:
+                return None
+            if pin:
+                self._pins[khash] = self._pins.get(khash, 0) + 1
+            return hit[0]
+
+    def unpin(self, khash: bytes) -> None:
+        """Drop one pin of ``khash``; unknown keys are ignored."""
+        with self._lock:
+            n = self._pins.get(khash, 0) - 1
+            if n > 0:
+                self._pins[khash] = n
+            else:
+                self._pins.pop(khash, None)
+
+    def read(
+        self, khash: bytes, e: Entry, dst: memoryview, fmt_fp: int, t_resolve: float
+    ) -> Optional[str]:
+        """Validated read of an own object resolved at monotonic ``t_resolve``.
+
+        A read that finishes ``G - delta`` or later after the entry was
+        resolved is refused, as for peers: the extent may have been freed and
+        reused meanwhile. An object that fails validation is deleted.
+
+        Returns:
+            None on success, else the miss reason (see ``read_object``;
+            ``stale`` for the time check).
+        """
+        reason = read_object(self._data_fds[e.file], khash, e, dst, fmt_fp, self.direct)
+        fault("load.after_read")
+        if reason is None and self.clock.monotonic() - t_resolve >= 0.9 * self.grace_s:
+            reason = "stale"
+        if reason == "einval":
+            self._count("einval_errors")
+        if reason in ("short", "header", "format", "generation", "crc"):
+            logger.warning("posix_dfs: own object failed validation: %s", reason)
+            with self._lock:
+                same = self._index.get(khash, (None,))[0] == e
+            if same:
+                self.delete([khash], force=True)
+        return reason
+
+    def delete(
+        self, khashes: list[bytes], force: bool = False
+    ) -> list[tuple[bytes, Entry, str]]:
+        """Delete objects: drop them from the index, append DEL, quarantine.
+
+        Args:
+            khashes: Keys to delete; unknown keys are ignored.
+            force: Delete pinned keys too (self-heal of a corrupt object).
+
+        Returns:
+            ``(key_hash, entry, storage_key)`` of each key removed.
+        """
+        with self._log_lock:
+            with self._lock:
+                try:
+                    self._check_writable()
+                except PoolFencedError:
+                    return []
+                gone = []
+                for k in khashes:
+                    if k in self._index and (force or k not in self._pins):
+                        e, skey, rec = self._index.pop(k)
+                        self._live_rec_bytes -= rec
+                        gone.append((k, e, skey))
+            if not gone:
+                return []
+            try:
+                self._check_super()
+                self._append([fmt.encode_del(e.gen, k) for k, e, _ in gone])
+            except PoolFencedError:
+                # Maybe landed: the extents stay allocated until a restart.
+                logger.exception("posix_dfs: DEL append failed")
+                return gone
+            deadline = self.clock.monotonic() + self.grace_s
+            with self._lock:
+                for _, e, _ in gone:
+                    self._quarantine_push(deadline, e.file, e.off, e.alloc)
+            self._maybe_rotate()
+        return gone
+
+    def live(self) -> list[tuple[bytes, str, Entry]]:
+        """Return ``(key_hash, storage_key, entry)`` of own objects, oldest first."""
+        with self._lock:
+            items = [(k, s, e) for k, (e, s, _) in self._index.items()]
+        return sorted(items, key=lambda t: t[2].gen)
+
+    def rotate(self) -> None:
+        """Rotate the manifest log now (normally triggered by its size or age)."""
+        with self._log_lock:
+            self._rotate()
+
+    def heartbeat(self) -> None:
+        """Check the superblock through the locked fd and bump the heartbeat.
+
+        A higher epoch, a foreign boot nonce or an I/O error self-fences. A
+        lower epoch (a zombie's late write) is overwritten. Also releases due
+        log unlinks.
+        """
+        with self._log_lock:
+            if self.fenced is not None or self._closed:
+                return
+            t0 = self.clock.boottime()  # the lease counts from before the I/O
+            try:
+                seen = self._check_super()
+                self._write_super(
+                    replace(
+                        self._sb,
+                        seq=max(self._sb.seq, seen.seq if seen else 0) + 1,
+                        heartbeat_ctr=self._sb.heartbeat_ctr + 1,
+                    )
+                )
+            except PoolFencedError:
+                return
+            self._last_hb = t0
+            now = self.clock.monotonic()
+            due = [p for t, p in self._unlinks if t <= now]
+            self._unlinks = [(t, p) for t, p in self._unlinks if t > now]
+        for path in due:
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logger.exception("posix_dfs: cannot unlink old log %s", path)
+
+    def extents(self) -> dict[str, list[tuple[int, int, int]]]:
+        """Return every extent by state, ``(file, offset, length)`` each.
+
+        States: ``live``, ``inflight``, ``quarantined``, ``free``. Together
+        they partition every slab exactly once.
+        """
+        with self._lock:
+            self._drain_quarantine()
+            out: dict[str, list[tuple[int, int, int]]] = {
+                "live": [(e.file, e.off, e.alloc) for e, _, _ in self._index.values()],
+                "inflight": [(e.file, e.off, e.alloc) for e in self._inflight.values()],
+                "quarantined": [(f, o, n) for _, f, o, n in self._quarantine],
+                "free": [],
+            }
+            for slab, alloc in enumerate(self._allocs):
+                file = slab % self.nfiles
+                out["free"] += [(file, o, n) for o, n in alloc.free_extents()]
+            return out
+
+    def status(self) -> dict:
+        """Return owner metrics for ``report_status``."""
+        with self._lock:
+            self._drain_quarantine()
+            return {
+                "pool_id": self.pool_id,
+                "epoch": self._sb.epoch,
+                "fenced": self.fenced,
+                "direct_io": self.direct,
+                "log_sync": self.sync_log,
+                "capacity_bytes": self.capacity_bytes,
+                "free_bytes": sum(a.free_bytes for a in self._allocs),
+                "quarantined_bytes": self.quarantined_bytes,
+                "log_name": self._sb.log_name,
+                "heartbeat_age_s": self.clock.boottime() - self._last_hb,
+                **self.counters,
+            }
+
+    def close(self) -> None:
+        """Stop the heartbeat, sync data and log, mark a clean close, release.
+
+        ``clean_close`` is written only after the data files and the log are
+        synced, so a clean restart keeps every published object.
+        """
+        if self._closed:
+            return
+        self._stop.set()
+        if self._hb_thread is not None:
+            self._hb_thread.join()
+        with self._log_lock:
+            self._closed = True
+            if self.fenced is None:
+                try:
+                    self._check_writable(closing=True)
+                    for fd in self._data_fds + [self._log_fd]:
+                        os.fdatasync(fd)
+                    self._check_super()
+                    self._write_super(
+                        replace(self._sb, seq=self._sb.seq + 1, clean_close=True)
+                    )
+                except (OSError, PoolFencedError):
+                    logger.exception("posix_dfs: clean close not recorded")
+        self._release()
+
+    # ------------------------------------------------------------------
+    # Startup and recovery
+    # ------------------------------------------------------------------
+
+    def _open(self, fstype: str) -> None:
+        super_path = os.path.join(self.dir, "super")
+        self.direct = self._probe(super_path, fstype)
+        # Syncs log appends only; data is never synced before a PUT (§4.1).
+        self.sync_log = fstype not in fmt.UNSYNCED_LOG_FSTYPES
+        self._super_fd = acquire_fd(super_path, self.direct, create=True)
+        try:
+            fcntl.lockf(self._super_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as err:
+            if err.errno in (errno.EAGAIN, errno.EACCES):
+                raise PoolBusyError(
+                    "pool %s is owned by another process" % self.dir
+                ) from err
+            raise
+        prev = fmt.read_super(self._super_fd)
+        names = [n for n in os.listdir(self.dir) if LOG_NAME.fullmatch(n)]
+        if prev is None:
+            if names or any(n.startswith("data.") for n in os.listdir(self.dir)):
+                raise PoolCorruptError(
+                    "%s has pool files but no valid superblock; refusing to "
+                    "reformat it" % self.dir
+                )
+        else:
+            want = (fmt.FORMAT_VERSION, self.align, self.slab_bytes, self.nfiles)
+            got = (prev.version, prev.align_bytes, prev.slab_bytes, prev.nfiles)
+            if got != want:
+                raise PoolMismatchError(
+                    "%s: on disk (version, align_bytes, slab_bytes, nfiles) = %s, "
+                    "configured %s" % (self.dir, got, want)
+                )
+        live, max_gen = self._replay(prev)
+        epoch = (
+            max(
+                [prev.epoch if prev else 0, max_gen >> 32]
+                + [_log_epoch(n) for n in names]
+            )
+            + 1
+        )
+        self._sb = Super(
+            align_bytes=self.align,
+            slab_bytes=self.slab_bytes,
+            nfiles=self.nfiles,
+            epoch=epoch,
+            boot_nonce=secrets.randbits(64),
+            seq=(prev.seq if prev else 0) + 1,
+            heartbeat_ctr=0,
+            grace_ms=int(self.grace_s * 1000),
+            clean_close=False,
+            log_name=prev.log_name if prev else "",
+        )
+        # The new epoch is durable before any data write of this incarnation.
+        fmt.write_super(self._super_fd, self._sb)
+        self._last_hb = self.clock.boottime()
+        fault("start.epoch_written")
+        # Data files appear only once a valid super exists, so a crash before
+        # this point leaves a directory that still opens as a new pool.
+        files_bytes = -(-self.nslabs // self.nfiles) * self.slab_bytes
+        for k in range(self.nfiles):
+            path = os.path.join(self.dir, "data.%d" % k)
+            fd = fmt.open_file(path, os.O_RDWR | os.O_CREAT, self.direct)
+            self._data_fds.append(fd)
+            if os.fstat(fd).st_size < files_bytes:
+                os.ftruncate(fd, files_bytes)
+        blksize = os.fstat(self._data_fds[0]).st_blksize
+        if fstype in fmt.BLKSIZE_FSTYPES and blksize > self.align:
+            logger.warning(
+                "posix_dfs: %s reports st_blksize %d > align_bytes %d: neighbouring "
+                "objects share filesystem blocks or stripes (align_kb = %d would "
+                "avoid it at the cost of padding; unmeasured)",
+                self.dir,
+                blksize,
+                self.align,
+                blksize >> 10,
+            )
+
+        self._log_epoch = epoch
+        self._log_n = -1
+        self._log_born = self.clock.monotonic()
+        with self._lock:
+            for khash, (e, skey) in live.items():
+                rec = len(fmt.encode_put(khash, e, skey))
+                self._index[khash] = (e, skey, rec)
+                self._live_rec_bytes += rec
+        self._rotate()  # compacted log, then super naming it
+        # Readers can see silently dropped entries are gone only from here on.
+        t0 = self.clock.monotonic()
+        hold = (
+            self.grace_s
+            if prev is None or prev.clean_close
+            else self.grace_s + self.lease_s
+        )
+        self._build_allocators(prev is not None, t0 + hold)
+        current = self._sb.log_name
+        self._unlinks = [
+            (t0 + self.grace_s, os.path.join(self.dir, n))
+            for n in os.listdir(self.dir)
+            if LOG_NAME.fullmatch(n) and n != current
+        ]
+        logger.info(
+            "posix_dfs: pool %s epoch %d recovered %d objects (%s close, "
+            "O_DIRECT=%s, %d slabs)",
+            self.pool_id,
+            epoch,
+            len(self._index),
+            "no previous"
+            if prev is None
+            else ("clean" if prev.clean_close else "unclean"),
+            self.direct,
+            self.nslabs,
+        )
+
+    def _probe(self, super_path: str, fstype: str) -> bool:
+        """Return whether O_DIRECT works here; refuse buffered I/O off tmpfs."""
+        try:
+            fd = fmt.open_file(super_path, os.O_RDWR | os.O_CREAT, True)
+            try:
+                fmt.probe_direct(fd, 2 * BLOCK)
+            finally:
+                os.close(fd)
+            return True
+        except OSError as err:
+            if err.errno != errno.EINVAL:
+                raise
+            if fstype in fmt.BUFFERED_OK_FSTYPES:
+                return False
+            raise OSError(
+                errno.EINVAL,
+                "posix_dfs: %s (%s) refuses O_DIRECT; buffered I/O is allowed only "
+                "on tmpfs and ramfs" % (self.dir, fstype),
+            ) from err
+
+    def _replay(
+        self, prev: Optional[Super]
+    ) -> tuple[dict[bytes, tuple[Entry, str]], int]:
+        """Rebuild the live set from the log named by ``prev``.
+
+        A DEL cancels the PUT with the same gen; overlapping extents keep the
+        higher gen; extents outside the configured slabs are dropped. Object
+        headers are not read: loads verify them.
+        """
+        live: dict[bytes, tuple[Entry, str]] = {}
+        max_gen = 0
+        if prev is None or not prev.log_name:
+            return live, max_gen
+        fd = fmt.open_file(
+            os.path.join(self.dir, prev.log_name), os.O_RDONLY, self.direct
+        )
+        try:
+            recs, _, _ = fmt.read_log(fd, _log_epoch(prev.log_name), 0, 1 << 40)
+        finally:
+            os.close(fd)
+        for rec in recs:
+            if rec[0] == "put":
+                _, khash, e, skey = rec
+                live[khash] = (e, skey)
+                max_gen = max(max_gen, e.gen)
+            else:
+                _, khash, gen = rec
+                if khash in live and live[khash][0].gen == gen:
+                    del live[khash]
+        by_file: dict[int, list[tuple[int, int, int, bytes]]] = {}
+        for khash, (e, _) in list(live.items()):
+            slab = self._slab_of(e.file, e.off)
+            inside = (
+                e.file < self.nfiles
+                and slab < self.nslabs
+                and self._slab_of(e.file, e.off + e.alloc - 1) == slab
+                and e.off % self.align == 0
+                and e.alloc % self.align == 0
+            )
+            if inside:
+                by_file.setdefault(e.file, []).append(
+                    (e.off, e.off + e.alloc, e.gen, khash)
+                )
+            else:
+                del live[khash]
+        # Live extents never overlap unless the log is damaged; keep the newer.
+        # Sorted by offset, only the last kept extent can overlap the next one.
+        for exts in by_file.values():
+            exts.sort()
+            last = exts[0]
+            for x in exts[1:]:
+                if x[0] < last[1]:
+                    loser, last = (last, x) if x[2] > last[2] else (x, last)
+                    del live[loser[3]]
+                else:
+                    last = x
+        return live, max_gen
+
+    def _build_allocators(self, takeover: bool, deadline: float) -> None:
+        """One allocator per slab; after a takeover all free space is quarantined."""
+        used: dict[int, list[tuple[int, int]]] = {}
+        for e, _, _ in self._index.values():
+            used.setdefault(self._slab_of(e.file, e.off), []).append((e.off, e.alloc))
+        self._allocs: list[ExtentAllocator] = []
+        with self._lock:
+            for slab in range(self.nslabs):
+                base = (slab // self.nfiles) * self.slab_bytes
+                alloc = ExtentAllocator(
+                    base, self.slab_bytes, self.align, used.get(slab, ())
+                )
+                if takeover:
+                    for off, n in alloc.free_extents():
+                        alloc.remove_free_range(off, n)
+                        self._quarantine_push(deadline, slab % self.nfiles, off, n)
+                self._allocs.append(alloc)
+
+    # ------------------------------------------------------------------
+    # Internals
+    # ------------------------------------------------------------------
+
+    def _slab_of(self, file: int, off: int) -> int:
+        return (off // self.slab_bytes) * self.nfiles + file
+
+    def _next_gen(self) -> int:
+        self._ctr += 1
+        return self._sb.epoch << 32 | self._ctr
+
+    def _check_writable(self, closing: bool = False) -> None:
+        if self._closed and not closing:
+            raise PoolFencedError("pool is closed")
+        if self.fenced is not None:
+            raise PoolFencedError(self.fenced)
+        if self.clock.boottime() - self._last_hb >= self.lease_s / 2:
+            raise PoolFencedError("no successful heartbeat within lease_s/2")
+
+    def _allocate(self, need: int) -> Optional[tuple[int, int]]:
+        """Pick a file round-robin, then the fullest slab of it that fits."""
+        self._drain_quarantine()
+        start = self._rr
+        self._rr = (self._rr + 1) % self.nfiles
+        for i in range(self.nfiles):
+            file = (start + i) % self.nfiles
+            fits = [
+                (a.free_bytes, slab)
+                for slab in range(file, self.nslabs, self.nfiles)
+                if (a := self._allocs[slab]).largest_free_extent >= need
+            ]
+            if fits:
+                slab = min(fits)[1]
+                off = self._allocs[slab].allocate(need)
+                assert off is not None
+                return file, off
+        key = (
+            "alloc_fail_quarantine"
+            if self.quarantined_bytes >= need
+            else "alloc_fail_other"
+        )
+        self.counters[key] += 1
+        return None
+
+    def _quarantine_push(self, deadline: float, file: int, off: int, n: int) -> None:
+        heapq.heappush(self._quarantine, (deadline, file, off, n))
+        self.quarantined_bytes += n
+
+    def _drain_quarantine(self) -> None:
+        now = self.clock.monotonic()
+        while self._quarantine and self._quarantine[0][0] <= now:
+            _, file, off, n = heapq.heappop(self._quarantine)
+            self._allocs[self._slab_of(file, off)].free(off, n)
+            self.quarantined_bytes -= n
+
+    def _abandon(self, items: list[tuple[bytes, Entry]]) -> None:
+        """Quarantine extents whose write may have partly landed."""
+        deadline = self.clock.monotonic() + self.grace_s
+        with self._lock:
+            for khash, e in items:
+                self._inflight.pop(khash, None)
+                self._quarantine_push(deadline, e.file, e.off, e.alloc)
+            self.counters["store_errors"] += len(items)
+
+    def _count(self, name: str) -> None:
+        with self._lock:
+            self.counters[name] += 1
+
+    def _on_io_error(self, err: OSError) -> None:
+        if err.errno == errno.EINVAL:
+            self._count("einval_errors")
+        if err.errno in FENCE_ERRNOS:
+            self._fence("I/O error: %s" % err)
+
+    def _fence(self, why: str) -> None:
+        # The fds stay open until close(): closing them under in-flight I/O
+        # could let a reused fd number receive another file's writes.
+        if self.fenced is None:
+            self.fenced = why
+            logger.error("posix_dfs: pool %s fenced: %s", self.pool_id, why)
+
+    def _check_super(self) -> Optional[Super]:
+        """Fence on a newer incarnation; return the copy that was read."""
+        if self.fenced is not None:
+            raise PoolFencedError(self.fenced)
+        try:
+            seen = fmt.read_super(self._super_fd)
+        except OSError as err:
+            self._fence("super read failed: %s" % err)
+            raise PoolFencedError(self.fenced) from err
+        if seen is not None and (
+            seen.epoch > self._sb.epoch
+            or (seen.epoch == self._sb.epoch and seen.boot_nonce != self._sb.boot_nonce)
+        ):
+            self._fence("superseded by epoch %d" % seen.epoch)
+            raise PoolFencedError(self.fenced)
+        if seen is not None and seen.epoch < self._sb.epoch:
+            logger.warning(
+                "posix_dfs: super of %s had lower epoch %d; rewriting",
+                self.pool_id,
+                seen.epoch,
+            )
+        return seen
+
+    def _write_super(self, sb: Super) -> None:
+        """Write ``sb`` and adopt it only once it is durable.
+
+        A failed write fences: the block may or may not have landed, so the
+        owner no longer knows which log readers follow.
+        """
+        try:
+            fmt.write_super(self._super_fd, sb)
+        except OSError as err:
+            self._fence("super write failed: %s" % err)
+            raise PoolFencedError(self.fenced) from err
+        self._sb = sb
+
+    def _append(self, recs: list[bytes]) -> None:
+        """Append records as fresh sealed blocks; synced only if ``sync_log``.
+
+        Any failure fences: the blocks may have landed, and reusing their
+        block numbers would hide them from readers that already applied
+        them, or leave abandoned PUTs valid behind a shorter rewrite.
+        """
+        try:
+            data = fmt.pack_blocks(recs, self._log_epoch, self._log_next)
+            if self._log_next + len(data) // BLOCK > self._log_cap:
+                self._rotate()
+                data = fmt.pack_blocks(recs, self._log_epoch, self._log_next)
+            buf = fmt.aligned_buffer(len(data))
+            buf[:] = data
+            fmt.pwrite_full(self._log_fd, [buf], self._log_next * BLOCK, len(data))
+            if self.sync_log:
+                os.fdatasync(self._log_fd)
+        except Exception as err:
+            self._fence("log append failed: %r" % err)
+            raise PoolFencedError(self.fenced) from err
+        self._log_next += len(data) // BLOCK
+
+    def _commit(self) -> None:
+        """Publish every waiting store batch with one super check and one append.
+
+        Caller holds ``_log_lock``. Every batch taken is marked done before the
+        lock is released: published, or abandoned when the writability or
+        super check or the append fails (design §4, group commit). A failure
+        after the append started fences, as the PUTs may have landed.
+        """
+        with self._pending_lock:
+            group, self._pending = self._pending, []
+        appended = False
+        try:
+            recs = [
+                [fmt.encode_put(k, e, s) for _, k, s, e in b.written] for b in group
+            ]
+            self._check_writable()
+            self._check_super()
+            appended = True  # from here the PUTs may have landed
+            self._append([r for rs in recs for r in rs])
+            fault("store.after_put")
+            with self._lock:
+                for b, rs in zip(group, recs, strict=True):
+                    for (_, khash, skey, e), rec in zip(b.written, rs, strict=True):
+                        del self._inflight[khash]
+                        self._index[khash] = (e, skey, len(rec))
+                        self._live_rec_bytes += len(rec)
+                    b.published = True
+        except PoolFencedError:
+            logger.exception("posix_dfs: PUT publish refused or failed")
+        finally:
+            if appended and not all(b.published for b in group):
+                # Landed PUTs name these extents: no write may reuse them.
+                self._fence("publish failed after the PUT append")
+            for b in group:
+                if not b.published:
+                    self._abandon([(k, e) for _, k, _, e in b.written])
+                b.done = True
+        if all(b.published for b in group):
+            self._maybe_rotate()
+
+    def _maybe_rotate(self) -> None:
+        live_blocks = -(-self._live_rec_bytes // (BLOCK - 64))
+        too_long = self._log_next > max(MIN_ROTATE_BLOCKS, 4 * live_blocks)
+        too_old = self.clock.monotonic() - self._log_born > ROTATE_AGE_S
+        if too_long or too_old:
+            try:
+                self._rotate()
+            except (OSError, PoolFencedError):
+                logger.exception("posix_dfs: log rotation failed")
+
+    def _rotate(self) -> None:
+        """Write a compacted log of the live set and switch ``super`` to it.
+
+        Caller holds ``_log_lock`` (or is the constructor). No record is
+        appended to the new log before the ``super`` write naming it.
+        """
+        live = self.live()  # copies under _lock, sorts outside it
+        recs = [fmt.encode_put(k, e, s) for k, s, e in live]
+        data = fmt.pack_blocks(recs, self._log_epoch, 0)
+        cap = max(LOG_BLOCKS, 8 * (len(data) // BLOCK))
+        n = self._log_n + 1
+        while True:
+            name = "log.%d.%d" % (self._log_epoch, n)
+            try:
+                fd = fmt.open_file(
+                    os.path.join(self.dir, name),
+                    os.O_RDWR | os.O_CREAT | os.O_EXCL,
+                    self.direct,
+                )
+                break
+            except FileExistsError:
+                n += 1
+        try:
+            # Written, not ftruncate'd: appends then overwrite allocated blocks,
+            # so a full filesystem or quota fails stores, not the log append
+            # (which fences). 0xFF, not zeros, so zero-detecting storage keeps
+            # the blocks; they fail the block CRC like a hole. shortcut: no
+            # guarantee on copy-on-write or deduplicating backends.
+            fill = fmt.aligned_buffer(LOG_FILL_CHUNK)
+            fill[:] = b"\xff" * LOG_FILL_CHUNK
+            view = memoryview(fill)
+            for off in range(len(data), cap * BLOCK, LOG_FILL_CHUNK):
+                n = min(LOG_FILL_CHUNK, cap * BLOCK - off)
+                fmt.pwrite_full(fd, [view[:n]], off, n)
+            if data:
+                buf = fmt.aligned_buffer(len(data))
+                buf[:] = data
+                fmt.pwrite_full(fd, [buf], 0, len(data))
+            os.fdatasync(fd)
+            fault("rotate.log_written")  # also fires for the compacted log at start
+            if self._log_fd >= 0:  # online, not the start-up compaction
+                self._check_writable()
+                self._check_super()
+            self._write_super(replace(self._sb, seq=self._sb.seq + 1, log_name=name))
+        except BaseException:
+            os.close(fd)
+            raise
+        fault("rotate.super_switched")
+        old = self._log_fd
+        old_name = self._log_path_name if old >= 0 else None
+        self._log_fd, self._log_path_name, self._log_n = fd, name, n
+        self._log_next = len(data) // BLOCK
+        self._log_cap = cap
+        self._log_born = self.clock.monotonic()
+        if old >= 0:
+            os.close(old)
+            self.counters["rotations"] += 1
+            self._unlinks.append(
+                (
+                    self.clock.monotonic() + self.grace_s,
+                    os.path.join(self.dir, old_name),
+                )
+            )
+
+    def _heartbeat_loop(self) -> None:
+        while not self._stop.wait(self.lease_s / 6):
+            try:
+                self.heartbeat()
+            except Exception:
+                logger.exception("posix_dfs: heartbeat failed")
+
+    def _release(self) -> None:
+        for fd in self._data_fds:
+            os.close(fd)
+        self._data_fds = []
+        if self._log_fd >= 0:
+            os.close(self._log_fd)
+            self._log_fd = -1
+        if self._super_fd >= 0:
+            release_fd(os.path.join(self.dir, "super"))  # drops the lock: last
+            self._super_fd = -1
+        with _fd_lock:
+            _owned.discard(os.path.realpath(self.dir))

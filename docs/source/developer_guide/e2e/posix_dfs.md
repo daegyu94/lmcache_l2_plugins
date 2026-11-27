@@ -1,0 +1,28 @@
+# posix_dfs server e2e
+
+The backend is a namespace directory: `service.sh start` creates one under
+`$TMPDIR` and exports it as `POSIX_DFS_ROOT`; `stop` removes it. No service,
+container or privilege is needed. Each test uses a fresh subdirectory.
+
+## Run
+
+After preparing the Python environment described in [the shared guide](index.md),
+run from the repository root:
+
+```bash
+export E2E_ARTIFACTS="$PWD/e2e-artifacts"
+bash .github/e2e/posix_dfs/service.sh start
+source "$E2E_ARTIFACTS/backend.env"
+bash .github/e2e/common_scripts/run.sh .github/e2e/posix_dfs
+bash .github/e2e/posix_dfs/service.sh logs
+bash .github/e2e/posix_dfs/service.sh stop
+```
+
+To test a real shared filesystem, skip `start` and set `POSIX_DFS_ROOT` to a
+directory on it (the startup mount check then applies).
+
+## Case
+
+`test_server_roundtrip` runs the shared store, clear-L1 and retrieve case on
+one server. The `exists` probe replays the pool's manifest from disk,
+independently of LMCache's L1.
