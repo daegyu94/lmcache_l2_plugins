@@ -726,9 +726,13 @@ class PeerSet:
         path = os.path.join(peer.dir, "data.%d" % file)
         new = fmt.open_file(path, os.O_RDONLY)
         with peer.lock:
-            fd = peer.data_fds.setdefault(file, new)
-        if fd != new:
+            # close() sets _stop before it drops this peer's fds under the lock.
+            closed = self._stop.is_set()
+            fd = new if closed else peer.data_fds.setdefault(file, new)
+        if closed or fd != new:
             os.close(new)
+        if closed:
+            raise OSError(errno.EBADF, "peer set is closed")
         return fd
 
     def _fail(self, peer: _Peer, why: str) -> None:

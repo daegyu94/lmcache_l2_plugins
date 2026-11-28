@@ -30,7 +30,7 @@ an already running server.
 ## Run
 
 ```bash
-python3 scen.py --fs nfs42 --counters nfs --scen probe,1,2,3,5,6,7,7b,7c,ops
+python3 scen.py --fs nfs42 --counters nfs --scen probe,1,2,3,5,6,6f,7,7b,7c,ops
 python3 mp.py --fs nfs42            # four real `lmcache server` processes
 python3 table.py                     # FS x scenario wrong-byte table
 python3 summarize.py nfs42           # per-scenario details
@@ -38,10 +38,14 @@ sudo bash refusals.sh $LMC_SRV/nfs refusals.jsonl   # mount options the plugin r
 ```
 
 Scenarios: `probe` filesystem semantics; `1` cross-client hits (4 owners x 64
-objects); `2` join and leave; `3` kill -9 mid-store and takeover; `5` capacity;
+objects); `2` join and leave; `3` kill -9 mid-store and takeover
+(`takeover_wait_ok` needs the new owner recovering right after its open and
+waiting lease/2 + 0.1 G + 1 s); `5` capacity;
 `5b` ENOSPC; `6` reuse race (small owner pool, readers read live and deleted
-names; `--race-g`, `--race-s`); `6f` fault-injected reuse race: G undersized
-(`--fault-g`, default 0.01 s) and the readers' freshness check bypassed with a
+names; `--race-g`, `--race-s`; each race runs with `lease_s` =
+min(`--lease`, 50 G), as the pool refuses `lease_s / 60 >= 0.9 G`, and fails
+unless every open succeeded, some read validated and the owner never fenced); `6f` fault-injected reuse race: G undersized
+(`--fault-g`, default 0.05 s; at 0.01 s the 0.5 s lease fenced the owner) and the readers' freshness check bypassed with a
 frozen BOOTTIME clock, run once with the filesystem's write order and once with
 the owner's data blocks written last first, so only header and CRC checks
 remain (results list `rejects` by reason: crc, header, generation, short,
@@ -59,4 +63,5 @@ sudo bash nfs.sh down; sudo bash gluster.sh down; sudo bash net.sh down
 ```
 
 `*.sh down` unmounts, unexports, stops and disables the service and deletes
-the loop image. `ceph.sh down` purges the MicroCeph snap.
+the loop image; `nfs.sh down` instead restores nfs-server to the state it had
+before the first `nfs.sh up`. `ceph.sh down` purges the MicroCeph snap.

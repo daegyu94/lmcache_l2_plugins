@@ -2,6 +2,7 @@
 """Print the FS x scenario table of wrong-byte counts (matrix_logs/<fs>/*.json)."""
 
 # Standard
+import glob
 import json
 import os
 
@@ -16,13 +17,12 @@ SCEN = [
     ("s3_kill9", "3"),
     ("s5_capacity", "5"),
     ("s5b_enospc", "5b"),
-    ("s6_race_g0.1", "6 G=0.1"),
-    ("s6_race_g1.0", "6 G=1"),
-    ("s6f_fault_g0.01", "6f fault G=0.01"),
-    ("s6f_fault_g0.01_reorder", "6f fault G=0.01 reordered"),
+    ("s6_race_g*", "6"),
+    ("s6f_fault_g*", "6f fault"),
     ("s7_partition", "7"),
     ("s7b_partition_bystander", "7b"),
     ("s7c_blocked_peer_path", "7c"),
+    ("s7d_blocked_registry", "7d"),
     ("mp", "MP"),
     ("ops", "ops"),
 ]
@@ -35,13 +35,36 @@ def cell(path: str) -> str:
     if d.get("driver_exc"):
         return "harness error"
     w = d.get("wrong")
-    return "ok" if w is None else str(w)
+    c = "ok" if w is None else str(w)
+    if d.get("passed") is False or d.get("takeover_wait_ok") is False:
+        c = "FAIL (wrong %s)" % c
+    if "lease_s" in d:  # races: the lease each ran with
+        c += " (lease %g s)" % d["lease_s"]
+    return c
+
+
+def rows() -> list[tuple[str, str]]:
+    """SCEN with each race pattern expanded to the G values found on disk."""
+    out = []
+    for name, label in SCEN:
+        if not name.endswith("*"):
+            out.append((name, label))
+            continue
+        found = {
+            os.path.basename(p)[: -len(".json")]
+            for p in glob.glob(os.path.join(LOGS, "*", name + ".json"))
+        }
+        for n in sorted(found):
+            g = n[len(name) - 1 :]
+            more = " reordered" if g.endswith("_reorder") else ""
+            out.append((n, "%s G=%s%s" % (label, g.removesuffix("_reorder"), more)))
+    return out
 
 
 def main() -> None:
     print("| scenario | " + " | ".join(FS) + " |")
     print("|---" * (len(FS) + 1) + "|")
-    for name, label in SCEN:
+    for name, label in rows():
         row = []
         for fs in FS:
             c = cell(os.path.join(LOGS, fs, name + ".json"))

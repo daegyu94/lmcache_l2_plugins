@@ -1,8 +1,8 @@
 # posix_dfs
 
 A persistent L2 tier on a POSIX distributed filesystem you already run (tested
-on one host: NFS 4.2 and GlusterFS at `89cbe72`; CephFS with the
-kernel client at the earlier head `7bbb8ce`; NFS 4.1 at `495104f`; GPFS and
+on one host: NFS 4.2 and GlusterFS with this PR series; CephFS with the
+kernel client and NFS 4.1 at an earlier revision of the series; GPFS and
 Lustre are intended targets, not validated). Every LMCache MP server owns one
 pool in a shared namespace directory and is that pool's only writer. Every
 object is validated on load (exact length, layout fingerprint, header and
@@ -12,10 +12,10 @@ and no RPCs between servers; the plugin is pure Python.
 
 Status: experimental. Functional and correctness tests only, all on one host
 with four clients in separate network namespaces: local filesystems (ext4,
-tmpfs) in CI; NFS v4.2 (knfsd) and GlusterFS 11.1 at `89cbe72`; CephFS
-(kernel client, MicroCeph 19.2.3) at `7bbb8ce`; NFS v4.1 and a pNFS flexfiles
-smoke test (knfsd; it stalls with concurrent writers and fails closed) at
-`495104f`. No multi-host, production or performance verification.
+tmpfs) in CI; NFS v4.2 (knfsd) and GlusterFS 11.1 with this PR series;
+CephFS (kernel client, MicroCeph 19.2.3), NFS v4.1 and a pNFS flexfiles smoke
+test (knfsd; it stalls with concurrent writers and fails closed) at an earlier
+revision of the series. No multi-host, production or performance verification.
 Maintainer: daegyu94 (GitHub). LMCache: `>=0.5.7`.
 
 The design (format, ordering, fencing, invariants) is in

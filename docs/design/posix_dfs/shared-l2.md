@@ -201,10 +201,13 @@ log block = magic DFSL, epoch u32, block_no u64, nrec u16, nbytes u16, records..
    heartbeat) passed less than `super_recheck_s` = `lease_s / 60` (a tenth of
    the heartbeat period, 1.5 s by default) ago on `CLOCK_BOOTTIME`, timestamp
    taken before that read; a higher epoch self-fences. Start refuses
-   `lease_s / 60 ≥ 0.9 G`: the interval stays inside the G − δ freshness
-   window (§5.3), so an owner that was superseded while its lease still
-   runs rereads `super` before an extent it freed after the bump can leave
-   quarantine. This is cheap
+   `lease_s / 60 ≥ 0.9 G`, so the interval stays inside the G − δ freshness
+   window (§5.3). What this guarantees: an owner superseded while its lease
+   still runs publishes no PUT more than `lease_s / 60` after the epoch bump
+   became visible to it. It does not stop data writes: those precede the
+   check, and between commits only the heartbeat (every `lease_s / 6`) reads
+   `super`. Start refuses rather than warns, so no pool runs with a bound
+   it cannot meet; at the defaults (90 s, G = 5 s) it is 1.5 s. This is cheap
    insurance, not the fence in the proof: epoch-named logs already make a
    zombie's appends invisible, and the lease check (step 1) still runs on
    every commit. Bounding it to one read per interval removes a serial round
@@ -824,9 +827,9 @@ server it picked, not to the key's owner.
 
 - Functional and correctness tests on one host (four clients in network
   namespaces), with no wrong bytes: local filesystems (CI); NFS v4.2 (knfsd)
-  and GlusterFS 11.1 at `89cbe72`; CephFS with the kernel
-  client (MicroCeph 19.2.3, one OSD host) at the earlier head `7bbb8ce`;
-  NFS v4.1 and a pNFS flexfiles smoke test at `495104f`. Lustre and GPFS are intended
+  and GlusterFS 11.1 with this PR series; CephFS with the kernel client
+  (MicroCeph 19.2.3, one OSD host), NFS v4.1 and a pNFS flexfiles smoke test
+  at an earlier revision of the series. Lustre and GPFS are intended
   targets and **not validated**; neither is ceph-fuse. On a DFS that revokes per-client
   grants (CephFS caps, Lustre locks, GPFS tokens), a partitioned client keeps
   them until its session or lease is evicted, so other clients' I/O on files
@@ -913,7 +916,7 @@ deployment.
 | 1 | on-disk format and mount checks (§3, §3.1, §7.1), allocator (copied from #6955), plugin.toml | encoding, checksum and mount-rule tests; allocator tests with a sha256 pin |
 | 2 | owner pool: store, delete, validated own read, group commit, recovery, rotation, fencing, takeover wait (§4 to §7) | unit tests per invariant, crash and rotation windows, simulated power loss (unsynced writes dropped), kill -9 mid-store |
 | 3 | L2 adapter, plugin registration, README, docs pages | adapter and loader tests, single-server e2e |
-| 4 | registry, refresh, per-peer index, freshness, peer reads (§8) | two-process cross-read test, reuse race, two-server e2e on a local directory |
+| 4 | registry, refresh, per-peer index, freshness, peer reads (§8); hand-run multi-client harness `tools/posix_dfs_matrix/` | two-process cross-read test, reuse race, two-server e2e on a local directory; the harness (four netns clients of one NFS, GlusterFS or CephFS server, not in CI) for cross-client hits, kill -9 and takeover, reuse races, partitions |
 | 5 | `clear()` with `GENERATION`; REQ_DEL (§8.1) | lookup hit → `clear()` → load miss through the real server; a delete sent to a non-owner removes the key from its owner, a stale `gen` is a no-op |
 | 6 | orphan reclaim, `global_capacity_gb`, slab drain and punch | fake clock, kill and adopt |
 | 7 | multi-extent objects, only if `alloc_failure_count` shows a need | allocator simulation |

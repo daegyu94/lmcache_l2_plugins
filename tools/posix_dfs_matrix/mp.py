@@ -201,10 +201,13 @@ def main() -> None:
             flush=True,
         )
         out["status_before_kill"] = {i: l2_status(i)["l2_adapters"][0] for i in procs}
-        # SIGKILL server 3 (the python under sudo/nsenter/setpriv) and restart it
+        # SIGKILL server 3 (the python under sudo/nsenter/setpriv) and restart it.
+        # The pattern names this run's server, so no other process can match.
         pid = int(
             subprocess.run(
-                ["pgrep", "-u", USER, "-f", "server-3"], capture_output=True, text=True
+                ["pgrep", "-u", USER, "-f", r"lmcache\.cli\.main.*%s.*server-3" % ns],
+                capture_output=True,
+                text=True,
             ).stdout.split()[0]
         )
         os.kill(pid, 9)

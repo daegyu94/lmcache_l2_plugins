@@ -11,6 +11,7 @@ import argparse
 import json
 import mmap
 import select
+import threading
 import time
 
 # Third Party
@@ -38,6 +39,7 @@ import torch
 
 # First Party
 from lmcache_l2_plugins.posix_dfs import PosixDfsL2Adapter, PosixDfsL2AdapterConfig
+from lmcache_l2_plugins.posix_dfs import pool as pool_mod
 from lmcache_l2_plugins.posix_dfs.pool import OwnerPool
 
 _EMPTY_LAYOUT = MemoryLayoutDesc(shapes=[], dtypes=[])
@@ -394,3 +396,86 @@ def test_stale_heartbeat_reports_unhealthy(root, monkeypatch):
         assert not adapter.report_status()["is_healthy"]
     finally:
         adapter.close()
+
+
+def _close_within(adapter, timeout_s: float) -> list:
+    """Run close in a thread; return what it raised ([] if it returned)."""
+    raised: list = []
+
+    def run():
+        try:
+            adapter.close()
+        except Exception as err:  # noqa: BLE001 - returned to the test
+            raised.append(err)
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(timeout_s)
+    assert not t.is_alive(), "close did not return"
+    return raised
+
+
+def test_close_returns_while_a_store_hangs(root, monkeypatch):
+    """A store stuck in the filesystem delays close by about lease_s; close
+    then raises, so the caller keeps L1, and the store publishes nothing."""
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc(), lease_s=1.0)
+    entered, release, finished = (threading.Event() for _ in range(3))
+
+    def hang(point):
+        if point == "store.after_data":
+            entered.set()
+            release.wait(30)
+            finished.set()
+
+    monkeypatch.setattr(pool_mod, "fault_hook", hang)
+    adapter.submit_store_task([key(1)], [arena.obj((2, 8, 256, 8))])
+    assert entered.wait(10)
+    t0 = time.monotonic()
+    raised = _close_within(adapter, 10)
+    assert time.monotonic() - t0 < 3.0  # task wait + pool drain, lease_s / 2 each
+    assert len(raised) == 1 and isinstance(raised[0], RuntimeError)
+    monkeypatch.setattr(pool_mod, "fault_hook", None)
+    release.set()
+    assert finished.wait(10)
+    time.sleep(0.2)  # the store's commit, refused by the fenced pool
+    adapter = make_adapter(root, arena.desc(), lease_s=1.0)
+    try:
+        deadline = time.monotonic() + 10
+        while adapter.report_status()["recovering"]:  # unclean: takeover wait
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        assert lookup(adapter, [key(1)]) == [False]
+    finally:
+        adapter.close()
+
+
+def test_close_returns_while_a_peer_load_hangs(root, monkeypatch):
+    """A load stuck on a peer's file does not block close; close raises, as
+    the load may still write its L1 buffer."""
+    arena = Arena()
+    a = make_adapter(root, arena.desc(), pool_id="a", refresh_ms=50)
+    b = make_adapter(root, arena.desc(), pool_id="b", refresh_ms=50, lease_s=1.0)
+    release = threading.Event()
+    try:
+        keys = [key(1)]
+        assert store(a, keys, [arena.obj((2, 8, 256, 8), fill=1.0)])
+        deadline = time.monotonic() + 10
+        while lookup(b, keys) != [True]:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        entered = threading.Event()
+
+        def hang(point):
+            if point == "peer.resolved":
+                entered.set()
+                release.wait(30)
+
+        monkeypatch.setattr(pool_mod, "fault_hook", hang)
+        b.submit_load_task(keys, [arena.obj((2, 8, 256, 8))])
+        assert entered.wait(10)
+        raised = _close_within(b, 5)
+        assert len(raised) == 1 and isinstance(raised[0], RuntimeError)
+    finally:
+        release.set()
+        a.close()

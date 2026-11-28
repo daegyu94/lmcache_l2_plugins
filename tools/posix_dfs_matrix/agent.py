@@ -391,6 +391,7 @@ class Node:
             }
         )
         stats["final_v"] = v
+        stats["fenced"] = st["fenced"]
         return stats
 
     def race_reader(self, owner, duration_s, window=48, size=262144):

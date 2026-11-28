@@ -342,11 +342,11 @@ class OwnerPool:
         """
         if align_bytes % BLOCK or slab_bytes % align_bytes or nfiles < 1:
             raise ValueError("align_bytes, slab_bytes or nfiles is invalid")
-        # Commits re-read super at most every lease_s / 60 (a tenth of the
-        # heartbeat period). Keeping that inside G - delta, the freshness window
-        # of design §5.3, means an owner still holding its lease but superseded
-        # sees the new epoch at a commit before an extent it freed after the
-        # bump can leave quarantine and be overwritten.
+        # Commits re-read super at most every lease_s / 60, so a superseded
+        # owner publishes no PUT more than lease_s / 60 after the epoch bump
+        # became visible to it; below 0.9 G that bound stays inside the
+        # freshness window (design §5.3). Insurance, not part of the proof:
+        # refused rather than warned, so no pool runs with a bound it misses.
         if lease_s / 60 >= 0.9 * grace_s:
             raise ValueError(
                 "lease_s / 60 (%.3f s) must be below 0.9 x grace_s (%.3f s): "
@@ -666,6 +666,8 @@ class OwnerPool:
                 return
             try:
                 seen = self._check_super()
+                if self.fenced is not None:  # a store fenced during the read
+                    return
                 self._write_super(
                     replace(
                         self._sb,
@@ -851,7 +853,8 @@ class OwnerPool:
                 self.takeover_wait_s(),
             )
             return
-        self._recover(prev.log_name if prev else "")
+        name = prev.log_name if prev else ""
+        self._recover(name, self._replay(name))
 
     def takeover_wait_s(self) -> float:
         """Seconds an unclean takeover waits before it replays (design §7.3).
@@ -867,14 +870,17 @@ class OwnerPool:
         for _ in range(2):
             self._write_super(replace(self._sb, seq=self._sb.seq + 1))
 
-    def _recover(self, log_name: str) -> None:
-        """Replay ``log_name``, write the compacted log, then open for writes.
+    def _recover(
+        self, log_name: str, replayed: tuple[dict[bytes, tuple[Entry, str]], int, bool]
+    ) -> None:
+        """Adopt ``replayed`` (``_replay(log_name)``), write the compacted log,
+        then open for writes.
 
         Caller holds ``_log_lock`` (or is the constructor), so no delete or
         commit runs before the compacted log is in place; a store that comes
         first finds no allocator and fails.
         """
-        live, max_gen = self._replay(log_name)[:2]
+        live, max_gen = replayed[:2]
         if max_gen >> 32 >= self._sb.epoch:
             raise PoolCorruptError(
                 "%s: log %s holds gens of epoch %d >= %d"
@@ -936,10 +942,12 @@ class OwnerPool:
             replace(self._sb, seq=max(self._sb.seq, seen.seq) + 1, heartbeat_ctr=1)
         )
         self._last_hb = t0
-        self._recover(self._takeover_log())
+        self._recover(*self._takeover_log())
 
-    def _takeover_log(self) -> str:
-        """Pick the log an unclean takeover replays (design §6.1 step 5).
+    def _takeover_log(
+        self,
+    ) -> tuple[str, tuple[dict[bytes, tuple[Entry, str]], int, bool]]:
+        """Pick and replay the log an unclean takeover adopts (design §6.1 step 5).
 
         The old owner may have rotated after our first super read, so the
         newest log of an older epoch is followed rather than the one super
@@ -954,14 +962,16 @@ class OwnerPool:
         names = [n for n in os.listdir(self.dir) if LOG_NAME.fullmatch(n)]
         older = [n for n in names if _log_epoch(n) < self._sb.epoch]
         for name in sorted(older, key=_log_id_of, reverse=True):
-            if self._replay(name)[2]:
-                return name
+            replayed = self._replay(name)
+            if replayed[2]:
+                return name, replayed
             logger.warning(
                 "posix_dfs: pool %s: %s has no complete snapshot; not replayed",
                 self.pool_id,
                 name,
             )
-        return self._prev.log_name if self._prev is not None else ""
+        name = self._prev.log_name if self._prev is not None else ""
+        return name, self._replay(name)
 
     def _probe(self, super_path: str) -> None:
         """Check that O_DIRECT works here; refuse the mount if it does not.
@@ -1024,7 +1034,7 @@ class OwnerPool:
                 hit = live.get(rec.khash)
                 if hit is not None and hit[0].gen == rec.gen:
                     del live[rec.khash]
-            else:
+            elif isinstance(rec, fmt.SnapshotEnd):
                 complete = True
         by_file: dict[int, list[tuple[int, int, int, bytes]]] = {}
         for khash, (e, _) in list(live.items()):
@@ -1276,7 +1286,13 @@ class OwnerPool:
         if too_long or too_old:
             try:
                 self._rotate()
-            except (OSError, PoolFencedError):
+            except PoolFencedError:
+                logger.exception("posix_dfs: log rotation failed; pool fenced")
+            except OSError as err:
+                self._on_io_error(err)  # EIO, ESTALE, ...: fence as a store does
+                if self.fenced is not None:
+                    logger.exception("posix_dfs: log rotation failed; pool fenced")
+                    return
                 # Each attempt writes a whole new log: on a full filesystem,
                 # retrying after every commit would only add I/O.
                 logger.exception(
@@ -1334,8 +1350,10 @@ class OwnerPool:
             self._check_writable()
             self._check_super()
         except BaseException:
-            os.close(fd)
-            self._discard_log(path)
+            try:
+                os.close(fd)  # NFS may report a deferred ENOSPC here
+            finally:
+                self._discard_log(path)
             raise
         try:
             self._write_super(replace(self._sb, seq=self._sb.seq + 1, log_name=name))

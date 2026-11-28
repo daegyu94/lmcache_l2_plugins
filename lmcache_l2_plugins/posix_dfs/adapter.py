@@ -14,7 +14,7 @@ The design is in
 from __future__ import annotations
 
 # Standard
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import TYPE_CHECKING, Any, Callable, Optional
 import logging
 import re
@@ -213,15 +213,15 @@ class PosixDfsL2Adapter(L2AdapterInterface):
             )
         try:
             register_pool(config.root, config.pool_id)
+            self._peers = PeerSet(
+                config.root,
+                config.pool_id,
+                config.refresh_ms / 1000,
+                max_reads=config.num_workers,
+            )
         except BaseException:
             self._pool.close()
             raise
-        self._peers = PeerSet(
-            config.root,
-            config.pool_id,
-            config.refresh_ms / 1000,
-            max_reads=config.num_workers,
-        )
         super().__init__(max_capacity_bytes=self._pool.capacity_bytes)
         # Recovered objects are announced once both the identity is set and,
         # after an unclean takeover's wait, the pool has replayed its log.
@@ -242,6 +242,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         self._workers = ThreadPoolExecutor(
             max_workers=config.num_workers, thread_name_prefix="lmcache-posix-dfs"
         )
+        self._tasks: set[Future] = set()  # submitted, not yet finished
         self._closed = False
         logger.info(
             "Created posix_dfs L2 adapter: root=%s pool_id=%s capacity=%d bytes",
@@ -443,17 +444,36 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         }
 
     def close(self) -> None:
-        """Finish in-flight tasks, close the pool (clean close), release fds."""
+        """Cancel queued tasks, close the pool (clean close), release fds.
+
+        Running tasks get ``lease_s / 2`` to finish. Close then goes on
+        either way, so a store or load stuck on a hung file cannot block it;
+        with the pool's own store drain and heartbeat join it takes at most
+        about ``1.5 x lease_s``. A second call returns at once.
+
+        Raises:
+            RuntimeError: A task was still running after the wait. It may
+                still read or write L1 buffers, so the caller must not free
+                them (LMCache's StorageManager then leaves L1 open). Such a
+                thread also delays process exit until its syscall returns.
+        """
         with self._lock:
             if self._closed:
                 return
             self._closed = True
-        self._workers.shutdown(wait=True, cancel_futures=True)
+        self._workers.shutdown(wait=False, cancel_futures=True)
+        with self._lock:  # after shutdown: no task can be added any more
+            running = list(self._tasks)
+        stuck = wait(running, timeout=self._pool.lease_s / 2).not_done
         self._peers.close()
         self._pool.close()
         self._store_efd.close()
         self._lookup_efd.close()
         self._load_efd.close()
+        if stuck:
+            raise RuntimeError(
+                "posix_dfs: %d tasks still in the filesystem at close" % len(stuck)
+            )
 
     # ------------------------------------------------------------------
     # Internals
@@ -469,8 +489,15 @@ class PosixDfsL2Adapter(L2AdapterInterface):
 
     def _submit(self, run: Callable[..., None], *args: Any) -> L2TaskId:
         tid = self._new_task_id()
-        self._workers.submit(run, tid, *args)
+        with self._lock:  # with the add, so close() sees every submitted task
+            fut = self._workers.submit(run, tid, *args)
+            self._tasks.add(fut)
+        fut.add_done_callback(self._task_done)
         return tid
+
+    def _task_done(self, fut: Future) -> None:
+        with self._lock:
+            self._tasks.discard(fut)
 
     def _announce_recovered(self) -> None:
         """Announce the recovered objects once, when identity and index exist."""
@@ -515,7 +542,8 @@ class PosixDfsL2Adapter(L2AdapterInterface):
             logger.exception("posix_dfs store task %d failed", tid)
         with self._lock:
             self._completed_store[tid] = L2StoreResult(ok, nbytes)
-        self._store_efd.notify()
+            if not self._closed:  # close() closes the fd once _closed is set
+                self._store_efd.notify()
 
     def _run_lookup(self, tid: L2TaskId, keys: list[ObjectKey]) -> None:
         bitmap = Bitmap(len(keys))
@@ -530,7 +558,8 @@ class PosixDfsL2Adapter(L2AdapterInterface):
             logger.exception("posix_dfs lookup task %d failed", tid)
         with self._lock:
             self._completed_lookup[tid] = bitmap
-        self._lookup_efd.notify()
+            if not self._closed:
+                self._lookup_efd.notify()
 
     def _run_load(
         self, tid: L2TaskId, keys: list[ObjectKey], objects: list[MemoryObj]
@@ -560,4 +589,5 @@ class PosixDfsL2Adapter(L2AdapterInterface):
             self._notify_keys_accessed(loaded)
         with self._lock:
             self._completed_load[tid] = bitmap
-        self._load_efd.notify()
+            if not self._closed:
+                self._load_efd.notify()

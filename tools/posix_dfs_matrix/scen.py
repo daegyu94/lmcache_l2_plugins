@@ -514,6 +514,9 @@ def scen_3() -> dict:
     t_open = time.time()
     # Unclean takeover: the new owner waits about lease/2 + 0.1 G + 1 s before
     # it replays; meanwhile its own reads of the published keys must miss.
+    # kill -9 never writes clean_close, so super implies the unclean wait;
+    # a takeover not recovering here skipped it.
+    recovering_at_open = bool(t.call("status").get("recovering"))
     during = t.call("read", names=names, sizes=sizes)["counts"]
     expect_wait = takeover_wait_s()
     while t.call("status").get("recovering") and time.time() - t_open < 3 * expect_wait:
@@ -555,9 +558,15 @@ def scen_3() -> dict:
         published_before_kill=len(names),
         orphan_reads=orphan,
         takeover=res,
-        takeover_wait_after_kill_s=res.get("waited_s"),
+        # The open returns at once; the wait runs after it (recovering).
+        takeover_open_call_s=res.get("waited_s"),
+        takeover_wait_expected=True,
+        takeover_wait_expected_why="kill -9: super has clean_close false",
+        takeover_recovering_at_open=recovering_at_open,
         takeover_recover_wait_s=waited,
-        takeover_wait_ok=expect_wait - 1 <= waited <= expect_wait + 5,
+        takeover_expected_wait_s=round(expect_wait, 2),
+        takeover_wait_ok=recovering_at_open
+        and expect_wait - 1 <= waited <= expect_wait + 5,
         own_reads_during_wait=during,
         after_takeover=after,
         owner_reads=own_after,
@@ -712,16 +721,28 @@ def scen_6f() -> dict:
 
 def race(name: str, g: float, fault: bool = False, reorder: bool = False) -> dict:
     r = Run(name)
+    # The pool refuses lease_s / 60 >= 0.9 G; 50 G keeps a margin below that.
+    lease = min(ARGS.lease, 50 * g)
     ags = {i: r.agent(i) for i in (1, 2, 3, 4)}
-    for i, a in ags.items():
-        a.call(
+    opens = {
+        i: a.call(
             "open",
             root=root(i, r.ns),
             pool_id="n%d" % i,
             freeze_boottime=fault and i != 1,
             reorder_writes=reorder and i == 1,
-            **pool_args(capacity_mb=8, slab_mb=2, grace_s=g, refresh_ms=100),
+            **pool_args(
+                capacity_mb=8, slab_mb=2, grace_s=g, lease_s=lease, refresh_ms=100
+            ),
         )
+        for i, a in ags.items()
+    }
+    r.out.update(G=g, lease_s=lease, opens=opens)
+    if not all(o.get("ok") for o in opens.values()):
+        r.out["passed"] = False
+        r.ev("open_failed", opens=opens)
+        r.finish()
+        raise RuntimeError("%s: open refused: %s" % (name, opens))
     time.sleep(1)
     for i in (2, 3, 4):
         ags[i].bg("rd", "race_reader", owner="n1", duration_s=ARGS.race_s, window=48)
@@ -734,6 +755,7 @@ def race(name: str, g: float, fault: bool = False, reorder: bool = False) -> dic
     # 'ok' = validated and byte-equal; others are fail-closed misses
     res = {
         "G": g,
+        "lease_s": lease,
         "fault_injected": fault,
         "reordered_writes": reorder,
         "owner": own,
@@ -744,8 +766,11 @@ def race(name: str, g: float, fault: bool = False, reorder: bool = False) -> dic
         "wrong": tot.get("wrong", 0) + tot.get("guard", 0),
         "capacity_turnovers": round(own["stored"] * (262144 + 8192) / (8 << 20), 1),
     }
+    res["passed"] = (
+        res["wrong"] == 0 and res["validated_reads"] > 0 and own["fenced"] is None
+    )
     r.out.update(res)
-    r.ev("race", G=g, total=tot, rejects=res["rejects"], owner=own)
+    r.ev("race", G=g, lease_s=lease, total=tot, rejects=res["rejects"], owner=own)
     r.finish()
     return res
 
@@ -1253,7 +1278,9 @@ def main() -> None:
         "--race-g", type=lambda s: [float(x) for x in s.split(",")], default=[1.0, 0.1]
     )
     # 6f: an undersized G (one refresh_ms is 0.1 s) with freshness bypassed.
-    ap.add_argument("--fault-g", type=float, default=0.01)
+    # Not 0.01: its lease (50 G = 0.5 s) fenced the owner before its first
+    # store on NFS 4.2 and GlusterFS here; 0.05 gives a 2.5 s lease.
+    ap.add_argument("--fault-g", type=float, default=0.05)
     ARGS = ap.parse_args()
     summary = {}
     for s in ARGS.scen.split(","):

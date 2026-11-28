@@ -1381,6 +1381,26 @@ def test_enospc_during_rotation_leaves_no_log_and_backs_off(root, clock, monkeyp
     pool.close()
 
 
+@pytest.mark.parametrize("err", [errno.EIO, errno.ESTALE])
+def test_io_error_during_rotation_fences_like_a_store(root, monkeypatch, err):
+    """A rotation failing with a fencing errno fences, as the store path does;
+    only errors such as ENOSPC back off."""
+    monkeypatch.setattr(pool_mod, "MIN_ROTATE_BLOCKS", 4)
+    pool = make_pool(root)
+    logs = _logs(root)
+    _fail_new_log_writes(monkeypatch, pool, err)
+    for i in range(12):
+        if pool.fenced is not None:
+            break
+        pool.store([item(i, 100)])
+        pool.delete([item(i, 100)[0]])
+    assert pool.fenced is not None and "I/O error" in pool.fenced
+    assert _logs(root) == logs  # the failed new log was removed first
+    with pytest.raises(PoolFencedError):
+        pool.store([item(99, 100)])
+    pool.close()
+
+
 def test_failed_rotation_whose_log_cannot_be_removed_fences(root, monkeypatch):
     """A new log left behind could hold a complete snapshot newer than the
     log later appends would go to: the owner stops appending instead."""
