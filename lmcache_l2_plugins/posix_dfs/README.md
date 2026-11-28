@@ -263,3 +263,11 @@ pytest tests/posix_dfs
 
 The unit tests need no services; they use a temporary directory (tmpfs when
 available) and spawn short-lived child processes for crash tests.
+
+CI runs the unit tests and the single-server e2e on a local filesystem only.
+No CI job runs on NFS, GlusterFS or CephFS, so filesystem-specific behaviour
+(cluster-wide locks, cross-client visibility, partition and takeover) is
+covered only by the multi-client matrix harness, run by hand. It needs root,
+changes host state and is not part of the plugin:
+[`tools/posix_dfs_matrix/`](https://github.com/daegyu94/lmcache_l2_plugins/tree/tools/posix-dfs-dfs-matrix/tools/posix_dfs_matrix)
+on the fork branch `tools/posix-dfs-dfs-matrix`.
