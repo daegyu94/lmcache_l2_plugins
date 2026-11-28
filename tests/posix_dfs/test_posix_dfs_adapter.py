@@ -1,0 +1,484 @@
+# SPDX-License-Identifier: Apache-2.0
+"""
+Tests for the posix_dfs L2 adapter plugin through LMCache's plugin loader.
+
+Every adapter is built the way ``lmcache server`` builds it: from an
+``--l2-adapter`` JSON of type ``plugin``.
+"""
+
+# Standard
+import argparse
+import json
+import mmap
+import select
+import threading
+import time
+
+# Third Party
+from lmcache.v1.distributed.api import (
+    MemoryLayoutDesc,
+    MemoryResidency,
+    MemorySegment,
+    ObjectKey,
+)
+from lmcache.v1.distributed.internal_api import L1MemoryDesc
+from lmcache.v1.distributed.l2_adapters import create_l2_adapter
+from lmcache.v1.distributed.l2_adapters.config import (
+    add_l2_adapters_args,
+    parse_args_to_l2_adapters_config,
+)
+from lmcache.v1.memory_management import (
+    MemoryFormat,
+    MemoryObjMetadata,
+    TensorMemoryObj,
+)
+from lmcache.v1.mp_observability.event_bus import get_event_bus
+from lmcache.v1.platform import consume_fd
+import pytest
+import torch
+
+# First Party
+from lmcache_l2_plugins.posix_dfs import PosixDfsL2Adapter, PosixDfsL2AdapterConfig
+from lmcache_l2_plugins.posix_dfs import pool as pool_mod
+from lmcache_l2_plugins.posix_dfs.pool import OwnerPool
+
+_EMPTY_LAYOUT = MemoryLayoutDesc(shapes=[], dtypes=[])
+GiB = 1 << 30
+
+
+class Arena:
+    """A page-aligned L1 stand-in handing out 4 KiB-aligned memory objects."""
+
+    def __init__(self, size: int = 16 << 20) -> None:
+        self._mm = mmap.mmap(-1, size)
+        self.tensor = torch.frombuffer(self._mm, dtype=torch.uint8)
+        self._next = 0
+
+    def desc(self, align: int = 4096) -> L1MemoryDesc:
+        return L1MemoryDesc(
+            ptr=self.tensor.data_ptr(), size=self.tensor.nbytes, align_bytes=align
+        )
+
+    def obj(
+        self, shape, dtype=torch.float16, fill: float = 0.0, fmt=MemoryFormat.KV_2LTD
+    ):
+        nbytes = torch.Size(shape).numel() * dtype.itemsize
+        start = self._next
+        self._next += -(-nbytes // 4096) * 4096 + 4096  # one guard page each
+        raw = self.tensor[start : start + nbytes].view(dtype)
+        raw.fill_(fill)
+        meta = MemoryObjMetadata(
+            shape=torch.Size(shape),
+            dtype=dtype,
+            address=start,
+            phy_size=nbytes,
+            fmt=fmt,
+            ref_count=1,
+            shapes=[torch.Size(shape)],
+            dtypes=[dtype],
+        )
+        return TensorMemoryObj(raw, meta, parent_allocator=None)
+
+
+def key(i: int, model: str = "org/model") -> ObjectKey:
+    return ObjectKey(
+        chunk_hash=ObjectKey.IntHash2Bytes((i * 0x9E3779B1) & 0xFFFFFFFF),
+        model_name=model,
+        kv_rank=0,
+    )
+
+
+def plugin_json(**fields) -> str:
+    return json.dumps(
+        {
+            "type": "plugin",
+            "module_path": "lmcache_l2_plugins.posix_dfs",
+            "class_name": "PosixDfsL2Adapter",
+            "adapter_params": fields,
+        }
+    )
+
+
+def make_adapter(root, l1=None, **fields) -> PosixDfsL2Adapter:
+    params = dict(
+        root=root,
+        pool_id="a",
+        capacity_gb=8 / 1024,
+        slab_mb=1,
+        nfiles=2,
+        grace_s=0.5,
+        lease_s=20.0,  # lease_s / 60 < 0.9 grace_s
+    )
+    params.update(fields)
+    parser = add_l2_adapters_args(argparse.ArgumentParser())
+    args = parser.parse_args(["--l2-adapter", plugin_json(**params)])
+    (cfg,) = parse_args_to_l2_adapters_config(args).adapters
+    adapter = create_l2_adapter(cfg, l1)
+    assert isinstance(adapter, PosixDfsL2Adapter)
+    return adapter
+
+
+def wait_fd(fd: int) -> None:
+    poll = select.poll()
+    poll.register(fd, select.POLLIN)
+    assert poll.poll(10_000)
+    try:
+        consume_fd(fd)
+    except BlockingIOError:
+        pass
+
+
+def store(adapter, keys, objs) -> bool:
+    tid = adapter.submit_store_task(keys, objs)
+    wait_fd(adapter.get_store_event_fd())
+    return adapter.pop_completed_store_tasks()[tid].is_successful()
+
+
+def lookup(adapter, keys) -> list[bool]:
+    tid = adapter.submit_lookup_and_lock_task(keys, {0: _EMPTY_LAYOUT})
+    wait_fd(adapter.get_lookup_and_lock_event_fd())
+    bitmap = adapter.query_lookup_and_lock_result(tid)
+    return [bitmap.test(i) for i in range(len(keys))]
+
+
+def load(adapter, keys, objs) -> list[bool]:
+    tid = adapter.submit_load_task(keys, objs)
+    wait_fd(adapter.get_load_event_fd())
+    bitmap = adapter.query_load_result(tid)
+    return [bitmap.test(i) for i in range(len(keys))]
+
+
+class Recorder:
+    def __init__(self) -> None:
+        self.stored: list = []
+        self.deleted: list = []
+
+    def on_l2_keys_stored(self, keys, sizes):
+        self.stored += list(zip(keys, sizes, strict=True))
+
+    def on_l2_keys_accessed(self, keys):
+        pass
+
+    def on_l2_keys_deleted(self, keys):
+        self.deleted += keys
+
+
+# =============================================================================
+# Config
+# =============================================================================
+
+
+def test_loader_builds_the_typed_config(root):
+    adapter = make_adapter(root)
+    try:
+        assert adapter.report_status()["type"] == "posix_dfs"
+        assert adapter.report_status()["is_healthy"]
+    finally:
+        adapter.close()
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"pool_id": "a", "capacity_gb": 1},
+        {"root": "/x", "capacity_gb": 1},
+        {"root": "/x", "pool_id": "a/b", "capacity_gb": 1},
+        {"root": "/x", "pool_id": "a"},
+        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "nfiles": 0},
+        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "slab_mb": 1.5},
+        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "align_kb": 0},
+        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "align_kb": 4.5},
+    ],
+)
+def test_invalid_config_is_rejected(fields):
+    with pytest.raises(ValueError):
+        PosixDfsL2AdapterConfig.from_dict(fields)
+
+
+def test_help_names_every_field():
+    text = PosixDfsL2AdapterConfig.help()
+    for field in (
+        "root",
+        "pool_id",
+        "capacity_gb",
+        "slab_mb",
+        "nfiles",
+        "align_kb",
+        "grace_s",
+        "lease_s",
+    ):
+        assert field in text
+
+
+def test_small_l1_alignment_is_refused_with_o_direct(root):
+    arena = Arena(1 << 20)
+    with pytest.raises(ValueError, match="align_bytes"):
+        make_adapter(root, arena.desc(align=64))
+    make_adapter(root, arena.desc(align=4096)).close()  # the pool was released
+
+
+def test_align_kb_is_fixed_when_the_pool_is_created(root):
+    """``align_kb`` sets the extent alignment; reopening with another fails."""
+    arena = Arena()
+    for bad in (6, 3 * 256):  # not a multiple of 4; does not divide 1 MiB slabs
+        with pytest.raises(ValueError, match="align_kb"):
+            make_adapter(root, arena.desc(), align_kb=bad)
+    adapter = make_adapter(root, arena.desc(), align_kb=64)
+    obj = arena.obj((2, 16, 64, 8), fill=2.0)
+    try:
+        assert store(adapter, [key(1)], [obj])
+        assert adapter.get_usage().total_bytes_used == 64 << 10
+    finally:
+        adapter.close()
+    with pytest.raises(RuntimeError, match="align_bytes"):
+        make_adapter(root, arena.desc())
+    adapter = make_adapter(root, arena.desc(), align_kb=64)
+    try:
+        dst = arena.obj((2, 16, 64, 8))
+        assert load(adapter, [key(1)], [dst]) == [True]
+        assert torch.equal(obj.tensor, dst.tensor)
+    finally:
+        adapter.close()
+
+
+# =============================================================================
+# Data path
+# =============================================================================
+
+
+def test_mixed_chunk_sizes_roundtrip(root):
+    """Two chunk sizes and an unfull tail in one batch, loaded byte-exact."""
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc())
+    shapes = [(2, 16, 128, 8), (2, 32, 128, 8), (2, 5, 128, 8)]
+    keys = [key(i) for i in range(3)]
+    objs = [arena.obj(s, fill=i + 1.5) for i, s in enumerate(shapes)]
+    try:
+        assert store(adapter, keys, objs)
+        assert lookup(adapter, keys + [key(9)]) == [True, True, True, False]
+        adapter.submit_unlock(keys)
+        dst = [arena.obj(s) for s in shapes]
+        assert load(adapter, keys, dst) == [True] * 3
+        for a, b in zip(objs, dst, strict=True):
+            assert torch.equal(a.tensor, b.tensor)
+    finally:
+        adapter.close()
+
+
+def test_wrong_layout_or_larger_buffer_is_a_miss(root):
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc())
+    try:
+        assert store(adapter, [key(1)], [arena.obj((2, 16, 64, 8), fill=3.0)])
+        bigger = arena.obj((2, 17, 64, 8))
+        permuted = arena.obj((2, 64, 16, 8))  # same length, other layout
+        other_dtype = arena.obj((2, 16, 64, 8), dtype=torch.bfloat16)
+        assert (
+            load(adapter, [key(1)] * 3, [bigger, permuted, other_dtype]) == [False] * 3
+        )
+        misses = adapter.report_status()["misses"]
+        assert misses == {"length": 1, "fmt": 2}
+        assert load(adapter, [key(1)], [arena.obj((2, 16, 64, 8))]) == [True]
+    finally:
+        adapter.close()
+
+
+def test_oversized_object_fails_the_task(root):
+    arena = Arena(4 << 20)
+    adapter = make_adapter(root, arena.desc())
+    try:
+        assert not store(adapter, [key(1)], [arena.obj((2, 1024, 64, 2))])  # 512 KiB
+        assert lookup(adapter, [key(1)]) == [False]
+    finally:
+        adapter.close()
+
+
+def test_delete_notifies_and_skips_pinned(root):
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc())
+    rec = Recorder()
+    adapter.set_backend_identity("plugin")
+    adapter.register_listener(rec)
+    try:
+        keys = [key(1), key(2)]
+        assert store(adapter, keys, [arena.obj((4, 1024)), arena.obj((4, 1024))])
+        assert lookup(adapter, [key(1)]) == [True]  # pins key 1
+        adapter.delete(keys)
+        assert rec.deleted == [key(2)]
+        adapter.submit_unlock([key(1)])
+        adapter.delete([key(1)])
+        assert rec.deleted == [key(2), key(1)]
+        assert adapter.get_usage().total_bytes_used == 0
+    finally:
+        adapter.close()
+
+
+def test_list_l2_keys_pages_in_store_order(root):
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc())
+    try:
+        keys = [key(i) for i in range(5)] + [key(9, model="other")]
+        for k in keys:
+            assert store(adapter, [k], [arena.obj((4, 256))])
+        page = adapter.list_l2_keys(model_name="org/model", page_size=2)
+        seen = list(page.entries)
+        while page.next_page_token is not None:
+            page = adapter.list_l2_keys(
+                model_name="org/model", page_size=2, cursor=page.next_page_token
+            )
+            seen += page.entries
+        assert [e.key for e in seen] == [k.to_encoded_object_key() for k in keys[:5]]
+        with pytest.raises(ValueError):
+            adapter.list_l2_keys(cursor="bogus")
+    finally:
+        adapter.close()
+
+
+# =============================================================================
+# Identity, tags, usage (I10)
+# =============================================================================
+
+
+@pytest.mark.parametrize(
+    "shared, residency",
+    [(True, MemoryResidency.REMOTE), (False, MemoryResidency.LOCAL)],
+)
+def test_memory_tags_follow_shared(root, shared, residency):
+    adapter = make_adapter(root)
+    try:
+        adapter.set_backend_identity("plugin", shared=shared)
+        tags = adapter.get_memory_tags()
+        assert tags.segment == MemorySegment.STORAGE and tags.residency == residency
+    finally:
+        adapter.close()
+
+
+def test_recovered_usage_is_counted_once_with_identity(root, monkeypatch):
+    """I10: warm restart counts recovered bytes exactly once, events carry the
+    backend name, and a listener registered later gets a replay."""
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc())
+    adapter.set_backend_identity("plugin")
+    keys = [key(i) for i in range(3)]
+    assert store(adapter, keys, [arena.obj((2, 8, 256, 8)) for _ in keys])
+    expected = adapter.get_usage().total_bytes_used
+    assert expected > 0
+    adapter.close()
+
+    events = []
+    adapter = make_adapter(root, arena.desc())
+    try:
+        assert adapter.get_usage().total_bytes_used == 0  # nothing in __init__
+        # The adapter publishes on the process-wide bus.
+        monkeypatch.setattr(get_event_bus(), "publish", events.append)
+        adapter.set_backend_identity("plugin", shared=True)
+        assert adapter.get_usage().total_bytes_used == expected
+        assert [e.metadata["backend"] for e in events] == ["plugin"]
+        assert events[0].metadata["shared"] is True
+        rec = Recorder()
+        adapter.register_listener(rec)
+        assert [k for k, _ in rec.stored] == keys
+        assert sum(s for _, s in rec.stored) == expected
+        assert adapter.get_usage().total_bytes_used == expected
+        dst = [arena.obj((2, 8, 256, 8)) for _ in keys]
+        assert load(adapter, keys, dst) == [True] * 3
+    finally:
+        adapter.close()
+
+
+def test_stale_heartbeat_reports_unhealthy(root, monkeypatch):
+    """M3: a pool that cannot heartbeat refuses writes and says so."""
+    monkeypatch.setattr(OwnerPool, "heartbeat", lambda self: None)
+    adapter = make_adapter(root, lease_s=0.4)
+    try:
+        assert adapter.report_status()["is_healthy"]
+        time.sleep(0.25)
+        assert not adapter.report_status()["is_healthy"]
+    finally:
+        adapter.close()
+
+
+def _close_within(adapter, timeout_s: float) -> list:
+    """Run close in a thread; return what it raised ([] if it returned)."""
+    raised: list = []
+
+    def run():
+        try:
+            adapter.close()
+        except Exception as err:  # noqa: BLE001 - returned to the test
+            raised.append(err)
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(timeout_s)
+    assert not t.is_alive(), "close did not return"
+    return raised
+
+
+def test_close_raises_again_until_the_stuck_store_returns(root, monkeypatch):
+    """LMCache retries a close that raised: a concurrent or repeat close
+    raises while the stuck store still runs and returns once it finished."""
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc(), lease_s=1.0)
+    entered, release = threading.Event(), threading.Event()
+
+    def hang(point):
+        if point == "store.after_data":
+            entered.set()
+            release.wait(30)
+
+    monkeypatch.setattr(pool_mod, "fault_hook", hang)
+    adapter.submit_store_task([key(1)], [arena.obj((2, 8, 256, 8))])
+    assert entered.wait(10)
+    raised: list = []
+    closers = [
+        threading.Thread(target=lambda: raised.extend(_close_within(adapter, 10)))
+        for _ in range(2)
+    ]
+    for t in closers:
+        t.start()
+    for t in closers:
+        t.join(15)
+    raised += _close_within(adapter, 10)
+    assert len(raised) == 3 and all(isinstance(e, RuntimeError) for e in raised)
+    monkeypatch.setattr(pool_mod, "fault_hook", None)
+    release.set()
+    deadline = time.monotonic() + 10
+    while _close_within(adapter, 10):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
+def test_close_returns_while_a_store_hangs(root, monkeypatch):
+    """A store stuck in the filesystem delays close by about lease_s; close
+    then raises, so the caller keeps L1, and the store publishes nothing."""
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc(), lease_s=1.0)
+    entered, release, finished = (threading.Event() for _ in range(3))
+
+    def hang(point):
+        if point == "store.after_data":
+            entered.set()
+            release.wait(30)
+            finished.set()
+
+    monkeypatch.setattr(pool_mod, "fault_hook", hang)
+    adapter.submit_store_task([key(1)], [arena.obj((2, 8, 256, 8))])
+    assert entered.wait(10)
+    t0 = time.monotonic()
+    raised = _close_within(adapter, 10)
+    assert time.monotonic() - t0 < 3.0  # task wait + pool drain, lease_s / 2 each
+    assert len(raised) == 1 and isinstance(raised[0], RuntimeError)
+    monkeypatch.setattr(pool_mod, "fault_hook", None)
+    release.set()
+    assert finished.wait(10)
+    time.sleep(0.2)  # the store's commit, refused by the fenced pool
+    adapter = make_adapter(root, arena.desc(), lease_s=1.0)
+    try:
+        deadline = time.monotonic() + 10
+        while adapter.report_status()["recovering"]:  # unclean: takeover wait
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        assert lookup(adapter, [key(1)]) == [False]
+    finally:
+        adapter.close()
