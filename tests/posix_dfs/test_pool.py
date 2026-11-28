@@ -75,12 +75,10 @@ def test_mixed_sizes_in_one_batch_roundtrip(root, aligned):
 def test_roundtrip_with_o_direct_on_a_disk_backed_dir(tmp_path):
     """On a disk filesystem O_DIRECT enforces alignment, which tmpfs does not:
     stores from aligned and unaligned buffers, reads and a replay all work."""
-    with open("/proc/self/mountinfo", encoding="utf-8") as f:
-        fstype = fmt.find_mount(os.path.realpath(tmp_path), f.read()).fstype
-    if fstype in fmt.BUFFERED_OK_FSTYPES:
-        pytest.skip("tmp_path is on %s" % fstype)
-    pool = make_pool(str(tmp_path))
-    assert pool.status()["direct_io"]
+    try:
+        pool = make_pool(str(tmp_path))
+    except fmt.MountRefusedError:
+        pytest.skip("tmp_path refuses O_DIRECT, which posix_dfs requires")
     items = [item(i, n, aligned=i % 2 == 0) for i, n in enumerate(SIZES)]
     stored, ok = pool.store(items)
     assert ok and len(stored) == len(SIZES)
@@ -1019,21 +1017,16 @@ def test_mount_without_cluster_locks_is_refused(root):
     assert not os.path.exists(os.path.join(root, "pools", "a", "data.0"))
 
 
-def test_o_direct_refusal_outside_tmpfs_fails_start(root, monkeypatch):
+def test_o_direct_einval_is_refused_on_any_mount(root, monkeypatch):
     def refuse(fd, offset):
         raise OSError(errno.EINVAL, "no O_DIRECT")
 
     monkeypatch.setattr(fmt, "probe_direct", refuse)
-    ext4 = "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n"
-    with pytest.raises(OSError, match="refuses O_DIRECT"):
-        make_pool(root, mountinfo=ext4)
-    tmpfs = "22 1 0:5 / / rw - tmpfs tmpfs rw\n"
-    pool = make_pool(root, mountinfo=tmpfs)
-    assert pool.direct is False
-    it = item(1, 9000, aligned=False)
-    pool.store([it])
-    assert read_back(pool, it)[0] is None
-    pool.close()
+    for fs in ("ext4 /dev/sda2", "tmpfs tmpfs"):
+        mountinfo = "22 1 8:2 / / rw - %s rw\n" % fs
+        with pytest.raises(fmt.MountRefusedError, match="O_DIRECT is required"):
+            make_pool(root, mountinfo=mountinfo)
+    assert not os.path.exists(os.path.join(root, "pools", "a", "data.0"))
 
 
 # --------------------------------------------------------------------------

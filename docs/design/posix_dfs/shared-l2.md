@@ -489,8 +489,11 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
 
 - Data, log and `super` fds are O_DIRECT; a 4 KiB write and read probe runs at
   start. `l1_memory_desc.align_bytes ≥ 4096` is required (as raw_block does).
-- Buffered I/O only when the mount type is tmpfs or ramfs; an O_DIRECT refusal
-  elsewhere fails start with the filesystem name. All I/O lengths are 4 KiB
+- O_DIRECT is required: if the probe fails with EINVAL, start fails with
+  `MountRefusedError`, on any filesystem. Buffered I/O is not coherent
+  across clients: another client's page cache is not invalidated by our
+  writes, a stale cached page can mix with a new one, and only the payload
+  CRC would stand between such a read and wrong bytes. All I/O lengths are 4 KiB
   multiples; a buffer whose address is not aligned (only possible without an L1
   descriptor) is copied through an aligned bounce and counted.
 
@@ -817,8 +820,7 @@ server it picked, not to the key's owner.
   turn more of the contract from assumed into checked or tolerated: (1) a
   64-bit payload check (CRC-32 and CRC-32C as `FORMAT_VERSION 2`), so a
   read that mixes two writes is a 2^-64 trial instead of 2^-32, whatever
-  the filesystem's ordering, which is also what buffered I/O on a shared
-  filesystem needs (§7.2); (2) a runtime held-fd check: every few peer
+  the filesystem's ordering; (2) a runtime held-fd check: every few peer
   refreshes, read a peer's `super` through the held fd and a freshly opened
   one, and fail that peer closed if the fresh copy stays newer for longer
   than δ (one client cannot detect cross-client staleness on its own, so

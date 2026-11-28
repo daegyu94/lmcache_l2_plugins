@@ -248,7 +248,7 @@ class PeerSet:
             root: Namespace directory.
             own_pool_id: This server's pool, never read as a peer.
             refresh_s: Tick period; each tick polls up to 16 peers.
-            direct: Use O_DIRECT (False only on tmpfs and ramfs).
+            direct: Use O_DIRECT (the owner refuses to start without it).
             clock: Clock source; tests pass a fake.
             start: Start the refresh thread (tests call ``tick`` by hand).
             max_reads: The caller's I/O threads. A peer read in flight for

@@ -19,10 +19,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from posix_dfs_helpers import FakeClock  # noqa: E402
 
 
+def _supports_o_direct(base: str) -> bool:
+    fd, path = tempfile.mkstemp(dir=base)
+    os.close(fd)
+    try:
+        os.close(os.open(path, os.O_RDWR | os.O_DIRECT))
+        return True
+    except OSError:
+        return False
+    finally:
+        os.unlink(path)
+
+
 @pytest.fixture
 def root(tmp_path) -> Iterator[str]:
-    """A fresh namespace directory, on tmpfs when the host has one."""
-    base = "/dev/shm" if os.access("/dev/shm", os.W_OK) else str(tmp_path)
+    """A fresh namespace directory, on tmpfs when it supports O_DIRECT (Linux
+    6.6 and later), else under ``tmp_path``. The pool requires O_DIRECT."""
+    bases = (["/dev/shm"] if os.access("/dev/shm", os.W_OK) else []) + [str(tmp_path)]
+    base = next((b for b in bases if _supports_o_direct(b)), None)
+    if base is None:
+        pytest.skip("no test directory supports O_DIRECT, which posix_dfs requires")
     path = tempfile.mkdtemp(prefix="posix_dfs_test_", dir=base)
     yield path
     shutil.rmtree(path, ignore_errors=True)

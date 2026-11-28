@@ -99,11 +99,17 @@ Two things are required and not checked beyond the mount type:
 Checked at start from `/proc/self/mountinfo`:
 
 - refused: NFS v2/v3, NFS `nolock`, NFS `local_lock` other than `none`,
-  Lustre without `flock`, and JuiceFS (close-to-open: an fd held open did not see another client's
-  overwrite, so readers would not see a peer's updates; unsupported);
+  Lustre without `flock`, and JuiceFS. JuiceFS does not meet the held-fd
+  contract (close-to-open: an fd held open did not see another client's
+  overwrite, so readers would not see a peer's updates); the name check is
+  the one remaining filesystem-name guard, to be replaced by a runtime
+  contract check, and a revalidate mode is future work. One client cannot
+  detect cross-client staleness by itself;
 - every other mount is accepted without a warning, so meeting the
   requirements above is the operator's job (per filesystem below);
-- O_DIRECT must work; buffered I/O is used only on tmpfs and ramfs.
+- O_DIRECT is required on every filesystem: if it fails with EINVAL, start
+  fails with `MountRefusedError` (buffered I/O is not coherent across
+  clients). tmpfs supports O_DIRECT from Linux 6.6.
 
 GlusterFS: set `performance.strict-o-direct on`, `network.remote-dio
 disable`, and the quick-read, io-cache, read-ahead and write-behind
@@ -258,8 +264,10 @@ pins its sha256 as provenance.
 pytest tests/posix_dfs
 ```
 
-The unit tests need no services; they use a temporary directory (tmpfs when
-available) and spawn short-lived child processes for crash tests.
+The unit tests need no services; they use a temporary directory that
+supports O_DIRECT (tmpfs on Linux 6.6 and later, else the pytest temporary
+directory; without one they skip) and spawn short-lived child processes for
+crash tests.
 
 CI runs the unit tests and the single-server e2e on a local filesystem only.
 No CI job runs on NFS, GlusterFS or CephFS, so filesystem-specific behaviour

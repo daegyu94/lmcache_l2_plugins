@@ -49,9 +49,6 @@ REC_PUT, REC_DEL, REC_SLAB = 1, 2, 3
 # hints) may be skippable. They are appended and synced like PUT and DEL.
 REC_SKIPPABLE = 0x80
 
-# Filesystems on which buffered I/O is as coherent as O_DIRECT (one host, no
-# page cache below the VFS), so an O_DIRECT refusal may fall back to it.
-BUFFERED_OK_FSTYPES = frozenset({"tmpfs", "ramfs"})
 
 _SUPER = struct.Struct("<8sIIQIIQQQIB64s")
 _HDR = struct.Struct("<8sI16sQQQQIB")
@@ -539,6 +536,8 @@ def check_mount(info: MountInfo) -> None:
             raise MountRefusedError("%s: %s makes locks host-local" % (where, local[0]))
     if fs == "lustre" and "flock" not in opts:
         raise MountRefusedError("%s: Lustre needs the flock mount option" % where)
+    # Guard for a filesystem known to violate the held-fd contract; to be
+    # replaced by a runtime contract check (design §10, contract hardening).
     if fs == "fuse.juicefs":
         raise MountRefusedError(
             "%s: JuiceFS is close-to-open: an open fd does not see another "

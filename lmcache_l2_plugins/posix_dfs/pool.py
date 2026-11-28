@@ -405,7 +405,7 @@ class OwnerPool:
                 raise PoolBusyError("pool %s is already open in this process" % real)
             _owned.add(real)
         try:
-            self._open(mount.fstype)
+            self._open()
         except BaseException:
             self._release()
             raise
@@ -730,9 +730,9 @@ class OwnerPool:
     # Startup and recovery
     # ------------------------------------------------------------------
 
-    def _open(self, fstype: str) -> None:
+    def _open(self) -> None:
         super_path = os.path.join(self.dir, "super")
-        self.direct = self._probe(super_path, fstype)
+        self.direct = self._probe(super_path)
         self._super_fd = acquire_fd(super_path, self.direct, create=True)
         try:
             fcntl.lockf(self._super_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -894,8 +894,17 @@ class OwnerPool:
         # newest log, not the one our first super copy named.
         self._recover(max(older, key=_log_id_of, default=""))
 
-    def _probe(self, super_path: str, fstype: str) -> bool:
-        """Return whether O_DIRECT works here; refuse buffered I/O off tmpfs."""
+    def _probe(self, super_path: str) -> bool:
+        """Check that O_DIRECT works here; refuse the mount if it does not.
+
+        Buffered I/O is not coherent across clients: another client's page
+        cache is not invalidated by our writes, so a stale cached page mixed
+        with a new one would leave only the payload CRC between a reader and
+        wrong bytes (design §7.2).
+
+        Raises:
+            MountRefusedError: O_DIRECT fails with EINVAL.
+        """
         try:
             fd = fmt.open_file(super_path, os.O_RDWR | os.O_CREAT, True)
             try:
@@ -906,12 +915,9 @@ class OwnerPool:
         except OSError as err:
             if err.errno != errno.EINVAL:
                 raise
-            if fstype in fmt.BUFFERED_OK_FSTYPES:
-                return False
-            raise OSError(
-                errno.EINVAL,
-                "posix_dfs: %s (%s) refuses O_DIRECT; buffered I/O is allowed only "
-                "on tmpfs and ramfs" % (self.dir, fstype),
+            raise fmt.MountRefusedError(
+                "posix_dfs: %s refuses O_DIRECT; O_DIRECT is required (buffered "
+                "I/O is not coherent across clients)" % self.dir
             ) from err
 
     def _replay(self, log_name: str) -> tuple[dict[bytes, tuple[Entry, str]], int]:
