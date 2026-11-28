@@ -357,6 +357,12 @@ finished before `r + G − δ ≤ t0 + G − δ`, before any reuse. Any pause (G
 SIGSTOP, queued prefetch, hung `hard` mount) fails closed. Owner reads apply the
 same check with `r` = resolve time on the monotonic clock.
 
+*Margin.* δ is spent on the visibility bound of §4.1 (a returned DEL is seen
+within δ), so the allowance left inside δ for clock-rate drift is about zero.
+The argument compares durations, not timestamps: the owner's G on its
+monotonic clock against the reader's G − δ on its BOOTTIME clock, so clock
+offsets do not matter, but the two clocks are assumed to run at the same rate.
+
 *Sizing.* `G ≥ 2 × (peer_period + p99_tick)`, `peer_period = ceil(N / 16) ×
 refresh_ms`. The plugin logs a warning when N changes and G is too small; remote
 hits fail closed meanwhile. Default G = 5 s. Headroom rule: `(1 − watermark) ×
