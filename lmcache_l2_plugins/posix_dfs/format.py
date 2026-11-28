@@ -549,9 +549,9 @@ def check_mount(info: MountInfo) -> None:
         )
 
 
-def open_file(path: str, flags: int, direct: bool) -> int:
-    """Open ``path`` with O_DIRECT when ``direct``; mode 0644 for new files."""
-    return os.open(path, flags | (O_DIRECT if direct else 0), 0o644)
+def open_file(path: str, flags: int) -> int:
+    """Open ``path`` with O_DIRECT; mode 0644 for new files."""
+    return os.open(path, flags | O_DIRECT, 0o644)
 
 
 def probe_direct(fd: int, offset: int) -> None:

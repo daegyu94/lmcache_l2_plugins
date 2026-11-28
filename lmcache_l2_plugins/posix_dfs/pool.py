@@ -113,14 +113,11 @@ def fault(point: str) -> None:
         fault_hook(point)
 
 
-def acquire_fd(
-    path: str, direct: bool, create: bool = False, write: bool = True
-) -> int:
+def acquire_fd(path: str, create: bool = False, write: bool = True) -> int:
     """Return the process-wide fd for ``path``, opening it on first use.
 
     Args:
-        path: File to open.
-        direct: Open with O_DIRECT.
+        path: File to open (with O_DIRECT).
         create: Create the file if it is missing (only with ``write``).
         write: Open read-write. A reader passes False: on a DFS that grants
             per-client capabilities, a write-open file the client never writes
@@ -140,7 +137,7 @@ def acquire_fd(
                 slot.refs += 1
                 return slot.fd
         flags = (os.O_RDWR if write else os.O_RDONLY) | (os.O_CREAT if create else 0)
-        fd = fmt.open_file(path, flags, direct)
+        fd = fmt.open_file(path, flags)
         with _fd_lock:
             if slot is None:
                 _fd_table[key] = _FdSlot(fd, 1, write)
@@ -183,9 +180,7 @@ def object_bytes(length: int) -> int:
     return BLOCK + fmt.round_up(length, BLOCK)
 
 
-def write_object(
-    fd: int, khash: bytes, e: Entry, src: memoryview, direct: bool
-) -> bool:
+def write_object(fd: int, khash: bytes, e: Entry, src: memoryview) -> bool:
     """Write header and payload of ``e`` with one ``pwritev``.
 
     Only the last partial block goes through a bounce buffer, unless ``src``
@@ -199,7 +194,7 @@ def write_object(
     hdr[:] = fmt.encode_header(khash, e)
     prefix = e.length // BLOCK * BLOCK
     tail = e.length - prefix
-    bounced = direct and not _aligned(src)
+    bounced = not _aligned(src)
     if bounced:
         body = fmt.aligned_buffer(fmt.round_up(e.length, BLOCK))
         body[: e.length] = src
@@ -215,7 +210,7 @@ def write_object(
 
 
 def read_object(
-    fd: int, khash: bytes, e: Entry, dst: memoryview, fmt_fp: int, direct: bool
+    fd: int, khash: bytes, e: Entry, dst: memoryview, fmt_fp: int
 ) -> Optional[str]:
     """Read and validate one object into ``dst``.
 
@@ -238,7 +233,7 @@ def read_object(
     hdr = fmt.aligned_buffer(BLOCK)
     bounce = fmt.aligned_buffer(BLOCK)
     whole = None
-    if direct and not _aligned(dst):
+    if not _aligned(dst):
         whole = fmt.aligned_buffer(fmt.round_up(e.length, BLOCK))
         iov: list[Any] = [hdr, whole]
     else:
@@ -497,7 +492,7 @@ class OwnerPool:
                     break
                 e = replace(e, crc=fmt.crc32(src, fmt.payload_seed(e.gen, khash)))
                 try:
-                    if write_object(self._data_fds[e.file], khash, e, src, self.direct):
+                    if write_object(self._data_fds[e.file], khash, e, src):
                         self._count("bounced_objects")
                     written.append((i, khash, skey, e))
                 except OSError as err:
@@ -558,7 +553,7 @@ class OwnerPool:
             None on success, else the miss reason (see ``read_object``;
             ``stale`` for the time check).
         """
-        reason = read_object(self._data_fds[e.file], khash, e, dst, fmt_fp, self.direct)
+        reason = read_object(self._data_fds[e.file], khash, e, dst, fmt_fp)
         fault("load.after_read")
         if reason is None and self.clock.monotonic() - t_resolve >= 0.9 * self.grace_s:
             reason = "stale"
@@ -702,7 +697,6 @@ class OwnerPool:
                 "pool_id": self.pool_id,
                 "epoch": self._sb.epoch,
                 "fenced": self.fenced,
-                "direct_io": self.direct,
                 "capacity_bytes": self.capacity_bytes,
                 "free_bytes": sum(a.free_bytes for a in self._allocs),
                 "quarantined_bytes": self.quarantined_bytes,
@@ -760,8 +754,8 @@ class OwnerPool:
 
     def _open(self) -> None:
         super_path = os.path.join(self.dir, "super")
-        self.direct = self._probe(super_path)
-        self._super_fd = acquire_fd(super_path, self.direct, create=True)
+        self._probe(super_path)
+        self._super_fd = acquire_fd(super_path, create=True)
         try:
             fcntl.lockf(self._super_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as err:
@@ -810,7 +804,7 @@ class OwnerPool:
         files_bytes = -(-self.nslabs // self.nfiles) * self.slab_bytes
         for k in range(self.nfiles):
             path = os.path.join(self.dir, "data.%d" % k)
-            fd = fmt.open_file(path, os.O_RDWR | os.O_CREAT, self.direct)
+            fd = fmt.open_file(path, os.O_RDWR | os.O_CREAT)
             self._data_fds.append(fd)
             if os.fstat(fd).st_size < files_bytes:
                 os.ftruncate(fd, files_bytes)
@@ -879,15 +873,13 @@ class OwnerPool:
         ]
         prev = self._prev
         logger.info(
-            "posix_dfs: pool %s epoch %d recovered %d objects (%s close, "
-            "O_DIRECT=%s, %d slabs)",
+            "posix_dfs: pool %s epoch %d recovered %d objects (%s close, %d slabs)",
             self.pool_id,
             self._sb.epoch,
             len(self._index),
             "no previous"
             if prev is None
             else ("clean" if prev.clean_close else "unclean"),
-            self.direct,
             self.nslabs,
         )
         if self.on_recovered is not None:
@@ -922,7 +914,7 @@ class OwnerPool:
         # newest log, not the one our first super copy named.
         self._recover(max(older, key=_log_id_of, default=""))
 
-    def _probe(self, super_path: str) -> bool:
+    def _probe(self, super_path: str) -> None:
         """Check that O_DIRECT works here; refuse the mount if it does not.
 
         Buffered I/O is not coherent across clients: another client's page
@@ -934,12 +926,11 @@ class OwnerPool:
             MountRefusedError: O_DIRECT fails with EINVAL.
         """
         try:
-            fd = fmt.open_file(super_path, os.O_RDWR | os.O_CREAT, True)
+            fd = fmt.open_file(super_path, os.O_RDWR | os.O_CREAT)
             try:
                 fmt.probe_direct(fd, 2 * BLOCK)
             finally:
                 os.close(fd)
-            return True
         except OSError as err:
             if err.errno != errno.EINVAL:
                 raise
@@ -960,9 +951,7 @@ class OwnerPool:
         if not log_name:
             return live, max_gen
         try:
-            fd = fmt.open_file(
-                os.path.join(self.dir, log_name), os.O_RDONLY, self.direct
-            )
+            fd = fmt.open_file(os.path.join(self.dir, log_name), os.O_RDONLY)
         except FileNotFoundError:
             # Unlinked after the old owner rotated past it: nothing to keep.
             logger.warning("posix_dfs: log %s is gone; starting empty", log_name)
@@ -1247,7 +1236,6 @@ class OwnerPool:
                 fd = fmt.open_file(
                     os.path.join(self.dir, name),
                     os.O_RDWR | os.O_CREAT | os.O_EXCL,
-                    self.direct,
                 )
                 break
             except FileExistsError:

@@ -46,14 +46,13 @@ def _owner(root, clock, pool_id):
     # A lease far above the time steps below: an owner that heartbeats each
     # step stays writable (a lapsed lease is never renewed).
     pool = make_pool(root, clock, pool_id=pool_id, lease_s=4000.0)
-    register_pool(root, pool_id, pool.direct)
+    register_pool(root, pool_id)
     return pool
 
 
 def _reader(root, clock, owner, pool_id="r"):
-    # O_DIRECT only where the owner's probe found it works (tmpfs < 6.6: no).
     # refresh_s bounds how long tick() waits for the peer refresh threads.
-    return PeerSet(root, pool_id, 1.0, owner.direct, clock=clock, start=False)
+    return PeerSet(root, pool_id, 1.0, clock=clock, start=False)
 
 
 def _settle(peers):
@@ -79,7 +78,7 @@ def test_registry_block_roundtrip():
 
 def test_registry_is_idempotent_and_ordered(root):
     for pid in ("a", "b", "a", "c"):
-        register_pool(root, pid, direct=True)
+        register_pool(root, pid)
     fd = os.open(os.path.join(root, "registry"), os.O_RDONLY)
     try:
         assert read_registry(fd, 0) == (["a", "b", "c"], 3)
@@ -96,16 +95,16 @@ def test_registry_fd_is_held_and_reopened_when_replaced(root, clock, monkeypatch
     opens = []
     real = fmt.open_file
 
-    def counting(path, flags, direct):
+    def counting(path, flags):
         if os.path.realpath(path) == reg and flags & os.O_ACCMODE == os.O_RDONLY:
             opens.append(path)  # the reader's opens; register_pool writes
-        return real(path, flags, direct)
+        return real(path, flags)
 
     monkeypatch.setattr(fmt, "open_file", counting)
     peers = _reader(root, clock, a)
     for _ in range(5):
         peers.tick()
-    register_pool(root, "b", a.direct)  # appended while the reader holds its fd
+    register_pool(root, "b")  # appended while the reader holds its fd
     for _ in range(5):
         peers.tick()
     assert len(opens) == 1
@@ -226,7 +225,7 @@ def test_put_inside_the_super_recheck_window_during_takeover_is_kept(
 def test_peer_reads_a_pool_with_a_larger_alignment(root, clock):
     """Extents in PUTs are in 4 KiB units whatever the pool's alignment."""
     a = make_pool(root, clock, pool_id="a", align_bytes=64 << 10)
-    register_pool(root, "a", a.direct)
+    register_pool(root, "a")
     peers = _reader(root, clock, a)
     x, y = item(1, 9000), item(2, 130_000)
     a.store([x, y])
@@ -534,7 +533,7 @@ def test_blocked_peer_does_not_stall_the_others(root, clock, monkeypatch):
     good.store([x])
     blk.store([y])
     fds = _open_fds()
-    peers = PeerSet(root, "r", 1.0, good.direct, clock=clock, start=False)
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
     _settle(peers)
     blk_ino = _inode_of_super(root, "blk")
     release = threading.Event()
@@ -620,9 +619,8 @@ def test_reader_opens_peer_files_read_only(root, clock):
     a = _owner(root, clock, "a")
     x = item(1, 9000)
     a.store([x])
-    direct = a.direct
     a.close()  # the owner's own fds would be shared with the reader here
-    peers = PeerSet(root, "r", 1.0, direct, clock=clock, start=False)
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
     _settle(peers)
     assert _read(peers, x)[0] in (None, "stale")  # opens the data file
     seen = 0
@@ -650,17 +648,17 @@ def test_blocked_first_open_does_not_stall_the_others(root, clock, monkeypatch):
     release = threading.Event()
     real = fmt.open_file
 
-    def hang(path, flags, direct):
+    def hang(path, flags):
         if os.path.realpath(path) == blk_super:
             release.wait(10)
-        return real(path, flags, direct)
+        return real(path, flags)
 
     monkeypatch.setattr(fmt, "open_file", hang)
     # The owner holds blk's super open; a reader in another process opens its
     # own fd, which the shared table hides here, so drop the owner's entry.
     blk.close()
     fds = _open_fds()
-    peers = PeerSet(root, "r", 1.0, good.direct, clock=clock, start=False)
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
     peers.tick()
     late = _owner(root, clock, "late")  # registers while blk's open hangs
     y = item(2, 9000)
@@ -693,7 +691,7 @@ def test_blocked_peer_reads_are_capped(root, clock, monkeypatch):
     x, y = item(1, 9000), item(2, 9000)
     good.store([x])
     blk.store([y])
-    peers = PeerSet(root, "r", 0.05, good.direct, clock=clock, start=False, max_reads=4)
+    peers = PeerSet(root, "r", 0.05, clock=clock, start=False, max_reads=4)
     _settle(peers)
     release = threading.Event()
     entered = threading.Semaphore(0)
@@ -738,7 +736,7 @@ def test_blocked_peer_reads_are_capped(root, clock, monkeypatch):
 
 def test_peer_without_a_log_yet_is_skipped(root, clock):
     """M4: a registered pool whose super names no log is not an error."""
-    register_pool(root, "empty", direct=True)
+    register_pool(root, "empty")
     os.makedirs(os.path.join(root, "pools", "empty"))
     fd = os.open(os.path.join(root, "pools", "empty", "super"), os.O_RDWR | os.O_CREAT)
     fmt.write_super(fd, fmt.Super(4096, 1 << 20, 2, 1, 7, 1, 0, 1000, False, ""))
@@ -826,7 +824,7 @@ def test_older_super_copy_does_not_move_a_reader_back(root, clock):
     _settle(peers)
     assert _read(peers, y) == (None, bytes(y[2]))
     path = os.path.join(root, "pools", "a", "super")
-    fd = pool_mod.acquire_fd(path, a.direct)  # the owner's fd: keeps its lock
+    fd = pool_mod.acquire_fd(path)  # the owner's fd: keeps its lock
     try:
         sb = fmt.read_super(fd)
         fmt.write_super(fd, replace(sb, seq=sb.seq - 2, log_name=old_log))
@@ -859,7 +857,7 @@ def test_log_name_going_back_is_not_followed(root, clock):
     _settle(peers)
     assert _read(peers, y) == (None, bytes(y[2]))
     path = os.path.join(root, "pools", "a", "super")
-    fd = pool_mod.acquire_fd(path, a.direct)  # the owner's fd: keeps its lock
+    fd = pool_mod.acquire_fd(path)  # the owner's fd: keeps its lock
     try:
         sb = fmt.read_super(fd)
         fmt.write_super(fd, replace(sb, seq=sb.seq + 1, log_name=old_log))
@@ -879,13 +877,13 @@ def test_log_name_going_back_is_not_followed(root, clock):
 
 
 def test_torn_registry_block_is_overwritten(root):
-    register_pool(root, "a", direct=True)
+    register_pool(root, "a")
     fd = os.open(os.path.join(root, "registry"), os.O_RDWR)
     torn = bytearray(encode_registry("half"))
     torn[100] ^= 0xFF
     os.pwrite(fd, bytes(torn), 4096)
     os.close(fd)
-    register_pool(root, "b", direct=True)
+    register_pool(root, "b")
     fd = os.open(os.path.join(root, "registry"), os.O_RDONLY)
     try:
         assert read_registry(fd, 0) == (["a", "b"], 2)
@@ -940,7 +938,7 @@ def test_dead_pool_slot_goes_to_a_live_pool_after_the_threshold(
 ):
     monkeypatch.setattr(peers_mod, "MAX_PEERS", 2)
     pools = _pools(root, clock, ["d0", "d1", "live"])
-    peers = PeerSet(root, "r", 1.0, pools["live"][0].direct, clock=clock, start=False)
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
     _settle(peers)
     assert _indexed(peers, pools) == {"d0", "d1"}
     assert peers.status()["peers_not_indexed"] == 1
@@ -963,7 +961,7 @@ def test_one_late_super_write_is_not_alive(root, clock, monkeypatch, small_logs)
     """A single change (a zombie's late write) does not win a slot."""
     monkeypatch.setattr(peers_mod, "MAX_PEERS", 1)
     pools = _pools(root, clock, ["d", "z"])
-    peers = PeerSet(root, "r", 1.0, pools["d"][0].direct, clock=clock, start=False)
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
     _settle(peers)
     _age(peers, clock, [], 0.5 * DEAD)
     pools["z"][0].heartbeat()  # one write, then silence
@@ -977,7 +975,7 @@ def test_slow_reader_never_drops_a_live_pool(root, clock, monkeypatch, small_log
     as a change, so a live peer keeps its slot against a live candidate."""
     monkeypatch.setattr(peers_mod, "MAX_PEERS", 1)
     pools = _pools(root, clock, ["a", "c"])
-    peers = PeerSet(root, "r", 1.0, pools["a"][0].direct, clock=clock, start=False)
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
     _settle(peers)
     for _ in range(4):
         # a heartbeats once per 2 x DEAD; c is probed alive in between.
@@ -992,7 +990,7 @@ def test_blocked_peer_is_never_dropped(root, clock, monkeypatch, small_logs):
     """A peer whose refresh is blocked (a partitioned owner) keeps its slot."""
     monkeypatch.setattr(peers_mod, "MAX_PEERS", 1)
     pools = _pools(root, clock, ["blk", "c"])
-    peers = PeerSet(root, "r", 1.0, pools["c"][0].direct, clock=clock, start=False)
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
     _settle(peers)
     blk_ino = _inode_of_super(root, "blk")
     release = threading.Event()
@@ -1043,7 +1041,7 @@ def test_peer_with_a_load_in_flight_is_dropped_only_after_it(
     monkeypatch.setattr(peers_mod, "MAX_PEERS", 1)
     pools = _pools(root, clock, ["a", "c"])
     pools["a"][0].close()  # dead: a closed pool, its files still served
-    peers = PeerSet(root, "r", 1.0, pools["c"][0].direct, clock=clock, start=False)
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
     _settle(peers)
     it = pools["a"][1]
     entered, release = threading.Event(), threading.Event()
@@ -1078,7 +1076,7 @@ def test_peer_with_a_load_in_flight_is_dropped_only_after_it(
 def test_taken_over_pool_is_indexed_again(root, clock, monkeypatch, small_logs):
     monkeypatch.setattr(peers_mod, "MAX_PEERS", 1)
     pools = _pools(root, clock, ["a", "b"])
-    peers = PeerSet(root, "r", 1.0, pools["a"][0].direct, clock=clock, start=False)
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
     _settle(peers)
     _age(peers, clock, [pools["b"][0]], 1.2 * DEAD)
     assert _indexed(peers, pools) == {"b"}  # a died, b took its slot
@@ -1096,7 +1094,7 @@ def test_churn_keeps_32_slots_and_live_pools_win(root, clock, small_logs):
     on disk (a reader without this rule reads it the same way)."""
     g = [f"g{i}" for i in range(32)]
     pools = _pools(root, clock, g)
-    peers = PeerSet(root, "r", 1.0, pools["g0"][0].direct, clock=clock, start=False)
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
     _settle(peers)
     assert _indexed(peers, pools) == set(g)
 
@@ -1158,8 +1156,8 @@ def test_reuse_race_never_returns_wrong_bytes(root):
         lease_s=6.0,
         heartbeat=True,
     )
-    register_pool(root, "a", owner.direct)
-    peers = PeerSet(root, "r", 0.003, owner.direct, clock=real, start=True)
+    register_pool(root, "a")
+    peers = PeerSet(root, "r", 0.003, clock=real, start=True)
     keys = 8
     stop = threading.Event()
     versions = [0] * keys
@@ -1249,8 +1247,8 @@ def test_reuse_race_without_freshness_is_caught_by_header_and_crc(root, monkeypa
         grace_s=0.001,
         heartbeat=True,
     )
-    register_pool(root, "a", owner.direct)
-    peers = PeerSet(root, "r", 1.0, owner.direct, clock=_FrozenBoottime(), start=False)
+    register_pool(root, "a")
+    peers = PeerSet(root, "r", 1.0, clock=_FrozenBoottime(), start=False)
     keys = 8
     size = [3000 + k * 2500 for k in range(keys)]  # extents shift on reuse
     stop = threading.Event()
@@ -1304,7 +1302,7 @@ sys.path.insert(0, %(here)r)
 from posix_dfs_helpers import item, payload
 from lmcache_l2_plugins.posix_dfs import pool as pool_mod
 from lmcache_l2_plugins.posix_dfs.peers import PeerSet
-peers = PeerSet(%(root)r, "r", 0.02, %(direct)r, start=True)
+peers = PeerSet(%(root)r, "r", 0.02, start=True)
 x = item(1, 3 * 4096)
 while peers.read(x[0], payload(x[2].nbytes, 0), 7) is not None:
     time.sleep(0.02)
@@ -1343,11 +1341,11 @@ def test_sigstopped_reader_fails_closed(root):
         lease_s=6.0,
         heartbeat=True,
     )
-    register_pool(root, "a", owner.direct)
+    register_pool(root, "a")
     x = item(1, 3 * 4096)
     owner.store([x])
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
-    code = SIGSTOP_READER % {"here": HERE, "root": root, "direct": owner.direct}
+    code = SIGSTOP_READER % {"here": HERE, "root": root}
     child = subprocess.Popen(
         [sys.executable, "-c", code],
         stdin=subprocess.PIPE,
@@ -1385,13 +1383,12 @@ def test_power_loss_under_a_reader_never_returns_wrong_bytes(root, tmp_path, p_l
     """I1, I3, I4: a reader applied PUTs and DELs that the owner then loses
     to a power loss. Before the owner restarts, after it recovers and while it
     reuses the space, every peer read that succeeds is byte-exact."""
-    register_pool(root, "a", direct=False)
+    register_pool(root, "a")
     journal = str(tmp_path / "journal")
     nops = 80
     acked, deleted = power_loss_child(root, journal, "never", 0, nops)
     clock = FakeClock()
-    direct = _direct_works(root)
-    peers = PeerSet(root, "r", 1.0, direct, clock=clock, start=False)
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
     _settle(peers)
 
     def check(upto, expect_hits=False):
@@ -1425,18 +1422,3 @@ def test_power_loss_under_a_reader_never_returns_wrong_bytes(root, tmp_path, p_l
     check(nops + 40, expect_hits=True)
     peers.close()
     owner.close()
-
-
-def _direct_works(root):
-    """Whether O_DIRECT reads work in ``root`` (tmpfs before 6.6: no)."""
-    try:
-        fd = fmt.open_file(os.path.join(root, "registry"), os.O_RDONLY, True)
-    except OSError:
-        return False
-    try:
-        os.preadv(fd, [fmt.aligned_buffer(fmt.BLOCK)], 0)
-        return True
-    except OSError:
-        return False
-    finally:
-        os.close(fd)

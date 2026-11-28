@@ -94,14 +94,14 @@ def decode_registry(block: Any, _block_no: int = 0) -> Optional[str]:
     return bytes(body[_REG.size : _REG.size + n]).decode()
 
 
-def register_pool(root: str, pool_id: str, direct: bool) -> None:
+def register_pool(root: str, pool_id: str) -> None:
     """Add ``pool_id`` to the namespace registry unless it is already there.
 
     Under an fcntl lock on ``registry``: a torn last block is overwritten,
     otherwise the entry is appended.
     """
     path = os.path.join(root, "registry")
-    fd = acquire_fd(path, direct, create=True)
+    fd = acquire_fd(path, create=True)
     try:
         fcntl.lockf(fd, fcntl.LOCK_EX)
         try:
@@ -237,7 +237,6 @@ class PeerSet:
         root: str,
         own_pool_id: str,
         refresh_s: float,
-        direct: bool,
         clock: Optional[Clock] = None,
         start: bool = True,
         max_reads: int = 4,
@@ -248,7 +247,6 @@ class PeerSet:
             root: Namespace directory.
             own_pool_id: This server's pool, never read as a peer.
             refresh_s: Tick period; each tick polls up to 16 peers.
-            direct: Use O_DIRECT (the owner refuses to start without it).
             clock: Clock source; tests pass a fake.
             start: Start the refresh thread (tests call ``tick`` by hand).
             max_reads: The caller's I/O threads. A peer read in flight for
@@ -260,7 +258,6 @@ class PeerSet:
         self.root = root
         self.own = own_pool_id
         self.refresh_s = refresh_s
-        self.direct = direct
         self.clock = clock or Clock()
         self._peers: list[_Peer] = []
         self._reg_next = 0
@@ -325,7 +322,7 @@ class PeerSet:
                     fd = self._data_fd(peer, e.file)
                 except OSError:
                     return "errno"
-                reason = read_object(fd, khash, e, dst, fmt_fp, self.direct)
+                reason = read_object(fd, khash, e, dst, fmt_fp)
             finally:
                 self._exit_read(peer, t_read)
             pool_mod.fault("load.after_read")
@@ -495,7 +492,7 @@ class PeerSet:
         if self._reg_fd < 0:
             if not os.path.exists(path):
                 return
-            self._reg_fd = acquire_fd(path, self.direct, write=False)
+            self._reg_fd = acquire_fd(path, write=False)
         try:
             # fstat refreshes the cached size: FUSE clips O_DIRECT reads at it.
             ino = os.fstat(self._reg_fd).st_ino
@@ -546,7 +543,7 @@ class PeerSet:
         path = os.path.join(self.root, "pools", pid, "super")
         sb = None
         try:
-            fd = acquire_fd(path, self.direct, write=False)
+            fd = acquire_fd(path, write=False)
             try:
                 sb = fmt.read_super(fd)
             finally:
@@ -619,9 +616,7 @@ class PeerSet:
         t_start = self.clock.boottime()  # before the super read
         try:
             if peer.super_fd < 0:
-                peer.super_fd = acquire_fd(
-                    os.path.join(peer.dir, "super"), self.direct, write=False
-                )
+                peer.super_fd = acquire_fd(os.path.join(peer.dir, "super"), write=False)
             peer.refreshes += 1
             if peer.refreshes % INODE_CHECK_TICKS == 0 and peer.log_fd >= 0:
                 path = os.path.join(peer.dir, "super")
@@ -691,9 +686,7 @@ class PeerSet:
     def _rebuild(self, peer: _Peer, log_name: str, t_start: float) -> None:
         """Read a peer's new log from its start into a fresh table, then swap."""
         try:
-            fd = fmt.open_file(
-                os.path.join(peer.dir, log_name), os.O_RDONLY, self.direct
-            )
+            fd = fmt.open_file(os.path.join(peer.dir, log_name), os.O_RDONLY)
         except OSError:
             logger.exception(
                 "posix_dfs: cannot open log %s of %s", log_name, peer.pool_id
@@ -732,7 +725,7 @@ class PeerSet:
         # Open outside the lock: lookups take it, and an open can hang on a
         # hard mount.
         path = os.path.join(peer.dir, "data.%d" % file)
-        new = fmt.open_file(path, os.O_RDONLY, self.direct)
+        new = fmt.open_file(path, os.O_RDONLY)
         with peer.lock:
             fd = peer.data_fds.setdefault(file, new)
         if fd != new:

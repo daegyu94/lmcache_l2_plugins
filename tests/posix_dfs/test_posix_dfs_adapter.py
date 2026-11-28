@@ -204,11 +204,6 @@ def test_help_names_every_field():
 
 def test_small_l1_alignment_is_refused_with_o_direct(root):
     arena = Arena(1 << 20)
-    probe = make_adapter(root)
-    direct = probe.report_status()["direct_io"]
-    probe.close()
-    if not direct:
-        pytest.skip("this filesystem runs buffered; alignment is not required")
     with pytest.raises(ValueError, match="align_bytes"):
         make_adapter(root, arena.desc(align=64))
     make_adapter(root, arena.desc(align=4096)).close()  # the pool was released

@@ -201,18 +201,14 @@ class PosixDfsL2Adapter(L2AdapterInterface):
             grace_s=config.grace_s,
             lease_s=config.lease_s,
         )
-        if (
-            self._pool.direct
-            and l1_memory_desc is not None
-            and l1_memory_desc.align_bytes < _MIN_L1_ALIGN
-        ):
+        if l1_memory_desc is not None and l1_memory_desc.align_bytes < _MIN_L1_ALIGN:
             self._pool.close()
             raise ValueError(
                 "posix_dfs uses O_DIRECT and needs l1 align_bytes >= %d, got %d"
                 % (_MIN_L1_ALIGN, l1_memory_desc.align_bytes)
             )
         try:
-            register_pool(config.root, config.pool_id, self._pool.direct)
+            register_pool(config.root, config.pool_id)
         except BaseException:
             self._pool.close()
             raise
@@ -220,7 +216,6 @@ class PosixDfsL2Adapter(L2AdapterInterface):
             config.root,
             config.pool_id,
             config.refresh_ms / 1000,
-            self._pool.direct,
             max_reads=config.num_workers,
         )
         super().__init__(max_capacity_bytes=self._pool.capacity_bytes)
