@@ -226,8 +226,8 @@ validation on load is deleted the same way (self-heal).
 A cache may lose objects; it must never return wrong bytes. So stores and
 deletes order what readers can **see**, and validation (§5) makes up for
 what a crash does not keep or a reader cannot see yet. Data writes are never
-synced; PUT and DEL appends are synced only where a returned write may be
-lost while the owner runs on.
+synced on the store path (only a clean close syncs them); PUT and DEL appends
+are synced only where a returned write may be lost while the owner runs on.
 
 - **Ordering.** Every data `pwritev` of a batch has returned before its PUT
   is appended; a reader acts on an object only after reading its PUT. The

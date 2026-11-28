@@ -229,11 +229,11 @@ stores on every pool it was reading. Reads stay correct (they fail closed).
   manifest log is written out when created, so its appends do not need new
   space (except on copy-on-write or deduplicating storage, where a failed
   append fences the pool).
-- On NFS v4, kernel CephFS and local filesystems nothing on the store path
-  is synced; elsewhere manifest appends and the data they publish are. A
-  power loss of the host or of the storage can lose recently stored objects;
-  they come back as misses, never as wrong bytes. A clean `close()` syncs
-  data and manifest first.
+- Data is never synced on the store path. Only manifest appends (except on
+  NFS v4, kernel CephFS and local filesystems), `super` writes, log rotation
+  and a clean `close()` sync; a clean `close()` syncs data and manifest
+  first. A power loss of the host or of the storage can lose recently stored
+  objects; they come back as misses, never as wrong bytes.
 - `clear()` is not implemented yet.
 - Lustre and GPFS may see lock traffic proportional to readers x reuse rate
   (unverified).
