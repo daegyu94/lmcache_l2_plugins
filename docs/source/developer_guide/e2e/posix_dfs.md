@@ -21,8 +21,14 @@ bash .github/e2e/posix_dfs/service.sh stop
 To test a real shared filesystem, skip `start` and set `POSIX_DFS_ROOT` to a
 directory on it (the startup mount check then applies).
 
-## Case
+## Cases
 
-`test_server_roundtrip` runs the shared store, clear-L1 and retrieve case on
-one server. The `exists` probe replays the pool's manifest from disk,
-independently of LMCache's L1.
+- `test_server_roundtrip` runs the shared store, clear-L1 and retrieve case on
+  one server.
+- `test_cross_server_retrieve` starts two servers with pools `server-a` and
+  `server-b` in one namespace. Server A stores four chunks; the probe confirms
+  they are in A's pool only; server B then looks them up as peer hints and
+  retrieves them with identical checksums, and reports one peer.
+
+The `exists` probe replays the pool's manifest from disk, independently of
+LMCache's L1.

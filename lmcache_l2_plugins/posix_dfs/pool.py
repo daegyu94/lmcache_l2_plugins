@@ -20,7 +20,7 @@ provenance.
 from __future__ import annotations
 
 # Standard
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Optional
 import errno
 import fcntl
@@ -71,6 +71,9 @@ class _FdSlot:
 
     fd: int
     refs: int
+    writable: bool
+    # Read-only fds replaced by a read-write one, closed with the last release.
+    retired: list[int] = field(default_factory=list)
 
 
 # fcntl locks belong to the process and are dropped when *any* fd on the file
@@ -110,26 +113,40 @@ def fault(point: str) -> None:
         fault_hook(point)
 
 
-def acquire_fd(path: str, create: bool = False) -> int:
-    """Return the process-wide read-write fd for ``path``, opening it on first use.
+def acquire_fd(path: str, create: bool = False, write: bool = True) -> int:
+    """Return the process-wide fd for ``path``, opening it on first use.
 
     Args:
         path: File to open (with O_DIRECT).
-        create: Create the file if it is missing.
+        create: Create the file if it is missing (only with ``write``).
+        write: Open read-write. A reader passes False: on a DFS that grants
+            per-client capabilities, a write-open file the client never writes
+            still holds write caps, and another client's ``stat`` then waits
+            for this client to return them, which a partitioned client never
+            does. A read-only acquire reuses a read-write fd if the process
+            already has one.
 
     Returns:
-        The fd.
+        The fd; read-write if ``write``.
     """
     key = os.path.realpath(path)
     with _path_lock(key):
         with _fd_lock:
             slot = _fd_table.get(key)
-            if slot is not None:
+            if slot is not None and (slot.writable or not write):
                 slot.refs += 1
                 return slot.fd
-        fd = fmt.open_file(path, os.O_RDWR | (os.O_CREAT if create else 0))
+        flags = (os.O_RDWR if write else os.O_RDONLY) | (os.O_CREAT if create else 0)
+        fd = fmt.open_file(path, flags)
         with _fd_lock:
-            _fd_table[key] = _FdSlot(fd, 1)
+            if slot is None:
+                _fd_table[key] = _FdSlot(fd, 1, write)
+            else:
+                # Upgrade: the read-only fd stays open until the last release,
+                # as its holders still use it and closing it drops the locks.
+                slot.retired.append(slot.fd)
+                slot.fd, slot.writable = fd, True
+                slot.refs += 1
         return fd
 
 
@@ -143,7 +160,8 @@ def release_fd(path: str) -> None:
             if slot.refs:
                 return
             del _fd_table[key]
-        os.close(slot.fd)
+        for fd in [slot.fd, *slot.retired]:
+            os.close(fd)
 
 
 def _path_lock(key: str) -> threading.Lock:
