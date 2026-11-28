@@ -1110,7 +1110,7 @@ def _versioned(k: int, v: int, n: int = 6000) -> tuple:
 
 def _check(k: int, data: bytes) -> bool:
     kk, v = struct.unpack_from("<QQ", data)
-    return kk == k and data == bytes(_versioned(k, v)[2])
+    return kk == k and data == bytes(_versioned(k, v, len(data))[2])
 
 
 def test_reuse_race_never_returns_wrong_bytes(root):
@@ -1170,6 +1170,101 @@ def test_reuse_race_never_returns_wrong_bytes(root):
     print("accepted", accepted, "misses", reasons, "reuses", reused)
     assert wrong == 0
     assert accepted > 1000 and reused > 100
+
+
+class _FrozenBoottime(pool_mod.Clock):
+    """Test seam: BOOTTIME never moves, so every refresh stays fresh and the
+    freshness check (I3) never refuses a read."""
+
+    def __init__(self) -> None:
+        self.t = time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    def boottime(self) -> float:
+        return self.t
+
+
+def _blocks_last_first(real):
+    """``fmt.pwrite_full`` that writes data-file I/O one 4 KiB block at a
+    time, last block first, so an object's header lands after its payload (as
+    on a client that buffers and reorders O_DIRECT writes)."""
+
+    def write(fd, bufs, offset, total):
+        if "/data." not in os.readlink("/proc/self/fd/%d" % fd):
+            return real(fd, bufs, offset, total)
+        blocks, off = [], offset
+        for b in bufs:
+            mv = memoryview(b)
+            blocks += [(off + s, mv[s : s + 4096]) for s in range(0, len(mv), 4096)]
+            off += len(mv)
+        for o, mv in reversed(blocks):
+            real(fd, [mv], o, len(mv))
+            time.sleep(0)  # let readers in between the blocks
+
+    return write
+
+
+def test_reuse_race_without_freshness_is_caught_by_header_and_crc(root, monkeypatch):
+    """I1 alone: with the freshness check bypassed, G undersized (1 ms) and
+    headers landing after payloads, readers hit reused extents through stale
+    entries; header and CRC checks reject them all, and no accepted read is
+    wrong."""
+    monkeypatch.setattr(fmt, "pwrite_full", _blocks_last_first(fmt.pwrite_full))
+    owner = make_pool(
+        root,
+        pool_mod.Clock(),
+        pool_id="a",
+        nfiles=1,
+        capacity_bytes=1 << 20,
+        grace_s=0.001,
+        heartbeat=True,
+    )
+    register_pool(root, "a", owner.direct)
+    peers = PeerSet(root, "r", 1.0, owner.direct, clock=_FrozenBoottime(), start=False)
+    keys = 8
+    size = [3000 + k * 2500 for k in range(keys)]  # extents shift on reuse
+    stop = threading.Event()
+
+    def churn():
+        v = 0
+        owner.store([_versioned(k, 0, size[k]) for k in range(keys)])
+        while not stop.is_set():
+            v += 1
+            for k in range(keys):
+                owner.delete([item(k, 1)[0]])
+                owner.store([_versioned(k, v, size[k])])
+
+    writer = threading.Thread(target=churn)
+    writer.start()
+    counts: dict = {}
+    wrong = reads = 0
+    rng = random.Random(1)
+    deadline = time.monotonic() + 30
+    try:
+        peers.tick()
+        while time.monotonic() < deadline:
+            reads += 1
+            if reads % 200 == 0:
+                peers.tick()  # new entries, made stale again by the churn
+            k = rng.randrange(keys)
+            dst = payload(size[k], 0)
+            reason = peers.read(item(k, 1)[0], dst, 7)
+            if reason is None:
+                reason = "ok"
+                wrong += not _check(k, bytes(dst))
+            counts[reason] = counts.get(reason, 0) + 1
+            rejected = counts.get("header", 0) + counts.get("generation", 0)
+            if reads >= 2000 and counts.get("crc", 0) >= 5 and rejected >= 5:
+                break
+    finally:
+        stop.set()
+        writer.join()
+        peers.close()
+        owner.close()
+    print("reads", reads, "by reason", counts)
+    assert wrong == 0
+    assert counts.get("crc", 0) >= 5, counts
+    assert counts.get("header", 0) + counts.get("generation", 0) >= 5, counts
+    assert "stale" not in counts  # the freshness check never fired
 
 
 SIGSTOP_READER = """
