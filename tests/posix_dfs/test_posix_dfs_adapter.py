@@ -482,3 +482,72 @@ def test_close_returns_while_a_store_hangs(root, monkeypatch):
         assert lookup(adapter, [key(1)]) == [False]
     finally:
         adapter.close()
+
+
+def test_hung_peer_loads_leave_own_stores_and_loads_running(root, monkeypatch):
+    """Loads stuck on another pool's file take none of the threads this
+    pool's stores and loads run on."""
+    arena = Arena()
+    a = make_adapter(root, arena.desc(), pool_id="a", refresh_ms=50)
+    # refresh_ms far above the gap between the two loads below: neither may
+    # count as stuck (and be refused as busy) before both are in the hook.
+    b = make_adapter(
+        root, arena.desc(), pool_id="b", refresh_ms=1000, lease_s=1.0, num_workers=2
+    )
+    release = threading.Event()
+    try:
+        peer_keys = [key(1)]
+        assert store(a, peer_keys, [arena.obj((2, 8, 256, 8), fill=1.0)])
+        deadline = time.monotonic() + 10
+        while lookup(b, peer_keys) != [True]:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        entered = threading.Semaphore(0)
+
+        def hang(point):
+            if point == "peer.resolved":
+                entered.release()
+                release.wait(30)
+
+        monkeypatch.setattr(pool_mod, "fault_hook", hang)
+        for _ in range(2):  # both load threads, inside the uncapped window
+            b.submit_load_task(peer_keys, [arena.obj((2, 8, 256, 8))])
+        assert entered.acquire(timeout=10) and entered.acquire(timeout=10)
+        own = [key(2)]
+        assert store(b, own, [arena.obj((2, 8, 256, 8), fill=2.0)])
+        assert load(b, own, [arena.obj((2, 8, 256, 8))]) == [True]
+    finally:
+        release.set()
+        b.close()
+        a.close()
+
+
+def test_close_returns_while_a_peer_load_hangs(root, monkeypatch):
+    """A load stuck on a peer's file does not block close; close raises, as
+    the load may still write its L1 buffer."""
+    arena = Arena()
+    a = make_adapter(root, arena.desc(), pool_id="a", refresh_ms=50)
+    b = make_adapter(root, arena.desc(), pool_id="b", refresh_ms=50, lease_s=1.0)
+    release = threading.Event()
+    try:
+        keys = [key(1)]
+        assert store(a, keys, [arena.obj((2, 8, 256, 8), fill=1.0)])
+        deadline = time.monotonic() + 10
+        while lookup(b, keys) != [True]:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        entered = threading.Event()
+
+        def hang(point):
+            if point == "peer.resolved":
+                entered.set()
+                release.wait(30)
+
+        monkeypatch.setattr(pool_mod, "fault_hook", hang)
+        b.submit_load_task(keys, [arena.obj((2, 8, 256, 8))])
+        assert entered.wait(10)
+        raised = _close_within(b, 5)
+        assert len(raised) == 1 and isinstance(raised[0], RuntimeError)
+    finally:
+        release.set()
+        a.close()

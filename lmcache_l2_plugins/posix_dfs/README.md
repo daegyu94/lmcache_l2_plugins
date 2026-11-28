@@ -2,11 +2,11 @@
 
 A persistent L2 tier shared by every LMCache MP server, on a POSIX distributed
 filesystem you already run. Each server owns one pool in a shared directory
-and is its only writer. Every load is validated (length, layout fingerprint, header,
+and is its only writer; the other servers read it directly from the
+filesystem. Every load is validated (length, layout fingerprint, header,
 CRC), so a race, a torn write or a stale owner's late write becomes a miss,
 never wrong bytes (barring a 2^-32 CRC match). Pure Python, no core changes,
-no RPCs between servers. Reading the other servers' pools comes in the next
-PR of the series; until then each server reads only its own pool.
+no RPCs between servers.
 
 Why not `fs_native` or `nixl_store` on the same DFS: in `fs_native` (and
 `nixl_store_dynamic`) the directory is the index, so every store, load and
@@ -67,7 +67,8 @@ lmcache server ... --l2-adapter '{
 | `align_kb` | 4 | extent alignment; fixed when the pool is created |
 | `grace_s` | 5 | quarantine before a freed extent is reused |
 | `lease_s` | 90 | owner lease (see Failures below); must be below `54 x grace_s` |
-| `num_workers` | 4 | I/O threads; at least 2 |
+| `refresh_ms` | 200 | how often each server reads the other pools' manifests |
+| `num_workers` | 4 | I/O threads for this pool, and as many again for loads from other pools; at least 2 |
 
 Also required:
 
@@ -91,10 +92,17 @@ Correctness rests on this contract, not on filesystem names:
 4. Data writes become visible eventually. Until then a read is a miss.
 
 The plugin does not check filesystem names. Start fails if O_DIRECT or fcntl
-locks do not work at all. One client cannot test 1 or 3 alone; the next PR of
-the series tests them against the other servers' pools. The lock lease,
-buffered access and requirement 4 are not checked; meeting them is up to the
-operator:
+locks do not work at all. One client cannot test 1 or 3 alone, so each server
+tests them against the live pools it reads:
+
+- A pool whose owner's lock this server cannot see fails closed (listed in
+  `peers_failed`): its keys miss until that owner restarts.
+- If an open fd here does not see another server's `super` write within
+  `0.1 x grace_s`, this server stops reading other pools and stops storing
+  and serving its own (`contract_violation` in its status) until it restarts.
+
+The lock lease, buffered access, the manifest part of 3 and requirement 4 are
+not checked; meeting them is up to the operator:
 
 - **NFS**: 4.x and a `sync` export. NFSv3 locks have no lease: the lock of
   a lost client can block the next owner of its pool with `PoolBusyError`
@@ -113,9 +121,17 @@ operator:
 - **Store**: the owner writes the object to a free extent with O_DIRECT, then
   appends a record to its manifest log and syncs it (one sync per group of
   stores). Data is never synced.
+- **Read the other pools**: each server registers in `<root>/registry` and
+  reads every other pool's new manifest records every `refresh_ms`. A key found
+  in another pool is a lookup hint; the load reads that pool's file and
+  validates it. A reader that falls behind by more than `0.9 x grace_s` (GC,
+  SIGSTOP, a hung mount) gets misses.
 - **Delete**: a freed extent waits `grace_s` before reuse, so readers that
   know the key drop it first.
 - **Restart**: the pool is recovered from its manifest.
+- Each server indexes at most 32 other pools, and live pools take the slots
+  of pools that have not changed for 10 minutes. Beyond 32 servers, use one
+  namespace per model or rack.
 
 ## Failures
 
@@ -128,8 +144,13 @@ operator:
   `PoolBusyError` until then (Lustre: about 100 s with the default timeout).
 - **Lost heartbeat**: an owner whose lease is not renewed for `lease_s / 2`
   stops writing until it restarts.
-- **Hung mount**: adapter `close()` waits `lease_s / 2` for stuck tasks, then
-  raises.
+- **Hung pool or mount**: only the reads of that pool fail. Loads from other
+  pools run on their own threads, so they never hold up this pool's stores and
+  loads; loads stuck on one pool are capped, and further loads from it miss as
+  `busy`. Adapter `close()` waits `lease_s / 2` for stuck tasks, then raises.
+- **Filesystems with per-client lock grants** (not validated): an
+  unreachable reader may hold grants long enough that an owner stops
+  writing. Reads stay correct.
 - **Power loss**: recently stored objects can be lost. They come back as
   misses.
 - A second owner of the same `pool_id` fails with `PoolBusyError` (with
@@ -141,6 +162,7 @@ operator:
 
 - **Headroom**: keep `(1 - trigger_watermark) x capacity >= store bandwidth x
   (grace_s + 1 s)`.
+- **Memory**: about 200 bytes per indexed object of the other pools.
 - **Filesystem space**: the sum of all pools' `capacity_gb` must fit the free
   space and quota. A full filesystem fails stores, and if the manifest log
   then fills up, its rotation fails and the owner stops writing.
@@ -162,9 +184,10 @@ pytest tests/posix_dfs
 
 The unit tests need no services. CI runs them and a single-server e2e on a
 local filesystem only. Behaviour on a real DFS (cluster-wide locks,
-cross-client visibility, partition and takeover) is covered by a multi-client
-harness run by hand, added with the next PR of the series under
-`tools/posix_dfs_matrix/`.
+cross-client visibility, partition and takeover) is covered by the
+multi-client harness in
+[`tools/posix_dfs_matrix/`](https://github.com/LMCache/lmcache_l2_plugins/tree/main/tools/posix_dfs_matrix),
+run by hand: it needs root and changes host state.
 
 `extent_allocator.py` is a copy of LMCache's raw_block allocator from
 LMCache#6955 (`9def7126e`), owned by this plugin; a test pins its sha256.
