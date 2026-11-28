@@ -181,7 +181,8 @@ log block = magic DFSL, epoch u32, block_no u64, nrec u16, nbytes u16, records..
 
 1. **Fence.** Refuse the batch unless the last successful heartbeat is younger
    than `lease_s / 2` on `CLOCK_BOOTTIME` (suspend counts) and the pool is not
-   fenced. Keys in flight or already indexed are skipped.
+   fenced; reaching that age fences the pool for good (§7.3). Keys in flight
+   or already indexed are skipped.
 2. **Allocate** extents and gens.
 3. **Write** each object with one `pwritev(fd, [header, payload[:aligned], tail_bounce])`;
    only the last partial block is copied. Check every return length; a failed
@@ -196,8 +197,9 @@ log block = magic DFSL, epoch u32, block_no u64, nrec u16, nbytes u16, records..
    insurance, not the fence in the proof: epoch-named logs already make a
    zombie's appends invisible, and the lease check (step 1) still runs on
    every commit. Bounding it to one read per interval removes a serial round
-   trip from most stores on any filesystem. The interval is far below the
-   G + `lease_s` for which a takeover holds all free space (§7.4). Heartbeat,
+   trip from most stores on any filesystem. An unclean takeover replays only
+   after waiting out the old owner's lease (§7.3), so PUTs a stale owner
+   publishes inside the interval are replayed, not lost or overlapped. Heartbeat,
    rotation and clean close always read `super`, because each precedes a
    `super` write.
 5. **Append** the batch's PUT blocks (an append never shares a block with an
@@ -240,10 +242,11 @@ append is synced.
   design does not need the data to be visible to other clients by then:
   data writes may become visible late (on a client that buffers writes,
   only after writeback), and validation turns every not-yet-visible or
-  stale data read into a miss. Log and `super` writes are different: once
-  an append or `super` write returns (synced), every
-  client must see it within δ = 0.1 G, also through an fd it already holds
-  open. A refresh that reads an invisible block as the log's end still
+  stale data read into a miss. Log and `super` writes are different: they
+  need bounded staleness with T ≤ δ = 0.1 G through held fds, that is, once
+  an append's or `super` write's `fdatasync` returns, every other client
+  sees it within δ, also through an fd it already holds open. Data needs
+  only eventual visibility. A refresh that reads an invisible block as the log's end still
   counts as fresh, so a DEL seen later than δ breaks I3 (§5.3) and leaves
   only the CRC between a reused extent and wrong bytes, as with two owners
   (§7.4). It also needs cluster-wide fcntl locks (§7.1), and data writes
@@ -372,8 +375,8 @@ offsets do not matter, but the two clocks are assumed to run at the same rate.
 *Sizing.* `G ≥ 2 × (peer_period + p99_tick)`, `peer_period = ceil(N / 16) ×
 refresh_ms`. The plugin logs a warning when N changes and G is too small; remote
 hits fail closed meanwhile. Default G = 5 s. Headroom rule: `(1 − watermark) ×
-capacity ≥ store_bw × (G + 1 s)`; after an unclean restart all free space is held
-for G + `lease_s` (about 85 s of failed stores by default).
+capacity ≥ store_bw × (G + 1 s)`; after a restart all free space is held for G,
+after an unclean one from the end of the takeover wait (§6.1).
 
 ### 5.4 Checksum
 
@@ -394,28 +397,45 @@ core with the GIL released (zlib about 6.5).
 2. Lock `super` (one fd for the process lifetime) and read both copies. Neither
    valid in a non-empty directory: refuse. Geometry or version mismatch:
    `PoolMismatchError`.
-3. Replay `log_name` up to the first invalid block: a DEL cancels the PUT with the
-   same `gen`; overlapping extents keep the higher gen; extents outside the
-   configured slabs are dropped. **No header reads** (R11): the CRC check on load
-   and delete-on-failure self-heal. After a power loss the replayed prefix can
-   be shorter than what readers applied, and its entries can name extents whose
-   data did not persist or was overwritten after a lost DEL (§4.1); nothing in
-   the unsynced tail is trusted beyond what a load validates.
-4. Write `super` with the new epoch and a new `boot_nonce` before any data write.
-5. Write the compacted `log.<epoch>.<n>` (O_EXCL, `n + 1` on EEXIST), `fdatasync`,
-   then write `super` naming it.
-6. **Only now** start the takeover quarantine (R3): every free byte of every slab
-   enters the FIFO at `now + G` (previous `clean_close`) or `now + G + lease_s`.
-   This also covers entries recovery dropped silently (including PUTs readers
-   applied whose log blocks a power loss lost): readers can see that they are
-   gone only once the new `super` is durable. Old data that lands late on those
-   extents can come from a zombie, or on a client that buffers writes from
-   a published write still in that client's writeback; R7 leaves both to
-   validation.
-7. Unlink every other `log.*` in the pool directory after G (orphans of crashed
-   rotations).
+3. Take the epoch `max(prev.epoch, epochs in log names) + 1` (log names carry
+   their writer's epoch, so no replay is needed) and write `super` with it, a
+   new `boot_nonce` and the old `log_name` into **both** slots before any data
+   write. A single late write of the old owner then cannot hide the bump.
+4. **Unclean takeover** (previous `super` not `clean_close`): wait
+   `W = lease_s / 2 × 1.001 + δ + 1 s` on `CLOCK_BOOTTIME`, counted from just
+   before the epoch write, with no `super` writes and nothing indexed or
+   written (lookups miss, stores fail). The first heartbeat after `W` reads
+   `super`: a higher epoch or a foreign nonce fences; a lower newest copy (the
+   old owner overwrote both slots, which may have renewed its lease) rewrites
+   both slots and restarts the wait; otherwise it writes one heartbeat and
+   goes on. Why this suffices is in §7.3. A clean previous close skips the
+   wait.
+5. Replay up to the first invalid block: after a clean close the log `super`
+   names, after a wait the newest `log.<e>.<n>` of an older epoch (the old
+   owner may have rotated after our first read; a missing log replays as
+   empty). A DEL cancels the PUT with the same `gen`; overlapping extents keep
+   the higher gen; extents outside the configured slabs are dropped; a gen of
+   this or a later epoch refuses start. **No header reads** (R11): the CRC
+   check on load and delete-on-failure self-heal. After a power loss the
+   replayed prefix can be shorter than what readers applied, and its entries
+   can name extents whose data did not persist or was overwritten after a
+   lost DEL (§4.1); nothing in the unsynced tail is trusted beyond what a load
+   validates.
+6. Write the compacted `log.<epoch>.<n>` (O_EXCL, `n + 1` on EEXIST), `fdatasync`,
+   check the lease and `super`, then write `super` naming it.
+7. **Only now** start the takeover quarantine (R3): every free byte of every slab
+   enters the FIFO at `now + G`. This covers entries recovery dropped
+   silently (including PUTs readers applied whose log blocks a power loss
+   lost): readers can see that they are gone only once the new `super` is
+   durable. The old owner's lease ran out before the replay (step 4), so the
+   lease term the quarantine used to carry is gone. Old data that lands late
+   on those extents can come from a zombie's in-flight writes, or on a client
+   that buffers writes from a published write still in that client's
+   writeback; R7 leaves both to validation. Every other `log.*` is unlinked
+   after G (orphans of crashed rotations).
 8. **Accounting** (R5): nothing in `__init__`; one `_notify_keys_stored(recovered,
-   sizes)` in `set_backend_identity` (listeners register later), and a replay in
+   sizes)` in `set_backend_identity`, or at the end of the takeover wait if
+   that comes later (listeners register later), and a replay in
    `register_listener`. Recovered bytes are counted exactly once.
 
 A brand-new pool needs no quarantine: no reader can hold an entry for it.
@@ -450,8 +470,8 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
   documented but not checked: `tuneUseGlobalFileLocks` on (the
   default off makes fcntl locks node-local), `tuneRemoteFSync` on (off keeps
   `fsync` on the client, which voids the log-append and `super` syncs of
-  §4.1), and, as it has no lock lease in the NFS sense, `lease_s / 2` below
-  the time the servers take to drop a dead client. Every other mount is
+  §4.1); it has no lock lease in the NFS sense, so a takeover waits until the
+  servers drop a dead client. Every other mount is
   accepted without a warning: the code does not branch on filesystem
   names beyond these refusals. How to meet the contract on GlusterFS
   (`strict-o-direct on`, `remote-dio disable`, cache xlators off),
@@ -476,31 +496,44 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
 
 ### 7.3 Zombie owner
 
-- Heartbeat every `lease_s / 6` (default lease 80 s): read `super`
+- Heartbeat every `lease_s / 6` (default lease 90 s): read `super`
   through the locked fd, check epoch and `boot_nonce`, write `heartbeat_ctr + 1`.
   EIO, EBADF, ESTALE or a higher epoch self-fences (stop all writes, report
   unhealthy). A lower epoch (a zombie's late `super` write) is rewritten.
-- A writer whose heartbeat age reaches `lease_s / 2` refuses every write (store,
-  delete, rotation, clean close) and reports unhealthy. The age is checked at
-  the start of a batch and again before its append, not per data write: a
-  data write issued after the limit only lands in an extent no PUT names.
-  `lease_s / 2` must not exceed the time the filesystem takes to drop a dead
-  client's lock (NFS server lease, GlusterFS `network.ping-timeout`), or a
-  partitioned owner can still be writing when its pool is taken over. The
-  default 80 s keeps `lease_s / 2` below knfsd's 90 s lease, GlusterFS's
-  default 42 s ping-timeout and CephFS's default 60 s `session_timeout`.
-  The client cannot read the server values, so nothing checks this at
-  start (README). The age uses
-  `CLOCK_BOOTTIME` (R6); the quarantine may stay on the monotonic clock because a
-  stopped clock only delays reuse.
+- A writer whose heartbeat age reaches `lease_s / 2` fences for good and
+  reports unhealthy: no store, delete, rotation, clean close, and no later
+  heartbeat renews it (a successor may have waited the lease out and
+  replayed). The age is checked at the start of a batch, before every data
+  `pwritev` and again before its append, so at most one data write per I/O
+  thread is issued after the limit. The age counts from just before the
+  heartbeat's `super` read and uses `CLOCK_BOOTTIME` (R6), so a suspended
+  owner resumes fenced; the quarantine may stay on the monotonic clock
+  because a stopped clock only delays reuse.
+- **Takeover wait** (§6.1 step 4). It does not depend on how long the
+  filesystem takes to drop a dead client's lock. Let B's epoch bump be
+  visible at t_B (both slots written, plus δ). An old owner A that reads
+  `super` after t_B sees the higher epoch and fences, so every heartbeat A
+  completes started before t_B, unless A overwrote both of B's slots; B
+  writes nothing during the wait, so its final read sees that and restarts.
+  A therefore issues no batch, data write or append after
+  `t_B + lease_s / 2`, B's wait W covers that with δ, a clock-rate allowance
+  of 10^-3 and 1 s, and B's replay sees A's final DELs and PUTs. An append
+  A issued before its limit that returns later (a pause between the check
+  and the I/O) goes to A's log, which B has already compacted away from:
+  harmless, as A cannot start a reusing batch. This rests on the contract
+  of §4.1: if held-fd `super` reads could stay stale beyond δ, an
+  unpartitioned A would never see B's epoch, its heartbeats would keep
+  renewing, and reads would fall to the CRC alone. Not covered: a guest
+  whose `CLOCK_BOOTTIME` stops while its VM is paused (unverified for
+  common hypervisors), which resumes with a fresh-looking lease.
 - **Residual (R7).** On NFS and Gluster, writes issued between the partition and
   `last_heartbeat + lease_s / 2` can land after takeover: their count is bounded
   by the I/O pool depth (on a client that buffers writes, by its writeback
   window, and they include writes that returned and were published), their
   time is **unbounded** (a `hard` mount retransmits
-  after the heal, against any later incarnation). `G + lease_s` covers only the
-  pre-expiry window, and `clean_close` of incarnation e says nothing about a
-  zombie of e − 1. Only validation catches these writes, which is why owner CRC
+  after the heal, against any later incarnation). The takeover wait covers
+  only writes issued before the limit that complete normally, and
+  `clean_close` of incarnation e says nothing about a zombie of e − 1. Only validation catches these writes, which is why owner CRC
   checks and DEL-on-failure stay.
 
 ### 7.4 Two owners of one pool (locks that are not cluster-wide)
@@ -510,18 +543,15 @@ If the lock is node-local (BeeGFS with `tuneUseGlobalFileLocks` off, an NFS
 where it can be detected; what follows is what happens where it cannot.
 
 - **Sequential starts** (B starts after A's epoch bump is durable). B reads
-  `super`, takes epoch `e + 1` over A's `e`, writes a new log and a `super`
-  naming it, and quarantines all free space. A fences at its next `super`
-  check: the first group commit `super_recheck_s` or more after its last
-  check, or the next heartbeat (at most `lease_s / 6`). Until then A behaves
-  like the zombie of §7.3, but unpartitioned, so its window is one commit plus
-  `super_recheck_s`, or a heartbeat period when A is idle, instead of
-  `lease_s / 2`, and its PUTs go to its
-  own log, which readers stop following once B's `super` names B's log. B's
-  start also schedules A's log for unlink after G. B holds all free space in
-  its takeover quarantine for G + `lease_s`, longer than A's window, so B's
-  writes do not overlap A's; the overlap is A reusing, after its own DELs,
-  extents that B replayed as live.
+  `super`, takes epoch `e + 1` over A's `e` and, as A's close was not clean,
+  waits out A's lease before it replays (§6.1, §7.3). A fences at its next
+  `super` check: the first group commit `super_recheck_s` or more after its
+  last check, or the next heartbeat (at most `lease_s / 6`), and at the
+  latest at heartbeat age `lease_s / 2`. Everything A appends until then is
+  in A's log when B replays it, so B indexes A's final state; A's reuse of an
+  extent after its own DEL is replayed as such instead of overlapping an
+  entry B holds live. If A closed cleanly first, B does not wait, and A
+  writes nothing after its clean close.
 - **Concurrent starts** (both read `super` before either writes). Both take
   the same epoch with different `boot_nonce`s; `O_EXCL` gives them different
   log names (assuming `O_EXCL` is atomic on the filesystem). Their `gen`s
@@ -739,10 +769,10 @@ server it picked, not to the key's owner.
 | # | invariant |
 |---|---|
 | I1 | A load succeeds only if exactly `length` bytes were read and magic, header CRC, version, `key_hash`, `gen`, `ns_gen`, `length`, `fmt_fp` and the extent table equal the entry, `length` equals the destination's length, `fmt_fp` equals the destination's fingerprint and the seeded CRC matches. Otherwise bit 0, and L1 bytes outside the object are never written |
-| I2 | An extent is handed out again only ≥ G after the point at which readers can see it is gone: its DEL append returned, or a `super` naming a log without it is durable (takeover: G, or G + lease after an unclean close) |
+| I2 | An extent is handed out again only ≥ G after the point at which readers can see it is gone: its DEL append returned, or a `super` naming a log without it is durable (takeover: G after the compacted log's `super`; after an unclean close that comes only after the takeover wait) |
 | I3 | A peer read is accepted only if `now_boottime − r < G − δ` after the read, `r` being the start of a refresh that began before the entry was resolved, read the log to its first invalid block and published its changes |
 | I4 | Visibility ordering: data `pwritev` returned → PUT appended → index publish; DEL appended → quarantine timestamp. Data is never synced; every PUT and DEL append is synced before it is published (§4.1). A peer that reads a PUT before its data is visible, a crash before writeback or a power loss may leave a PUT over old, zero or partial data, and validation (I1) makes every such read a miss (an own entry is dropped on first load), never wrong bytes. Synced: `super(epoch + 1)` before the first data write, a log before the `super` naming it, the `super` naming a log before the first append to it, data files and log before `clean_close` |
-| I5 | At most one unfenced writer per pool. A writer self-fences at heartbeat age lease/2 (BOOTTIME), on a higher epoch, EIO or EBADF. A log is written only by the incarnation named in it |
+| I5 | At most one unfenced writer per pool. A writer self-fences for good at heartbeat age lease/2 (BOOTTIME), on a higher epoch, EIO or EBADF. After an unclean close the next incarnation replays and writes only after waiting lease/2 + δ + 1 s (with a 10^-3 clock-rate allowance) from its two-slot epoch bump, restarting the wait if an older copy replaced both slots. A log is written only by the incarnation named in it |
 | I6 | No `(pool, gen)` is reused; `gen` increases strictly across incarnations |
 | I7 | Every slab byte is in exactly one of {live, in flight, quarantined, free}; each extent is freed exactly once |
 | I8 | Replay yields the index of a prefix of the appended log: all of it after `kill -9` or a clean close, possibly less after a power loss; rotation never loses a published key; readers change logs only through `super` |
@@ -783,6 +813,22 @@ server it picked, not to the key's owner.
   page-cache copy on one client is not invalidated by another client's
   O_DIRECT write). All are assumed, not checked, beyond the fstype rules
   of §7.1.
+- **Follow-up: contract hardening** (not implemented). Four steps would
+  turn more of the contract from assumed into checked or tolerated: (1) a
+  64-bit payload check (CRC-32 and CRC-32C as `FORMAT_VERSION 2`), so a
+  read that mixes two writes is a 2^-64 trial instead of 2^-32, whatever
+  the filesystem's ordering, which is also what buffered I/O on a shared
+  filesystem needs (§7.2); (2) a runtime held-fd check: every few peer
+  refreshes, read a peer's `super` through the held fd and a freshly opened
+  one, and fail that peer closed if the fresh copy stays newer for longer
+  than δ (one client cannot detect cross-client staleness on its own, so
+  this needs the peer's owner as the second client); it would replace the
+  JuiceFS name check of §7.1; (3) a zombie detector: an owner or reader that
+  sees a lower-epoch `super` copy whose `heartbeat_ctr` keeps advancing
+  after a takeover reports the pool unhealthy and fails it closed instead
+  of only rewriting the slot; (4) a revalidate mode that reopens `super` and
+  the log on every refresh (§10.1), which would make close-to-open
+  filesystems usable at the metadata cost estimated there.
 - `clear()` and RL weight resets come in PR 3 (after LMCache #6328): a namespace
   tag fence, not a weight reset by itself; every server must reset its L1 too.
 - Exports must be `sync`: an `async` export acknowledges `COMMIT` before the

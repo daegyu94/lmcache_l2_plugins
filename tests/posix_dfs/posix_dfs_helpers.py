@@ -36,8 +36,15 @@ class FakeClock:
         self.t += seconds
 
 
-def make_pool(root: str, clock=None, pool_id: str = "a", **kw) -> OwnerPool:
-    """Open a small pool: 8 slabs of 1 MiB in 2 files, G = 1 s, lease 6 s."""
+def make_pool(
+    root: str, clock=None, pool_id: str = "a", wait: bool = True, **kw
+) -> OwnerPool:
+    """Open a small pool: 8 slabs of 1 MiB in 2 files, G = 1 s, lease 6 s.
+
+    After an unclean close the pool waits out the old owner's lease before it
+    replays; with ``wait`` (and a fake clock) that wait is skipped through by
+    advancing the clock and running one heartbeat.
+    """
     args = dict(
         capacity_bytes=8 * MiB,
         slab_bytes=MiB,
@@ -48,7 +55,12 @@ def make_pool(root: str, clock=None, pool_id: str = "a", **kw) -> OwnerPool:
         heartbeat=False,
     )
     args.update(kw)
-    return OwnerPool(root, pool_id, clock=clock or FakeClock(), **args)
+    clock = clock or FakeClock()
+    pool = OwnerPool(root, pool_id, clock=clock, **args)
+    if wait and pool.recovering and isinstance(clock, FakeClock):
+        clock.advance(pool.takeover_wait_s())
+        pool.heartbeat()
+    return pool
 
 
 def payload(n: int, seed: int, aligned: bool = True) -> memoryview:

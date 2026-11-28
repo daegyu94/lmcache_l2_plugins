@@ -43,7 +43,9 @@ from lmcache_l2_plugins.posix_dfs.peers import (
 
 
 def _owner(root, clock, pool_id):
-    pool = make_pool(root, clock, pool_id=pool_id)
+    # A lease far above the time steps below: an owner that heartbeats each
+    # step stays writable (a lapsed lease is never renewed).
+    pool = make_pool(root, clock, pool_id=pool_id, lease_s=4000.0)
     register_pool(root, pool_id, pool.direct)
     return pool
 
@@ -192,31 +194,30 @@ def test_put_visible_before_its_data_is_a_miss_then_a_hit(
     a.close()
 
 
-def test_put_inside_the_super_recheck_window_after_takeover_is_invisible(
+def test_put_inside_the_super_recheck_window_during_takeover_is_kept(
     root, clock, monkeypatch
 ):
     """§7.4 sequential start: owner A publishes inside its no-recheck window
-    after B took the pool over. A reader that follows B's super never indexes
-    that PUT, B hands out no extent before G + lease_s, and A's next commit
-    after the window fences."""
+    after B bumped the epoch. B replays only after waiting out A's lease, so
+    B and a reader that follows B's super index that PUT, and A, whose lease
+    has lapsed by then, is fenced for good."""
     a = _owner(root, clock, "a")
     x1, x2, x3 = item(1, 9000), item(2, 9000), item(3, 9000)
     assert a.store([x1])[1]  # A's super check passes now
     # A second owner of the same pool in this process (a node-local lock).
     monkeypatch.setattr(pool_mod, "_owned", set())
-    b = make_pool(root, clock, pool_id="a")
+    b = make_pool(root, clock, pool_id="a", wait=False, lease_s=a.lease_s)
+    assert b.recovering and b.lookup(x1[0]) is None
     assert a.store([x2])[1]  # inside A's window: published to A's own log
+    clock.advance(b.takeover_wait_s())
+    b.heartbeat()
+    assert not b.recovering
+    with pytest.raises(pool_mod.PoolFencedError):
+        a.store([x3])
+    assert b.lookup(x1[0]) and b.lookup(x2[0])
     peers = _reader(root, clock, b)
     _settle(peers)
-    assert peers.lookup(x1[0])  # B replayed A's log at its start
-    assert not peers.lookup(x2[0])
-    assert _read(peers, x2)[0] == "absent"
-    clock.advance(a.super_recheck_s)  # past A's window: its next commit fences
-    assert a.store([x3]) == ([], False) and a.fenced is not None
-    clock.advance(b.grace_s + b.lease_s - a.super_recheck_s - 0.01)
-    b.heartbeat()
-    assert b.store([item(4, 9000)]) == ([], False)  # all free space still held
-    assert b.extents()["free"] == []  # A's extent of x2 included
+    assert _read(peers, x2) == (None, bytes(x2[2]))
     peers.close()
     b.close()
     a.close()
@@ -1083,7 +1084,7 @@ def test_taken_over_pool_is_indexed_again(root, clock, monkeypatch, small_logs):
     assert _indexed(peers, pools) == {"b"}  # a died, b took its slot
     a, it = pools["a"]
     a.close()
-    pools["a"] = (make_pool(root, clock, pool_id="a"), it)  # takeover: epoch + 1
+    pools["a"] = (_owner(root, clock, "a"), it)  # takeover: epoch + 1
     _age(peers, clock, [pools["a"][0]], 1.2 * DEAD)
     assert _indexed(peers, pools) == {"a"}  # b died, a is back with its key
     _close_all(peers, pools)
@@ -1411,7 +1412,7 @@ def test_power_loss_under_a_reader_never_returns_wrong_bytes(root, tmp_path, p_l
     check(nops)
     _settle(peers)
     check(nops)
-    clock.advance(owner.grace_s + owner.lease_s + 0.1)
+    clock.advance(owner.grace_s + 0.1)
     owner.heartbeat()
     for i in range(nops, nops + 40):
         owner.store([item(i, size_of(i))])

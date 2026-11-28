@@ -306,9 +306,10 @@ def test_warm_restart_recovers_exactly_the_published_keys(root):
     pool.close()
 
 
-@pytest.mark.parametrize("clean, hold", [(True, 1.0), (False, 7.0)])
+@pytest.mark.parametrize("clean, hold", [(True, 1.0), (False, 1.0)])
 def test_takeover_quarantines_all_free_space(root, clock, clean, hold):
-    """I2: after start, no free byte is handed out before G (clean) or G + lease."""
+    """I2: after start, no free byte is handed out before G; an unclean
+    takeover has already waited out the old owner's lease."""
     crash_child(
         root,
         """
@@ -328,6 +329,111 @@ def test_takeover_quarantines_all_free_space(root, clock, clean, hold):
     assert pool.store([item(2, 5000)])[1] is True
     _check_partition(pool)
     pool.close()
+
+
+def _unclean(root):
+    """Leave a pool with one object (key 1) whose owner died without closing."""
+    crash_child(root, "pool = make_pool(root)\npool.store([item(1, 5000)])\n")
+
+
+def _logs(root):
+    return sorted(
+        n for n in os.listdir(os.path.join(root, "pools", "a")) if "log." in n
+    )
+
+
+def test_unclean_takeover_waits_before_it_replays_or_writes(root, clock):
+    """§7.3: after an unclean close the new owner neither replays nor writes
+    (stores, deletes, rotation) until the old owner's lease has run out."""
+    _unclean(root)
+    logs = _logs(root)
+    pool = make_pool(root, clock, wait=False)
+    assert pool.recovering and pool.status()["recovering"]
+    sb = _super(root)
+    assert sb.epoch == pool.epoch and sb.log_name == logs[-1]  # epoch bumped first
+    clock.advance(pool.takeover_wait_s() - 0.01)
+    pool.heartbeat()
+    assert pool.recovering and pool.lookup(item(1, 5000)[0]) is None
+    assert pool.store([item(2, 5000)]) == ([], False)
+    assert pool.delete([item(1, 5000)[0]]) == []
+    with pytest.raises(PoolFencedError):
+        pool.rotate()
+    assert _logs(root) == logs and _super(root).log_name == logs[-1]
+    clock.advance(0.02)
+    pool.heartbeat()
+    assert not pool.recovering and pool.fenced is None
+    assert read_back(pool, item(1, 5000))[0] is None
+    assert _super(root).log_name not in logs
+    clock.advance(pool.grace_s + 0.01)  # the takeover quarantine is G after it
+    pool.heartbeat()
+    assert pool.store([item(2, 5000)])[1]
+    pool.close()
+
+
+def test_clean_takeover_does_not_wait(root, clock):
+    pool = make_pool(root, clock)
+    pool.store([item(1, 5000)])
+    pool.close()
+    pool = make_pool(root, clock, wait=False)
+    assert not pool.recovering
+    assert read_back(pool, item(1, 5000))[0] is None
+    pool.close()
+
+
+def test_takeover_wait_restarts_when_the_old_owner_overwrote_super(root, clock):
+    """A late write of the old owner over both super copies may have renewed
+    its lease, so the wait starts again from the rewrite (design §7.3)."""
+    _unclean(root)
+    pool = make_pool(root, clock, wait=False)
+    sb = _super(root)
+    old = replace(sb, epoch=sb.epoch - 1)
+    fd = os.open(os.path.join(root, "pools", "a", "super"), os.O_RDWR)
+    for copy in (0, 1):
+        os.pwrite(fd, replace(old, seq=old.seq + 2 + copy).encode(), copy * BLOCK)
+    os.close(fd)
+    clock.advance(pool.takeover_wait_s())
+    pool.heartbeat()
+    assert pool.recovering and _super(root).epoch == pool.epoch  # rewritten
+    clock.advance(pool.takeover_wait_s() - 0.01)
+    pool.heartbeat()
+    assert pool.recovering
+    clock.advance(0.02)
+    pool.heartbeat()
+    assert not pool.recovering and pool.fenced is None
+    assert read_back(pool, item(1, 5000))[0] is None
+    pool.close()
+
+
+def test_zombie_reuse_during_the_takeover_wait_is_replayed(root, clock, monkeypatch):
+    """§7.4: a zombie that deletes X and reuses X's extent for Y while the new
+    owner waits leaves both records in its log; the new owner replays them
+    after the wait and indexes Y, not X."""
+    size = 256 * 1024 - BLOCK  # four objects fill the only slab
+    geo = dict(nfiles=1, capacity_bytes=MiB)
+    a = make_pool(root, clock, **geo)
+    x, *rest = [item(i, size) for i in range(4)]
+    assert a.store([x, *rest])[1]
+    ex = a.lookup(x[0])
+    # A second owner in this process (a node-local lock), and a zombie that
+    # never sees its epoch bump: only the lease bounds it.
+    monkeypatch.setattr(pool_mod, "_owned", set())
+    monkeypatch.setattr(a, "_check_super", lambda: None)
+    b = make_pool(root, clock, wait=False, **geo)
+    assert a.delete([x[0]])
+    clock.advance(a.grace_s + 0.01)
+    y = item(9, size)
+    assert a.store([y])[1]
+    ey = a.lookup(y[0])
+    assert (ey.file, ey.off) == (ex.file, ex.off)  # X's extent, reused
+    clock.advance(b.takeover_wait_s())
+    b.heartbeat()
+    assert not b.recovering
+    assert b.lookup(x[0]) is None
+    assert read_back(b, y) == (None, bytes(y[2]))
+    with pytest.raises(PoolFencedError):  # A's lease has lapsed for good
+        a.store([item(10, 100)])
+    b.close()
+    a.close()
 
 
 def test_takeover_quarantine_starts_after_the_super_switch(root, clock, monkeypatch):
@@ -350,7 +456,7 @@ def test_takeover_quarantine_starts_after_the_super_switch(root, clock, monkeypa
 
     def slow_log_write(point):
         if point == "rotate.log_written":  # the compacted log written at start
-            clock.advance(30)
+            clock.advance(2)  # beyond G, within lease_s / 2
 
     monkeypatch.setattr(pool_mod, "fault_hook", slow_log_write)
     pool = make_pool(root, clock, nfiles=1, capacity_bytes=MiB)
@@ -407,7 +513,7 @@ def test_gens_increase_strictly_across_restarts(root, clock):
             """
             clock = FakeClock()
             pool = make_pool(root, clock)
-            clock.advance(100)  # past the takeover quarantine
+            clock.advance(2)  # past the takeover quarantine (G = 1 s)
             pool.heartbeat()
             pool.store([item(%d, 100)])
             print(" ".join(str(e.gen) for _, _, e in pool.live()))
@@ -423,7 +529,7 @@ def test_gens_increase_strictly_across_restarts(root, clock):
         os.pwrite(fd, replace(stale, seq=stale.seq + copy).encode(), copy * BLOCK)
     os.close(fd)
     pool = make_pool(root, clock)
-    clock.advance(100)
+    clock.advance(2)
     pool.heartbeat()
     pool.store([item(99, 100)])
     new = pool.lookup(item(99, 100)[0]).gen
@@ -473,6 +579,7 @@ def _grouped_stores(pool, monkeypatch, batches, during_check=None):
     the log); ``during_check`` runs at that point. Returns the ``store`` result
     per batch and how many super re-reads and PUT appends the stores made.
     """
+    pool.clock.advance(pool.super_recheck_s)  # the first commit re-reads super
     arrived = threading.Semaphore(0)
     gate = {"first": True}
     counts = {"super": 0, "put": 0, "log": 0}
@@ -663,8 +770,10 @@ def test_lease_expiring_before_the_append_fails_the_batch(root, clock, monkeypat
     assert pool.store([item(1, 3000)]) == ([], False)
     monkeypatch.setattr(pool_mod, "fault_hook", None)
     assert pool.live() == [] and pool.extents()["inflight"] == []
-    pool.heartbeat()
-    assert pool.store([item(2, 3000)])[1]
+    pool.heartbeat()  # a lapsed lease is never renewed
+    assert pool.fenced is not None
+    with pytest.raises(PoolFencedError):
+        pool.store([item(2, 3000)])
     _check_partition(pool)
     pool.close()
 
@@ -785,6 +894,7 @@ def test_commit_rereads_super_at_most_once_per_recheck_interval(
     """A newer owner is caught by the first commit super_recheck_s after the
     last check."""
     pool = make_pool(root, clock)
+    clock.advance(pool.super_recheck_s)  # past the check at start
     reads = []
     real = fmt.read_super
 
@@ -816,8 +926,10 @@ def test_stale_heartbeat_refuses_batches(root, clock):
     clock.advance(pool.lease_s / 2)
     with pytest.raises(PoolFencedError):
         pool.store([item(1, 100)])
-    pool.heartbeat()
-    assert pool.store([item(1, 100)])[1]
+    pool.heartbeat()  # sticky: a successor may have waited the lease out
+    assert pool.fenced is not None
+    with pytest.raises(PoolFencedError):
+        pool.store([item(1, 100)])
     pool.close()
 
 
@@ -877,7 +989,7 @@ def test_zombie_late_write_into_reused_extent_is_a_miss(root, clock, partial):
     stale = os.pread(fd, object_bytes(3 * BLOCK), off)
     os.close(fd)
     pool = make_pool(root, clock, nfiles=1, capacity_bytes=MiB)
-    clock.advance(pool.grace_s + pool.lease_s + 0.01)
+    clock.advance(pool.grace_s + 0.01)
     pool.heartbeat()
     y = item(2, 3 * BLOCK)
     pool.store([y])
@@ -1095,18 +1207,18 @@ def test_clean_close_syncs_data_and_log_first(root, monkeypatch):
 
 def test_failed_sync_at_close_leaves_the_close_unclean(root, clock, monkeypatch):
     """A sync failure at close must not record ``clean_close``: the next start
-    holds free space for G + lease, not G."""
+    waits out the lease before it replays."""
     pool = make_pool(root, clock)
     pool.store([item(1, 5000)])
     _fail_once(monkeypatch, os, "fdatasync", OSError(errno.EIO, "x"))
     pool.close()
     monkeypatch.undo()
     assert _super(root).clean_close is False
-    pool = make_pool(root, clock)
-    assert read_back(pool, item(1, 5000))[0] is None
-    clock.advance(pool.grace_s + 0.01)
+    pool = make_pool(root, clock, wait=False)
+    assert pool.recovering and read_back(pool, item(1, 5000))[0] == "absent"
+    clock.advance(pool.takeover_wait_s())
     pool.heartbeat()
-    assert pool.store([item(2, 5000)])[1] is False  # still held: unclean
+    assert read_back(pool, item(1, 5000))[0] is None
     pool.close()
 
 

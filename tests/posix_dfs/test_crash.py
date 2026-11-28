@@ -37,7 +37,7 @@ sys.path.insert(0, %r)
 from posix_dfs_helpers import FakeClock, item, make_pool
 clock = FakeClock()
 pool = make_pool(%r, clock, capacity_bytes=32 << 20)
-clock.advance(100)
+clock.advance(2)  # past the takeover quarantine (G = 1 s)
 pool.heartbeat()
 i = 0
 while True:
@@ -224,7 +224,7 @@ def test_power_loss_may_lose_but_never_returns_wrong_bytes(root, tmp_path, point
                 assert missed == set()
             lost_total += len((acked - deleted) - ok)
             # Reuse the recovered space (quarantine over), then reread all.
-            clock.advance(pool.grace_s + pool.lease_s + 0.1)
+            clock.advance(pool.grace_s + 0.1)
             pool.heartbeat()
             for i in range(nops, nops + 40):
                 pool.store([item(i, size_of(i))])

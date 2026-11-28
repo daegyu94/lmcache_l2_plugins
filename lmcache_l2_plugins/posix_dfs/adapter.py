@@ -88,7 +88,7 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
         nfiles: int = 8,
         align_kb: int = 4,
         grace_s: float = 5.0,
-        lease_s: float = 80.0,
+        lease_s: float = 90.0,
         refresh_ms: int = 200,
         num_workers: int = 4,
     ) -> None:
@@ -136,7 +136,7 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
             nfiles=_positive(d, "nfiles", 8, int),
             align_kb=align_kb,
             grace_s=_positive(d, "grace_s", 5.0, float),
-            lease_s=_positive(d, "lease_s", 80.0, float),
+            lease_s=_positive(d, "lease_s", 90.0, float),
             refresh_ms=_positive(d, "refresh_ms", 200, int),
             num_workers=_positive(d, "num_workers", 4, int),
         )
@@ -156,7 +156,7 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
             "- align_kb (int): extent alignment in KiB, a multiple of 4 that "
             "divides slab_mb x 1024; fixed when the pool is created (default 4)\n"
             "- grace_s (float): reuse quarantine in seconds (default 5)\n"
-            "- lease_s (float): filesystem lock lease in seconds (default 80)\n"
+            "- lease_s (float): owner lease in seconds (default 90)\n"
             "- refresh_ms (int): peer refresh period (default 200)\n"
             "- num_workers (int): I/O threads (default 4)\n"
             "Set shared: true on the outer plugin entry when several "
@@ -224,6 +224,12 @@ class PosixDfsL2Adapter(L2AdapterInterface):
             max_reads=config.num_workers,
         )
         super().__init__(max_capacity_bytes=self._pool.capacity_bytes)
+        # Recovered objects are announced once both the identity is set and,
+        # after an unclean takeover's wait, the pool has replayed its log.
+        self._announce_lock = threading.Lock()
+        self._identity_set = False
+        self._announced = False
+        self._pool.on_recovered = self._announce_recovered
         self._tags = MemoryTags(MemorySegment.STORAGE, MemoryResidency.LOCAL)
         self._store_efd = create_event_notifier()
         self._lookup_efd = create_event_notifier()
@@ -348,16 +354,17 @@ class PosixDfsL2Adapter(L2AdapterInterface):
     def set_backend_identity(self, name: str, shared: bool = False) -> None:
         """Record the identity, set the tags, then account recovered objects.
 
-        Recovered objects are counted and announced here, once, so their
-        events carry the backend identity; listeners registered later get a
-        replay in ``register_listener``.
+        Recovered objects are counted and announced once, so their events
+        carry the backend identity: here, or after an unclean takeover's wait
+        if that ends later. Listeners registered later get a replay in
+        ``register_listener``.
         """
         super().set_backend_identity(name, shared)
         residency = MemoryResidency.REMOTE if shared else MemoryResidency.LOCAL
         self._tags = MemoryTags(MemorySegment.STORAGE, residency)
-        keys, sizes = self._live_keys()
-        if keys:
-            self._notify_keys_stored(keys, sizes)
+        with self._announce_lock:
+            self._identity_set = True
+        self._announce_recovered()
 
     def register_listener(self, listener: L2AdapterListener) -> None:
         """Register ``listener`` and replay the live objects to it, oldest first."""
@@ -428,6 +435,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
             misses = dict(self._misses)
         return {
             "is_healthy": status["fenced"] is None
+            and not status["recovering"]
             and not self._closed
             and status["heartbeat_age_s"] < self._pool.lease_s / 2,
             "type": "posix_dfs",
@@ -464,6 +472,16 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         tid = self._new_task_id()
         self._workers.submit(run, tid, *args)
         return tid
+
+    def _announce_recovered(self) -> None:
+        """Announce the recovered objects once, when identity and index exist."""
+        with self._announce_lock:
+            if self._announced or not self._identity_set or self._pool.recovering:
+                return
+            self._announced = True
+            keys, sizes = self._live_keys()
+        if keys:
+            self._notify_keys_stored(keys, sizes)
 
     def _live_keys(self) -> tuple[list[ObjectKey], list[int]]:
         live = self._pool.live()

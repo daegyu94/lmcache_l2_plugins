@@ -54,19 +54,13 @@ lmcache server ... --l2-adapter '{
 | `nfiles` | 8 | data files per pool, for per-file write limits and read fan-out |
 | `align_kb` | 4 | extent alignment in KiB: a multiple of 4 that divides `slab_mb` x 1024. A stripe- or block-sized value keeps objects out of each other's stripes, at the cost of padding (a 32 MiB object takes 36 MiB at 4 MiB); not measured. Fixed when the pool is created (another value later fails with `PoolMismatchError`) |
 | `grace_s` | 5 | quarantine before a freed extent is reused |
-| `lease_s` | 80 | lock lease the owner assumes; keep `lease_s / 2` below the time the filesystem takes to drop a dead client's lock, so an owner stops writing before its pool can be taken over (per filesystem below) |
+| `lease_s` | 90 | owner lease: an owner without a successful heartbeat for `lease_s / 2` stops writing for good, and a new owner after an unclean stop waits that long before it replays; independent of the filesystem's lock timeouts. Use one value per pool; lower it only after a clean stop |
 | `refresh_ms` | 200 | period of the peer refresh tick |
 | `num_workers` | 4 | I/O threads |
 
-`lease_s` per filesystem (the default 80 s fits all three with their
-defaults):
-
-- NFS v4: at most twice the server lease (knfsd: 90 s, so up to 180 s).
-- GlusterFS: below twice `network.ping-timeout` (default 42 s, so below
-  84 s), or raise ping-timeout. A client cannot read the volume option, so
-  nothing checks it at start.
-- CephFS (kernel client): below twice the MDS `session_timeout` (default
-  60 s, so below 120 s).
+After an unclean stop the next owner of that pool is unavailable (lookups
+miss, stores fail) for about `lease_s / 2 + 1.5 s` (46.5 s by default), then
+stores fail for `grace_s` more; a clean stop does not wait.
 
 Operator settings:
 
@@ -96,11 +90,11 @@ Two things are required and not checked beyond the mount type:
    not-yet-visible or stale data read into a miss; wrong bytes would need a
    2^-32 CRC collision (on a client that buffers O_DIRECT writes, every
    early read of a new object is such a trial). Data must eventually become
-   visible through an fd that stays open. Once a manifest append or `super`
-   write returns (synced), every client must see it
-   at once, also through an fd it already holds open, or a refresh can miss
-   a delete and still count as fresh. Nobody may access pool files with
-   buffered I/O.
+   visible through an fd that stays open. Manifest and `super` writes,
+   once their `fdatasync` returns, must be visible through every other
+   client's already-open fds within δ = 0.1 x `grace_s` (bounded staleness
+   with T <= δ), or a refresh can miss a delete and still count as fresh.
+   Nobody may access pool files with buffered I/O from another host.
 
 Checked at start from `/proc/self/mountinfo`:
 
@@ -130,8 +124,7 @@ BeeGFS (not validated, not checked at start): the client config needs
 node-local, so two servers could own one pool) and `tuneRemoteFSync = true`
 (otherwise the log and `super` syncs stay on the client). BeeGFS has no lock
 lease: a dead client's locks are released only when the servers drop that
-client, so keep `lease_s / 2` below that time; an unclean takeover waits for
-it.
+client, so an unclean takeover waits for that.
 
 A returned write can sit in a client or server cache, so the plugin syncs
 every manifest append before publishing it, on every filesystem: a lost
@@ -208,15 +201,15 @@ caps bound how many there are.
 On filesystems with per-client locks, tokens or caps (Lustre, GPFS, possibly
 CephFS; none validated), a partitioned reader may hold read grants that an
 owner's write must wait for until that client is evicted. If that takes longer
-than `lease_s / 2`, the owner fences itself, so one unreachable reader can stop
+than `lease_s / 2`, the owner fences itself until restart, so one unreachable reader can stop
 stores on every pool it was reading. Reads stay correct (they fail closed).
 
 ## Sizing
 
 - **Grace headroom.** Keep `(1 - trigger_watermark) x capacity >= store
-  bandwidth x (grace_s + 1 s)`. After an unclean restart all free space is
-  quarantined for `grace_s + lease_s` (85 s by default), so stores fail for
-  that long.
+  bandwidth x (grace_s + 1 s)`. After a restart all free space is
+  quarantined for `grace_s`, so stores fail for that long (after an unclean
+  stop, from the end of the takeover wait).
 - **Grace vs. polling.** `grace_s >= 2 x (ceil(peers / 16) x refresh_ms +
   p99 tick)`; the default 5 s covers 32 peers at 200 ms. A peer whose
   `grace_s` is too small for the reader is logged, and its hits fail closed.
