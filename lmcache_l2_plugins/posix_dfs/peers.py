@@ -72,6 +72,11 @@ def _epoch(log_name: str) -> int:
     return int(log_name.split(".")[1])
 
 
+def _log_id(log_name: str) -> tuple[int, int]:
+    epoch, n = log_name.split(".")[1:3]
+    return int(epoch), int(n)
+
+
 def encode_registry(pool_id: str) -> bytes:
     """Return the sealed registry block for ``pool_id``."""
     raw = pool_id.encode()
@@ -185,6 +190,7 @@ class _Peer:
         self.epoch_seen = 0
         self.seq_seen = 0
         self.log_name = ""
+        self.log_seen = (0, -1)  # highest (epoch, n) of a log name followed
         self.log_fd = -1
         self.next_block = 0
         self.super_fd = -1
@@ -622,6 +628,7 @@ class PeerSet:
                 if os.fstat(peer.super_fd).st_ino != os.stat(path).st_ino:
                     # A recreated pool restarts at epoch 1 and seq 0.
                     peer.epoch_seen = peer.seq_seen = 0
+                    peer.log_seen = (0, -1)
                     raise OSError(errno.ESTALE, "super was replaced")
             sb = fmt.read_super(peer.super_fd)
             if sb is not None and sb != peer.super_seen:
@@ -650,6 +657,12 @@ class PeerSet:
                     peer.grace_s,
                     need,
                 )
+            log_id = _log_id(sb.log_name)
+            if log_id < peer.log_seen:
+                # Names only grow (§3): a name that goes back or repeats after a
+                # newer one is not followed, so r ages and the peer fails closed.
+                return
+            peer.log_seen = log_id
             if sb.log_name != peer.log_name:
                 self._rebuild(peer, sb.log_name, t_start)
                 return

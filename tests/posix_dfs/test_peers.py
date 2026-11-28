@@ -813,6 +813,40 @@ def test_older_super_copy_does_not_move_a_reader_back(root, clock):
     a.close()
 
 
+def test_log_name_going_back_is_not_followed(root, clock):
+    """A newer super that names an older log (a repeated or decreasing log
+    name) is not rebuilt from: the reader keeps its table, r ages and its hits
+    fail closed until a log with a higher name appears."""
+    a = _owner(root, clock, "a")
+    peers = _reader(root, clock, a)
+    x, y = item(1, 9000), item(2, 9000)
+    a.store([x])
+    old_log = a.status()["log_name"]  # holds x's PUT and no DEL
+    a.rotate()
+    a.delete([x[0]])
+    a.store([y])
+    _settle(peers)
+    assert _read(peers, y) == (None, bytes(y[2]))
+    path = os.path.join(root, "pools", "a", "super")
+    fd = pool_mod.acquire_fd(path, a.direct)  # the owner's fd: keeps its lock
+    try:
+        sb = fmt.read_super(fd)
+        fmt.write_super(fd, replace(sb, seq=sb.seq + 1, log_name=old_log))
+    finally:
+        pool_mod.release_fd(path)
+    _settle(peers)
+    assert not peers.lookup(x[0])  # the old log was not rebuilt from
+    clock.advance(0.95 * a.grace_s)
+    _settle(peers)
+    assert _read(peers, y)[0] == "stale"  # r did not advance
+    a.heartbeat()  # seq past the injected copy
+    a.rotate()  # a higher name: followed again
+    _settle(peers)
+    assert _read(peers, y) == (None, bytes(y[2]))
+    peers.close()
+    a.close()
+
+
 def test_torn_registry_block_is_overwritten(root):
     register_pool(root, "a", direct=True)
     fd = os.open(os.path.join(root, "registry"), os.O_RDWR)
