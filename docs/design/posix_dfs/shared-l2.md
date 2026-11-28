@@ -118,9 +118,7 @@ header before the payload (§4.1) can leave a valid header over a bad payload.
   one-read loads on NFS). The padding is real: a 32 MiB object needs 33 MiB
   at 1 MiB alignment (3 %) and 36 MiB at 4 MiB (12.5 %), since KV chunks
   are usually powers of two. Neither the benefit nor the cost was measured
-  on a PFS. On GPFS and CephFS the owner logs when the data files'
-  `st_blksize` exceeds it (Lustre always reports 4 MiB, so it is not checked
-  there).
+  on a PFS.
 - **`pool_id` is required**; there is no hostname default.
 - **Versioning.** An unknown `FORMAT_VERSION`, magic or non-skippable record
   type fails closed for that pool (reader) or refuses to start (owner); an

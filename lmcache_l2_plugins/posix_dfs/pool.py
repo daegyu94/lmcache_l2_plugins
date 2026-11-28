@@ -767,17 +767,6 @@ class OwnerPool:
             self._data_fds.append(fd)
             if os.fstat(fd).st_size < files_bytes:
                 os.ftruncate(fd, files_bytes)
-        blksize = os.fstat(self._data_fds[0]).st_blksize
-        if fstype in fmt.BLKSIZE_FSTYPES and blksize > self.align:
-            logger.warning(
-                "posix_dfs: %s reports st_blksize %d > align_bytes %d: neighbouring "
-                "objects share filesystem blocks or stripes (align_kb = %d would "
-                "avoid it at the cost of padding; unmeasured)",
-                self.dir,
-                blksize,
-                self.align,
-                blksize >> 10,
-            )
 
         self._log_epoch = epoch
         self._log_n = -1

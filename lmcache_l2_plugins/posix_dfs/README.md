@@ -117,9 +117,7 @@ Checked at start from `/proc/self/mountinfo`:
   instead of within about 9 ms, so fewer misses), ceph-fuse, BeeGFS (not validated),
   other FUSE types (fcntl locks are node-local unless the FUSE daemon
   implements them), and any unknown type;
-- O_DIRECT must work; buffered I/O is used only on tmpfs and ramfs;
-- on GPFS and CephFS, a log line when the data files' `st_blksize` (block or
-  object size) exceeds `align_kb`.
+- O_DIRECT must work; buffered I/O is used only on tmpfs and ramfs.
 
 BeeGFS (not validated, not checked at start): the client config needs
 `tuneUseGlobalFileLocks = true` (the default `false` makes fcntl locks

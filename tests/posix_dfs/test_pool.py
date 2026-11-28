@@ -1072,31 +1072,6 @@ def test_misaligned_geometry_is_rejected(root):
         make_pool(root, align_bytes=3 * MiB // 4)  # does not divide the slab
 
 
-class _BigBlocks:
-    """An ``os.stat_result`` stand-in reporting a 4 MiB block size."""
-
-    def __init__(self, real) -> None:
-        self._real = real
-
-    def __getattr__(self, name):
-        return 4 * MiB if name == "st_blksize" else getattr(self._real, name)
-
-
-@pytest.mark.parametrize("fstype, warns", [("ceph", True), ("lustre", False)])
-def test_block_size_above_alignment_warns_on_gpfs_and_cephfs(
-    root, monkeypatch, fstype, warns
-):
-    real = os.fstat
-    monkeypatch.setattr(os, "fstat", lambda fd: _BigBlocks(real(fd)))
-    warned = []
-    monkeypatch.setattr(pool_mod.logger, "warning", lambda m, *a: warned.append(m % a))
-    opts = "rw,flock" if fstype == "lustre" else "rw"
-    mountinfo = "36 1 0:50 / %s rw - %s srv:/x %s\n" % (root, fstype, opts)
-    make_pool(root, mountinfo=mountinfo).close()
-    hit = [w for w in warned if "st_blksize 4194304 > align_bytes 4096" in w]
-    assert bool(hit) == warns
-
-
 @pytest.mark.parametrize("lease_s, warns", [(84.0, True), (83.0, False)])
 def test_glusterfs_lease_above_ping_timeout_warns(root, monkeypatch, lease_s, warns):
     """S4: lease_s / 2 must stay below GlusterFS's default ping-timeout (42 s)."""

@@ -61,9 +61,6 @@ LOCAL_FSTYPES = frozenset({"ext4", "xfs", "btrfs", "tmpfs", "ramfs"})
 # Data is never synced before its PUT: data a reader cannot see yet, or that a
 # crash lost, fails validation and is a miss.
 UNSYNCED_LOG_FSTYPES = LOCAL_FSTYPES | {"nfs", "nfs4", "ceph"}
-# Filesystems whose st_blksize reports the block or stripe size that extents
-# should be aligned to (Lustre always reports 4 MiB, so it is not listed).
-BLKSIZE_FSTYPES = frozenset({"gpfs", "ceph", "fuse.ceph-fuse"})
 
 _SUPER = struct.Struct("<8sIIQIIQQQIB64s")
 _HDR = struct.Struct("<8sI16sQQQQIB")
