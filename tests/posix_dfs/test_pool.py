@@ -72,6 +72,25 @@ def test_mixed_sizes_in_one_batch_roundtrip(root, aligned):
     pool.close()
 
 
+def test_roundtrip_with_o_direct_on_a_disk_backed_dir(tmp_path):
+    """On a disk filesystem O_DIRECT enforces alignment, which tmpfs does not:
+    stores from aligned and unaligned buffers, reads and a replay all work."""
+    with open("/proc/self/mountinfo", encoding="utf-8") as f:
+        fstype = fmt.find_mount(os.path.realpath(tmp_path), f.read()).fstype
+    if fstype in fmt.BUFFERED_OK_FSTYPES:
+        pytest.skip("tmp_path is on %s" % fstype)
+    pool = make_pool(str(tmp_path))
+    assert pool.status()["direct_io"]
+    items = [item(i, n, aligned=i % 2 == 0) for i, n in enumerate(SIZES)]
+    stored, ok = pool.store(items)
+    assert ok and len(stored) == len(SIZES)
+    pool.close()
+    pool = make_pool(str(tmp_path))
+    for it in items:
+        assert read_back(pool, it) == (None, bytes(it[2]))
+    pool.close()
+
+
 def test_existing_keys_are_skipped(root):
     pool = make_pool(root)
     it = item(1, 5000)
