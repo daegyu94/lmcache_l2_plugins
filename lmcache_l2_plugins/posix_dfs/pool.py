@@ -56,6 +56,9 @@ LOG_FILL_CHUNK = 4 << 20
 MIN_ROTATE_BLOCKS = 1024
 # ... or is older than this, which bounds cold replay of a long-lived log.
 ROTATE_AGE_S = 3600.0
+# GlusterFS network.ping-timeout default: the time until a dead client's locks
+# drop. A client cannot read the volume option, so start checks the default.
+GLUSTER_PING_TIMEOUT_S = 42.0
 # Errnos after which the owner can no longer trust its lock or its files.
 FENCE_ERRNOS = frozenset({errno.EIO, errno.EBADF, errno.ESTALE, errno.ENOLCK})
 
@@ -373,6 +376,14 @@ class OwnerPool:
         mount = fmt.find_mount(os.path.realpath(self.dir), mountinfo)
         for line in fmt.check_mount(mount):
             logger.warning("posix_dfs: %s", line)
+        if mount.fstype == "fuse.glusterfs" and lease_s / 2 >= GLUSTER_PING_TIMEOUT_S:
+            logger.warning(
+                "posix_dfs: lease_s / 2 = %.0f s is not below GlusterFS's default "
+                "network.ping-timeout (%.0f s): a partitioned owner may still "
+                "write after takeover; lower lease_s or raise ping-timeout",
+                lease_s / 2,
+                GLUSTER_PING_TIMEOUT_S,
+            )
         os.makedirs(self.dir, exist_ok=True)
         real = os.path.realpath(self.dir)
         with _fd_lock:

@@ -88,7 +88,7 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
         nfiles: int = 8,
         align_kb: int = 4,
         grace_s: float = 5.0,
-        lease_s: float = 90.0,
+        lease_s: float = 80.0,
         refresh_ms: int = 200,
         num_workers: int = 4,
     ) -> None:
@@ -136,7 +136,7 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
             nfiles=_positive(d, "nfiles", 8, int),
             align_kb=align_kb,
             grace_s=_positive(d, "grace_s", 5.0, float),
-            lease_s=_positive(d, "lease_s", 90.0, float),
+            lease_s=_positive(d, "lease_s", 80.0, float),
             refresh_ms=_positive(d, "refresh_ms", 200, int),
             num_workers=_positive(d, "num_workers", 4, int),
         )
@@ -156,7 +156,7 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
             "- align_kb (int): extent alignment in KiB, a multiple of 4 that "
             "divides slab_mb x 1024; fixed when the pool is created (default 4)\n"
             "- grace_s (float): reuse quarantine in seconds (default 5)\n"
-            "- lease_s (float): filesystem lock lease in seconds (default 90)\n"
+            "- lease_s (float): filesystem lock lease in seconds (default 80)\n"
             "- refresh_ms (int): peer refresh period (default 200)\n"
             "- num_workers (int): I/O threads (default 4)\n"
             "Set shared: true on the outer plugin entry when several "

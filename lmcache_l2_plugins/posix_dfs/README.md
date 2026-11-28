@@ -54,9 +54,19 @@ lmcache server ... --l2-adapter '{
 | `nfiles` | 8 | data files per pool, for per-file write limits and read fan-out |
 | `align_kb` | 4 | extent alignment in KiB: a multiple of 4 that divides `slab_mb` x 1024. A stripe- or block-sized value keeps objects out of each other's stripes, at the cost of padding (a 32 MiB object takes 36 MiB at 4 MiB); not measured. Fixed when the pool is created (another value later fails with `PoolMismatchError`) |
 | `grace_s` | 5 | quarantine before a freed extent is reused |
-| `lease_s` | 90 | the filesystem's lock lease (knfsd: 90 s); keep `lease_s / 2` at most the time the filesystem takes to drop a dead client's lock (NFS server lease, GlusterFS `network.ping-timeout`), so an owner stops writing before its pool can be taken over |
+| `lease_s` | 80 | lock lease the owner assumes; keep `lease_s / 2` below the time the filesystem takes to drop a dead client's lock, so an owner stops writing before its pool can be taken over (per filesystem below) |
 | `refresh_ms` | 200 | period of the peer refresh tick |
 | `num_workers` | 4 | I/O threads |
+
+`lease_s` per filesystem (the default 80 s fits all three with their
+defaults):
+
+- NFS v4: at most twice the server lease (knfsd: 90 s, so up to 180 s).
+- GlusterFS: below twice `network.ping-timeout` (default 42 s, so below
+  84 s), or raise ping-timeout. A client cannot read the volume option, so
+  start warns when `lease_s / 2` reaches the default 42 s.
+- CephFS (kernel client): below twice the MDS `session_timeout` (default
+  60 s, so below 120 s).
 
 Operator settings:
 
@@ -200,7 +210,7 @@ stores on every pool it was reading. Reads stay correct (they fail closed).
 
 - **Grace headroom.** Keep `(1 - trigger_watermark) x capacity >= store
   bandwidth x (grace_s + 1 s)`. After an unclean restart all free space is
-  quarantined for `grace_s + lease_s` (95 s by default), so stores fail for
+  quarantined for `grace_s + lease_s` (85 s by default), so stores fail for
   that long.
 - **Grace vs. polling.** `grace_s >= 2 x (ceil(peers / 16) x refresh_ms +
   p99 tick)`; the default 5 s covers 32 peers at 200 ms. A peer whose

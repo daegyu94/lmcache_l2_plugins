@@ -362,7 +362,7 @@ same check with `r` = resolve time on the monotonic clock.
 refresh_ms`. The plugin logs a warning when N changes and G is too small; remote
 hits fail closed meanwhile. Default G = 5 s. Headroom rule: `(1 − watermark) ×
 capacity ≥ store_bw × (G + 1 s)`; after an unclean restart all free space is held
-for G + `lease_s` (about 95 s of failed stores by default).
+for G + `lease_s` (about 85 s of failed stores by default).
 
 ### 5.4 Checksum
 
@@ -467,7 +467,7 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
 
 ### 7.3 Zombie owner
 
-- Heartbeat every `lease_s / 6` (default lease 90 s, knfsd's): read `super`
+- Heartbeat every `lease_s / 6` (default lease 80 s): read `super`
   through the locked fd, check epoch and `boot_nonce`, write `heartbeat_ctr + 1`.
   EIO, EBADF, ESTALE or a higher epoch self-fences (stop all writes, report
   unhealthy). A lower epoch (a zombie's late `super` write) is rewritten.
@@ -477,8 +477,11 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
   data write issued after the limit only lands in an extent no PUT names.
   `lease_s / 2` must not exceed the time the filesystem takes to drop a dead
   client's lock (NFS server lease, GlusterFS `network.ping-timeout`), or a
-  partitioned owner can still be writing when its pool is taken over; nothing
-  checks it, and the knfsd default (90 s) is assumed. The age uses
+  partitioned owner can still be writing when its pool is taken over. The
+  default 80 s keeps `lease_s / 2` below knfsd's 90 s lease, GlusterFS's
+  default 42 s ping-timeout and CephFS's default 60 s `session_timeout`.
+  Only GlusterFS gets a start-time warning (`lease_s / 2 ≥ 42 s`); the
+  client cannot read the server values. The age uses
   `CLOCK_BOOTTIME` (R6); the quarantine may stay on the monotonic clock because a
   stopped clock only delays reuse.
 - **Residual (R7).** On NFS and Gluster, writes issued between the partition and

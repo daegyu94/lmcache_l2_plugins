@@ -1078,6 +1078,16 @@ def test_block_size_above_alignment_warns_on_gpfs_and_cephfs(
     assert bool(hit) == warns
 
 
+@pytest.mark.parametrize("lease_s, warns", [(84.0, True), (83.0, False)])
+def test_glusterfs_lease_above_ping_timeout_warns(root, monkeypatch, lease_s, warns):
+    """S4: lease_s / 2 must stay below GlusterFS's default ping-timeout (42 s)."""
+    warned = []
+    monkeypatch.setattr(pool_mod.logger, "warning", lambda m, *a: warned.append(m % a))
+    mountinfo = "36 1 0:50 / %s rw - fuse.glusterfs srv:/v rw\n" % root
+    make_pool(root, mountinfo=mountinfo, lease_s=lease_s).close()
+    assert any("ping-timeout (42 s)" in w for w in warned) == warns
+
+
 def test_clean_close_syncs_data_and_log_first(root, monkeypatch):
     """I4: data files and the log are synced before ``clean_close`` is written."""
     pool = make_pool(root)
