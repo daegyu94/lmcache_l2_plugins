@@ -1,7 +1,7 @@
 # posix_dfs: one shared, persistent L2 namespace on a POSIX distributed filesystem
 
-Status: design for PR 0. PR 1 (owner pool and adapter) and PR 2 (read-only peers)
-implement it. User-facing setup lives in the
+Status: design for PR 0. PR 1 (format and allocator), PR 2 (owner pool),
+PR 3 (adapter) and PR 4 (read-only peers) implement it. User-facing setup lives in the
 [plugin README](https://github.com/LMCache/lmcache_l2_plugins/tree/main/lmcache_l2_plugins/posix_dfs/README.md).
 
 ## 0. Premise: objects are write-once and immutable
@@ -34,7 +34,7 @@ header before the payload (§4.1) can leave a valid header over a bad payload.
 - Not raw_block on a DFS file: raw_block is a single-host tier with no
   protocol for readers on other nodes, so it needs no writer fencing or
   per-read validation. The tailable manifest plus validated remote reads is
-  what this plugin adds, so PR 1 is never posted without PR 2.
+  what this plugin adds, so PR 1 to PR 3 are merged only together with PR 4.
 
 ## 2. LMCache integration
 
@@ -59,7 +59,7 @@ header before the payload (§4.1) can leave a valid header over a bad payload.
 | `submit_lookup_and_lock_task` | hit pins the key | hit is a hint, no pin, only while the peer is fresh |
 | `submit_unlock` | drop the pin | no-op |
 | `submit_load_task` | validated read (§5) | validated read plus freshness (§5.3) |
-| `delete` | skip pinned keys, append DEL, quarantine | ignored, no event (PR 3: forwarded to the owner, §8.1) |
+| `delete` | skip pinned keys, append DEL, quarantine | ignored, no event (PR 5: forwarded to the owner, §8.1) |
 | `get_usage` | Σ `alloc_bytes` (header + payload rounded to `align_bytes`); capacity = `capacity_gb` | not counted |
 | `set_backend_identity` | `super()`, tags, then one `_notify_keys_stored(recovered)` | |
 | `register_listener` | replay recovered keys to that listener, oldest `gen` first | |
@@ -71,7 +71,7 @@ header before the payload (§4.1) can leave a valid header over a bad payload.
 
 ```
 <root>/registry               4 KiB blocks: magic DFSR, pool_id, crc
-<root>/GENERATION             reserved for clear() (PR 3)
+<root>/GENERATION             reserved for clear() (PR 5)
 <root>/pools/<pool_id>/
   super    block 0, 1: two copies (newest valid (epoch, seq) wins); block 2: O_DIRECT probe
            magic DFSPSUP2, FORMAT_VERSION, align_bytes, slab_bytes, nfiles K, epoch u32,
@@ -81,10 +81,10 @@ header before the payload (§4.1) can leave a valid header over a bad payload.
 ```
 
 - **Slabs** (default 1 GiB) are the unit of space ownership; extents never cross
-  one. `slab_bytes ≥ 4 × max object` is enforced. PR 1 writes **no SLAB records**:
+  one. `slab_bytes ≥ 4 × max object` is enforced. PR 1 to PR 4 write **no SLAB records**:
   every slab within `capacity_gb` is active in memory from the start, and on an
   owner start all free space of all slabs is quarantined (§6.1). The SLAB record
-  type is reserved and readers skip it; shrink and punch come in PR 4. Type 3
+  type is reserved and readers skip it; shrink and punch come in PR 6. Type 3
   is below the skippable range (§3.1), but v1 readers already skip it, so a
   SLAB meaning that readers must act on needs a `FORMAT_VERSION` bump.
 - **Allocator.** One `ExtentAllocator` (best fit, exact length and most recently
@@ -138,8 +138,8 @@ header = magic DFSPOBJ2, FORMAT_VERSION, key_hash[16], gen u64, ns_gen u64, leng
          in 4 KiB units, whatever align_bytes is), header_crc
 PUT  = type, key_hash[16], gen, ns_gen, length, fmt_fp, payload_crc, nextents, extents[n], keylen u16, key
 DEL  = type, gen, key_hash[16]
-SLAB = type, file u8, slab u32, state      (reserved, never written in PR 1)
-SKIP = type (≥ 0x80), nbytes u16, body[nbytes]   (skippable class; none written in PR 1)
+SLAB = type, file u8, slab u32, state      (reserved, never written in PR 1 to 4)
+SKIP = type (≥ 0x80), nbytes u16, body[nbytes]   (skippable class; none written in PR 1 to 4)
 log block = magic DFSL, epoch u32, block_no u64, nrec u16, nbytes u16, records..., crc u32
 ```
 
@@ -586,7 +586,7 @@ where it can be detected; what follows is what happens where it cannot.
   whatever validates. This is a configuration error, not a supported mode,
   which is why the mount check refuses it where it can.
 
-## 8. Readers (PR 2)
+## 8. Readers (PR 4)
 
 - **Registry:** register under an fcntl lock (overwrite a torn last block,
   otherwise append). Readers read from their last index, 1 block then doubling
@@ -649,7 +649,7 @@ where it can be detected; what follows is what happens where it cannot.
     server appending one needs agreement on deadness); an operator drop
     command (manual, and still needs the reader side); `stat` mtime of `super`
     (cross-host clocks, and a `stat` can wait on a cap recall). Data files of
-    dead pools stay until orphan reclaim (PR 4). The on-disk format is
+    dead pools stay until orphan reclaim (PR 6). The on-disk format is
     unchanged, so a reader without this rule keeps indexing the first 32
     registered.
 - **One refresh thread per peer.** The tick kicks up to 16 idle peers, waits
@@ -710,7 +710,7 @@ where it can be detected; what follows is what happens where it cannot.
 - Fleet read rate ≈ `N × (2 × min(N, 16) + 1) / refresh_ms`; beyond 32 servers,
   shard namespaces.
 
-### 8.1 Delete requests (future PR 3, design only)
+### 8.1 Delete requests (future PR 5, design only)
 
 "Only the owner deletes" is the single-writer rule and stays. "Only the
 owner may *request* a delete" is a gap: core sends a delete to whichever
@@ -786,7 +786,7 @@ server it picked, not to the key's owner.
 | I8 | Replay yields the index of a prefix of the appended log: all of it after `kill -9` or a clean close, possibly less after a power loss; rotation never loses a published key; readers change logs only through `super` |
 | I9 | A peer entry is removed only by a DEL with a matching `gen` or by replacing that peer's table; peer tables never merge |
 | I10 | Usage equals Σ `alloc_bytes` of own live keys; recovered keys are counted once; events carry the backend identity |
-| I11 (PR 3) | No load that starts after `clear()` returns succeeds on an object with an older `ns_gen` |
+| I11 (PR 5) | No load that starts after `clear()` returns succeeds on an object with an older `ns_gen` |
 
 ## 10. Filesystem notes and limits
 
@@ -836,7 +836,7 @@ server it picked, not to the key's owner.
   of only rewriting the slot; (4) a revalidate mode that reopens `super` and
   the log on every refresh (§10.1), which would make close-to-open
   filesystems usable at the metadata cost estimated there.
-- `clear()` and RL weight resets come in PR 3 (after LMCache #6328): a namespace
+- `clear()` and RL weight resets come in PR 5 (after LMCache #6328): a namespace
   tag fence, not a weight reset by itself; every server must reset its L1 too.
 - Exports must be `sync`: an `async` export acknowledges `COMMIT` before the
   data is stable, so a server crash while owners run on could lose a returned
@@ -884,11 +884,13 @@ deployment.
 | # | contents | evidence |
 |---|---|---|
 | 0 | this document | review |
-| 1 | owner pool and adapter (§3 to §7), allocator (copied from #6955), plugin.toml, README, docs page | unit tests per invariant, crash and rotation windows, simulated power loss (unsynced writes dropped), loader test, single-server e2e |
-| 2 | registry, refresh, per-peer index, freshness, peer reads (§8) | two-process cross-read test, two-server e2e on a local directory; NFS two-client run before posting |
-| 3 | `clear()` with `GENERATION`; REQ_DEL (§8.1) | lookup hit → `clear()` → load miss through the real server; a delete sent to a non-owner removes the key from its owner, a stale `gen` is a no-op |
-| 4 | orphan reclaim, `global_capacity_gb`, slab drain and punch | fake clock, kill and adopt |
-| 5 | multi-extent objects, only if `alloc_failure_count` shows a need | allocator simulation |
+| 1 | on-disk format and mount checks (§3, §3.1, §7.1), allocator (copied from #6955), plugin.toml | encoding, checksum and mount-rule tests; allocator tests with a sha256 pin |
+| 2 | owner pool: store, delete, validated own read, group commit, recovery, rotation, fencing, takeover wait (§4 to §7) | unit tests per invariant, crash and rotation windows, simulated power loss (unsynced writes dropped), kill -9 mid-store |
+| 3 | L2 adapter, plugin registration, README, docs pages | adapter and loader tests, single-server e2e |
+| 4 | registry, refresh, per-peer index, freshness, peer reads (§8) | two-process cross-read test, reuse race, two-server e2e on a local directory |
+| 5 | `clear()` with `GENERATION`; REQ_DEL (§8.1) | lookup hit → `clear()` → load miss through the real server; a delete sent to a non-owner removes the key from its owner, a stale `gen` is a no-op |
+| 6 | orphan reclaim, `global_capacity_gb`, slab drain and punch | fake clock, kill and adopt |
+| 7 | multi-extent objects, only if `alloc_failure_count` shows a need | allocator simulation |
 
 No throughput claims are made: all tests ran on one host. Performance on real
 multi-node DFS deployments is to be measured by users with such clusters.

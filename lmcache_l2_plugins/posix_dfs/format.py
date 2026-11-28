@@ -390,7 +390,7 @@ def _parse_block(
             pos += _DEL.size
             recs.append(("del", bytes(khash), gen))
         elif kind == REC_SLAB:
-            pos += _SLAB.size  # reserved for slab drain (PR 4); never written yet
+            pos += _SLAB.size  # reserved for slab drain (PR 6); never written yet
         elif kind >= REC_SKIPPABLE:
             _, n = _SKIP.unpack_from(body, pos)
             pos += _SKIP.size + n  # past the block end: the length check fails

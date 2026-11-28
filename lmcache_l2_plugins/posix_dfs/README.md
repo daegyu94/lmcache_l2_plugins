@@ -182,8 +182,8 @@ indexed again once a slot frees up. With more than 32 live pools, 32 are
 indexed and the rest wait (`peers_not_indexed` counts every pool without a
 slot, `peers_not_indexed_live` those seen alive); shard namespaces beyond
 that. Nothing is deleted: data files of gone pools stay until orphan reclaim
-(PR 4). Prefer stable pool ids to per-pod ones: each id ever used costs 4 KiB
-of registry, read once per server, and delete requests (PR 3) will address
+(PR 6). Prefer stable pool ids to per-pod ones: each id ever used costs 4 KiB
+of registry, read once per server, and delete requests (PR 5) will address
 at most 65,536 ids per namespace.
 
 A peer whose refresh hits an unexpected error (a malformed block, an unknown
