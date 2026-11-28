@@ -185,6 +185,8 @@ MOUNTINFO = """\
 38 22 0:48 / /mnt/novers rw - nfs srv:/y rw
 32 22 0:42 / /mnt/nolock rw - nfs4 srv:/z rw,vers=4.1,nolock
 33 22 0:43 / /mnt/ll rw - nfs4 srv:/z rw,vers=4.1,local_lock=posix
+44 22 0:54 / /mnt/llall rw - nfs4 srv:/z rw,vers=4.2,local_lock=all
+45 22 0:55 / /mnt/llflock rw - nfs4 srv:/z rw,vers=4.2,local_lock=flock
 34 22 0:44 / /mnt/lustre rw - lustre mgs@tcp:/fs rw,localflock
 35 22 0:45 / /mnt/lustre2 rw - lustre mgs@tcp:/fs rw,flock
 36 22 0:46 / /mnt/gluster rw - fuse.glusterfs srv:/v rw
@@ -202,6 +204,7 @@ MOUNTINFO = """\
     [
         ("/data/x", "ext4"),
         ("/mnt/my nfs/ns", "nfs4"),
+        ("/mnt/llflock/ns", "nfs4"),  # flock() is local; fcntl locks are not
         ("/mnt/ceph/ns", "ceph"),
         ("/mnt/gluster/ns", "fuse.glusterfs"),
         ("/mnt/lustre2/ns", "lustre"),
@@ -222,6 +225,7 @@ def test_accepted_mounts_use_the_longest_prefix(path, fstype):
         "/mnt/novers/ns",
         "/mnt/nolock/ns",
         "/mnt/ll/ns",
+        "/mnt/llall/ns",
         "/mnt/lustre/ns",
         "/mnt/jfs/ns",
     ],

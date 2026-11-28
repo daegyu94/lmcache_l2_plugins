@@ -508,7 +508,8 @@ def check_mount(info: MountInfo) -> None:
     """Refuse mounts known to break the locking or visibility contract.
 
     Refused: NFS v2/v3 (NLM has no lease, so a dead owner's lock never
-    expires), NFS with ``nolock`` or a ``local_lock`` other than ``none``,
+    expires), NFS with ``nolock``, ``local_lock=posix`` or ``local_lock=all``
+    (``local_lock=flock`` is accepted: posix_dfs takes fcntl locks only),
     Lustre without ``flock``, and JuiceFS (close-to-open: an open fd does
     not see another client's overwrite, so readers would not see a peer's
     new super, log blocks or objects). Every other mount is accepted; how to
@@ -531,9 +532,11 @@ def check_mount(info: MountInfo) -> None:
             )
         if "nolock" in opts:
             raise MountRefusedError("%s: mounted with nolock" % where)
-        local = [o for o in opts if o.startswith("local_lock=")]
-        if local and local[0] != "local_lock=none":
-            raise MountRefusedError("%s: %s makes locks host-local" % (where, local[0]))
+        local = opts & {"local_lock=posix", "local_lock=all"}
+        if local:
+            raise MountRefusedError(
+                "%s: %s makes fcntl locks host-local" % (where, min(local))
+            )
     if fs == "lustre" and "flock" not in opts:
         raise MountRefusedError("%s: Lustre needs the flock mount option" % where)
     # Guard for a filesystem known to violate the held-fd contract; to be

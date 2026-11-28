@@ -465,7 +465,8 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
   servers own one pool (§7.4).
 - `/proc/self/mountinfo` (longest mount prefix of `realpath(root)`, `\040` escapes
   decoded) is checked at start. Refused: NFS v2 or v3, NFS `nolock`, NFS
-  `local_lock` other than `none`, Lustre without `flock`, and JuiceFS
+  `local_lock=posix` or `local_lock=all` (`local_lock=flock` only makes
+  `flock()` local; posix_dfs takes fcntl locks), Lustre without `flock`, and JuiceFS
   (`fuse.juicefs`, close-to-open, §10.1). BeeGFS requirements are
   documented but not checked: `tuneUseGlobalFileLocks` on (the
   default off makes fcntl locks node-local), `tuneRemoteFSync` on (off keeps
@@ -542,7 +543,7 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
 ### 7.4 Two owners of one pool (locks that are not cluster-wide)
 
 If the lock is node-local (BeeGFS with `tuneUseGlobalFileLocks` off, an NFS
-`local_lock`), servers on two nodes can both open one pool. This is refused
+`local_lock=posix`), servers on two nodes can both open one pool. This is refused
 where it can be detected; what follows is what happens where it cannot.
 
 - **Sequential starts** (B starts after A's epoch bump is durable). B reads

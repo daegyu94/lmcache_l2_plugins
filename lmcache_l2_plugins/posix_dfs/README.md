@@ -98,7 +98,7 @@ Two things are required and not checked beyond the mount type:
 
 Checked at start from `/proc/self/mountinfo`:
 
-- refused: NFS v2/v3, NFS `nolock`, NFS `local_lock` other than `none`,
+- refused: NFS v2/v3, NFS `nolock`, NFS `local_lock=posix` or `all`,
   Lustre without `flock`, and JuiceFS. JuiceFS does not meet the held-fd
   contract (close-to-open: an fd held open did not see another client's
   overwrite, so readers would not see a peer's updates); the name check is
