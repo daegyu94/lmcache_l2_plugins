@@ -9,10 +9,10 @@ the extent go back to the allocator. Readers (``peers.py``) depend on exactly
 that order. Stores and deletes are not synced: what a power loss leaves behind
 fails validation on load (design ``docs/design/posix_dfs/shared-l2.md`` §4.1).
 
-The space allocator is ``extent_allocator.py``, a byte-identical copy of
+The space allocator is ``extent_allocator.py``, copied from
 ``lmcache/v1/distributed/l2_adapters/raw_block/extent_allocator.py`` at LMCache
-PR #6955 head 9def7126e. shortcut: vendored copy of the raw_block extent
-allocator; import it from lmcache once the minimum lmcache pin includes it.
+PR #6955 head 9def7126e. The plugin owns this copy; a test pins its sha256 as
+provenance.
 """
 
 # Future

@@ -248,12 +248,12 @@ stores on every pool it was reading. Reads stay correct (they fail closed).
 - Lustre and GPFS may see lock traffic proportional to readers x reuse rate
   (unverified).
 
-## Vendored code
+## Allocator
 
-`extent_allocator.py` is a byte-identical copy of LMCache's
+`extent_allocator.py` was copied from LMCache's
 `lmcache/v1/distributed/l2_adapters/raw_block/extent_allocator.py` at PR #6955
-head `9def7126e`; a test pins its sha256. It is replaced by an import once the
-minimum supported LMCache ships it.
+head `9def7126e`. The plugin owns this copy and does not wait for #6955; a test
+pins its sha256 as provenance.
 
 ## Tests
 

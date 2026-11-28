@@ -88,7 +88,7 @@ header before the payload (§4.1) can leave a valid header over a bad payload.
   is below the skippable range (§3.1), but v1 readers already skip it, so a
   SLAB meaning that readers must act on needs a `FORMAT_VERSION` bump.
 - **Allocator.** One `ExtentAllocator` (best fit, exact length and most recently
-  freed first) per slab, vendored from LMCache PR #6955. Placement: choose the
+  freed first) per slab, copied from LMCache PR #6955. Placement: choose the
   file first (round-robin per object), then fill-first among that file's slabs
   (fewest free bytes that still fit); fall back to the other files. This keeps
   K-file write and read fan-out while keeping cold slabs drainable.
@@ -126,10 +126,9 @@ header before the payload (§4.1) can leave a valid header over a bad payload.
   type fails closed for that pool (reader) or refuses to start (owner); an
   unknown skippable record is skipped (§3.1). Geometry or version that
   differs from the config raises `PoolMismatchError`; there is no silent reformat.
-- **Vendoring.** `extent_allocator.py` is byte-identical to #6955 head 9def7126e.
-  Provenance and the `shortcut:` note sit in `pool.py` and the README, not in the
-  file; a test pins its sha256. The plugin PR merges only after #6955, resynced to
-  the merged sha. If #6955 stalls, the plugin ships its own allocator.
+- **Allocator copy.** `extent_allocator.py` was copied from #6955 head 9def7126e,
+  and the plugin owns it; the plugin does not wait for #6955. Provenance sits in
+  `pool.py` and the README, not in the file; a test pins its sha256.
 
 ### 3.1 Object and records
 
@@ -820,7 +819,7 @@ deployment.
 | # | contents | evidence |
 |---|---|---|
 | 0 | this document | review |
-| 1 | owner pool and adapter (§3 to §7), vendored allocator, plugin.toml, README, docs page | unit tests per invariant, crash and rotation windows, simulated power loss (unsynced writes dropped), loader test, single-server e2e |
+| 1 | owner pool and adapter (§3 to §7), allocator (copied from #6955), plugin.toml, README, docs page | unit tests per invariant, crash and rotation windows, simulated power loss (unsynced writes dropped), loader test, single-server e2e |
 | 2 | registry, refresh, per-peer index, freshness, peer reads (§8) | two-process cross-read test, two-server e2e on a local directory; NFS two-client run before posting |
 | 3 | `clear()` with `GENERATION`; REQ_DEL (§8.1) | lookup hit → `clear()` → load miss through the real server; a delete sent to a non-owner removes the key from its owner, a stale `gen` is a no-op |
 | 4 | orphan reclaim, `global_capacity_gb`, slab drain and punch | fake clock, kill and adopt |

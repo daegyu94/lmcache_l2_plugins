@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Upstream tests of the vendored allocator: LMCache PR #6955 head 9def7126e,
+# Tests of the allocator, copied with it from LMCache PR #6955 head 9def7126e,
 # tests/v1/distributed/raw_block/test_extent_allocator.py, with only the
-# import rewritten. The sha256 pin at the end keeps the copy byte-identical.
+# import rewritten. The sha256 pin at the end records the copy's provenance.
 
 # Standard
 from pathlib import Path
@@ -277,8 +277,8 @@ def test_adversarial_size_patterns_near_full_match_reference_model(
     _check_against_model(alloc, occupied, 0)
 
 
-# sha256 of extent_allocator.py at LMCache PR #6955 head 9def7126e. Resync the
-# copy (and this pin) when #6955 merges; never edit the vendored file in place.
+# Provenance: sha256 of extent_allocator.py as copied from LMCache PR #6955 head
+# 9def7126e. The plugin owns the copy; a deliberate change updates this pin.
 VENDORED_SHA256 = "eba3b7a1fa64a6969c713c63a36cbe86671550e8f625705821afa8cb390f5f67"
 
 
