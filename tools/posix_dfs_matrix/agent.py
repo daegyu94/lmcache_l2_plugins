@@ -29,7 +29,7 @@ import numpy as np
 # First Party
 from lmcache_l2_plugins.posix_dfs import format as fmt
 from lmcache_l2_plugins.posix_dfs.peers import PeerSet, register_pool
-from lmcache_l2_plugins.posix_dfs.pool import OwnerPool
+from lmcache_l2_plugins.posix_dfs.pool import Clock, OwnerPool
 
 FP = 7
 PAGE = 4096
@@ -42,6 +42,37 @@ def content(name: str, n: int) -> bytes:
         hashlib.blake2b(name.encode(), digest_size=8).digest(), "little"
     )
     return np.random.default_rng(seed).bytes(n)
+
+
+class FrozenBoottime(Clock):
+    """Fault injection: BOOTTIME never moves, so the reader's freshness check
+    (I3) never refuses; only header and CRC validation (I1) remain."""
+
+    def __init__(self) -> None:
+        self.t = time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    def boottime(self) -> float:
+        return self.t
+
+
+def reorder_data_writes() -> None:
+    """Fault injection: write data-file I/O one 4 KiB block at a time, last
+    block first, so a header lands after its payload (as on a client that
+    reorders buffered O_DIRECT writes). Log and super writes are unchanged."""
+    real = fmt.pwrite_full
+
+    def write(fd, bufs, offset, total):
+        if "/data." not in os.readlink("/proc/self/fd/%d" % fd):
+            return real(fd, bufs, offset, total)
+        blocks, off = [], offset
+        for b in bufs:
+            mv = memoryview(b)
+            blocks += [(off + s, mv[s : s + PAGE]) for s in range(0, len(mv), PAGE)]
+            off += len(mv)
+        for o, mv in reversed(blocks):
+            real(fd, [mv], o, len(mv))
+
+    fmt.pwrite_full = write
 
 
 class Buf:
@@ -88,8 +119,12 @@ class Node:
         retry_s=0.0,
         heartbeat=True,
         manual_tick=False,
+        freeze_boottime=False,
+        reorder_writes=False,
     ):
         os.makedirs(root, exist_ok=True)
+        if reorder_writes:
+            reorder_data_writes()
         t0 = time.time()
         busy = 0
         while True:
@@ -126,6 +161,7 @@ class Node:
                 pool_id,
                 refresh_ms / 1000,
                 self.pool.direct if own else True,
+                clock=FrozenBoottime() if freeze_boottime else None,
                 start=not manual_tick,
             )
         self.pool_id = pool_id

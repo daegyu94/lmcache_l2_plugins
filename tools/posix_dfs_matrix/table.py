@@ -18,6 +18,8 @@ SCEN = [
     ("s5b_enospc", "5b"),
     ("s6_race_g0.1", "6 G=0.1"),
     ("s6_race_g1.0", "6 G=1"),
+    ("s6f_fault_g0.01", "6f fault G=0.01"),
+    ("s6f_fault_g0.01_reorder", "6f fault G=0.01 reordered"),
     ("s7_partition", "7"),
     ("s7b_partition_bystander", "7b"),
     ("s7c_blocked_peer_path", "7c"),

@@ -39,7 +39,12 @@ sudo bash refusals.sh $LMC_SRV/nfs refusals.jsonl   # mount options the plugin r
 Scenarios: `probe` filesystem semantics; `1` cross-node hits (4 owners x 64
 objects); `2` join and leave; `3` kill -9 mid-store and takeover; `5` capacity;
 `5b` ENOSPC; `6` reuse race (small owner pool, readers read live and deleted
-names; `--race-g`, `--race-s`); `7` owner partition, takeover, heal; `7b`
+names; `--race-g`, `--race-s`); `6f` fault-injected reuse race: G undersized
+(`--fault-g`, default 0.01 s) and the readers' freshness check bypassed with a
+frozen BOOTTIME clock, run once with the filesystem's write order and once with
+the owner's data blocks written last first, so only header and CRC checks
+remain (results list `rejects` by reason: crc, header, generation, short,
+freshness); `7` owner partition, takeover, heal; `7b`
 bystander reads while an owner is partitioned; `7c` (NFS only) a second NFS
 mount over one peer's pool directory is cut, so only that peer's files hang;
 `7d` (NFS only) n1's registry file is bind-mounted from a second NFS mount

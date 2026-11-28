@@ -202,6 +202,15 @@ def dump_threads(pid: int, path: str) -> None:
         f.write(out)
 
 
+# Miss reasons of a validated read, reported next to the validated-read count.
+# "freshness" is the plugin's "stale" (I3); the others are validation (I1).
+REJECTS = ("crc", "header", "generation", "short", "freshness")
+
+
+def rejects(tot: dict) -> dict:
+    return {r: tot.get("stale" if r == "freshness" else r, 0) for r in REJECTS}
+
+
 def wrong(counts: dict) -> int:
     return sum(
         v for k, v in counts.items() if k.endswith("wrong") or k.endswith("guard")
@@ -665,43 +674,60 @@ def scen_5b() -> dict:
 
 # ---------------------------------------------------------------- 6
 def scen_6() -> dict:
+    return {g: race("s6_race_g%s" % g, g) for g in ARGS.race_g}
+
+
+def scen_6f() -> dict:
+    """Fault-injected race: G undersized and the readers' freshness check
+    bypassed (frozen BOOTTIME), so stale entries reach reused extents and only
+    header and CRC checks stand between them and wrong bytes. Run twice: with
+    the filesystem's own write order, and with data blocks written last first
+    on the owner (forces CRC rejects on a client that lands writes in order)."""
     out = {}
-    for g in ARGS.race_g:
-        r = Run("s6_race_g%s" % g)
-        ags = {i: r.agent(i) for i in (1, 2, 3, 4)}
-        for i, a in ags.items():
-            a.call(
-                "open",
-                root=root(i, r.ns),
-                pool_id="n%d" % i,
-                **pool_args(capacity_mb=8, slab_mb=2, grace_s=g, refresh_ms=100),
-            )
-        time.sleep(1)
-        for i in (2, 3, 4):
-            ags[i].bg(
-                "rd", "race_reader", owner="n1", duration_s=ARGS.race_s, window=48
-            )
-        own = ags[1].call("race_owner", duration_s=ARGS.race_s, live=16)
-        rd = {i: ags[i].call("join", tag="rd") for i in (2, 3, 4)}
-        tot = {}
-        for v in rd.values():
-            for k, c in v["counts"].items():
-                tot[k] = tot.get(k, 0) + c
-        # 'ok' = validated and byte-equal; others are fail-closed misses
-        res = {
-            "G": g,
-            "owner": own,
-            "readers": rd,
-            "total": tot,
-            "validated_reads": tot.get("ok", 0),
-            "wrong": tot.get("wrong", 0) + tot.get("guard", 0),
-            "capacity_turnovers": round(own["stored"] * (262144 + 8192) / (8 << 20), 1),
-        }
-        r.out.update(res)
-        r.ev("race", G=g, total=tot, owner=own)
-        r.finish()
-        out[g] = res
+    for reorder in (False, True):
+        name = "s6f_fault_g%s%s" % (ARGS.fault_g, "_reorder" if reorder else "")
+        out[name] = race(name, ARGS.fault_g, fault=True, reorder=reorder)
     return out
+
+
+def race(name: str, g: float, fault: bool = False, reorder: bool = False) -> dict:
+    r = Run(name)
+    ags = {i: r.agent(i) for i in (1, 2, 3, 4)}
+    for i, a in ags.items():
+        a.call(
+            "open",
+            root=root(i, r.ns),
+            pool_id="n%d" % i,
+            freeze_boottime=fault and i != 1,
+            reorder_writes=reorder and i == 1,
+            **pool_args(capacity_mb=8, slab_mb=2, grace_s=g, refresh_ms=100),
+        )
+    time.sleep(1)
+    for i in (2, 3, 4):
+        ags[i].bg("rd", "race_reader", owner="n1", duration_s=ARGS.race_s, window=48)
+    own = ags[1].call("race_owner", duration_s=ARGS.race_s, live=16)
+    rd = {i: ags[i].call("join", tag="rd") for i in (2, 3, 4)}
+    tot = {}
+    for v in rd.values():
+        for k, c in v["counts"].items():
+            tot[k] = tot.get(k, 0) + c
+    # 'ok' = validated and byte-equal; others are fail-closed misses
+    res = {
+        "G": g,
+        "fault_injected": fault,
+        "reordered_writes": reorder,
+        "owner": own,
+        "readers": rd,
+        "total": tot,
+        "validated_reads": tot.get("ok", 0),
+        "rejects": rejects(tot),
+        "wrong": tot.get("wrong", 0) + tot.get("guard", 0),
+        "capacity_turnovers": round(own["stored"] * (262144 + 8192) / (8 << 20), 1),
+    }
+    r.out.update(res)
+    r.ev("race", G=g, total=tot, rejects=res["rejects"], owner=own)
+    r.finish()
+    return res
 
 
 # ---------------------------------------------------------------- 7
@@ -1204,6 +1230,8 @@ def main() -> None:
     ap.add_argument(
         "--race-g", type=lambda s: [float(x) for x in s.split(",")], default=[1.0, 0.1]
     )
+    # 6f: an undersized G (one refresh_ms is 0.1 s) with freshness bypassed.
+    ap.add_argument("--fault-g", type=float, default=0.01)
     ARGS = ap.parse_args()
     summary = {}
     for s in ARGS.scen.split(","):

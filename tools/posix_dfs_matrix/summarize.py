@@ -109,15 +109,22 @@ def main(fs):
             )
         )
     for name in sorted(os.listdir(os.path.join(LOGS, fs))):
-        if name.startswith("s6_race") and name.endswith(".json"):
+        if name.startswith(("s6_race", "s6f_fault")) and name.endswith(".json"):
             d = json.load(open(os.path.join(LOGS, fs, name)))
+            label = "6 race G=%s" % d["G"]
+            if d.get("fault_injected"):
+                label = "6f fault G=%s%s" % (
+                    d["G"],
+                    " reordered" if d.get("reordered_writes") else "",
+                )
             rows.append(
                 (
-                    "6 race G=%s" % d["G"],
-                    "validated %d, wrong %d, misses %s, owner stored %d "
+                    label,
+                    "validated %d, rejects %s, wrong %d, misses %s, owner stored %d "
                     "deleted %d, turnovers %.0f"
                     % (
                         d["validated_reads"],
+                        d.get("rejects", "not recorded"),
                         d["wrong"],
                         {k: v for k, v in d["total"].items() if k != "ok"},
                         d["owner"]["stored"],
