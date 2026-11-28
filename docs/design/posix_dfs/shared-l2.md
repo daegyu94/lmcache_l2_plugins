@@ -296,7 +296,7 @@ append is synced.
   and on the writer side write-behind may land a header before its payload,
   which makes early reads bare CRC trials. Neither was reproduced (the
   scenario runs with default options gave 0 wrong bytes); the reader-side caching was not
-  checked against the GlusterFS source. Start can only warn, because a
+  checked against the GlusterFS source. Start cannot check them, because a
   client cannot read the volume options.
 - **What a crash can lose.** `kill -9` loses nothing that returned: the
   kernel, FUSE daemon, server or device already holds it. A power loss of the owner's host
@@ -451,15 +451,13 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
   default off makes fcntl locks node-local), `tuneRemoteFSync` on (off keeps
   `fsync` on the client, which voids the log-append and `super` syncs of
   §4.1), and, as it has no lock lease in the NFS sense, `lease_s / 2` below
-  the time the servers take to drop a dead client. Warned with the needed options: `fuse.glusterfs`
-  (`strict-o-direct on`, `remote-dio disable`, cache xlators off) and
-  `fuse.ceph-fuse`. Warned as not validated: GPFS, Lustre and BeeGFS
-  (intended targets; BeeGFS could not be loaded on the test host). Other
-  FUSE types: a warning that fcntl locks are node-local unless the daemon
-  implements them and that object-store FUSE clients are often
-  close-to-open (only JuiceFS was measured, so only it is refused). Accepted: NFS 4.x, kernel
-  CephFS, local ext4/xfs/btrfs (single host), tmpfs/ramfs. Anything else: warning naming
-  it unverified.
+  the time the servers take to drop a dead client. Every other mount is
+  accepted without a warning: the code does not branch on filesystem
+  names beyond these refusals. How to meet the contract on GlusterFS
+  (`strict-o-direct on`, `remote-dio disable`, cache xlators off),
+  ceph-fuse, GPFS, Lustre and other FUSE types (fcntl locks are node-local
+  unless the daemon implements them; object-store FUSE clients are often
+  close-to-open) is in the README.
 - No start-time coherence self-test. A write through one fd and a read
   through another in the same process go through the same client (one FUSE
   daemon, one kernel mount), which is exactly the path that is coherent on
@@ -491,8 +489,8 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
   partitioned owner can still be writing when its pool is taken over. The
   default 80 s keeps `lease_s / 2` below knfsd's 90 s lease, GlusterFS's
   default 42 s ping-timeout and CephFS's default 60 s `session_timeout`.
-  Only GlusterFS gets a start-time warning (`lease_s / 2 ≥ 42 s`); the
-  client cannot read the server values. The age uses
+  The client cannot read the server values, so nothing checks this at
+  start (README). The age uses
   `CLOCK_BOOTTIME` (R6); the quarantine may stay on the monotonic clock because a
   stopped clock only delays reuse.
 - **Residual (R7).** On NFS and Gluster, writes issued between the partition and

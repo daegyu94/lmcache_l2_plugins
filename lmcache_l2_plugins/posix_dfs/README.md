@@ -64,7 +64,7 @@ defaults):
 - NFS v4: at most twice the server lease (knfsd: 90 s, so up to 180 s).
 - GlusterFS: below twice `network.ping-timeout` (default 42 s, so below
   84 s), or raise ping-timeout. A client cannot read the volume option, so
-  start warns when `lease_s / 2` reaches the default 42 s.
+  nothing checks it at start.
 - CephFS (kernel client): below twice the MDS `session_timeout` (default
   60 s, so below 120 s).
 
@@ -107,17 +107,23 @@ Checked at start from `/proc/self/mountinfo`:
 - refused: NFS v2/v3, NFS `nolock`, NFS `local_lock` other than `none`,
   Lustre without `flock`, and JuiceFS (close-to-open: an fd held open did not see another client's
   overwrite, so readers would not see a peer's updates; unsupported);
-- warned: GlusterFS (set `performance.strict-o-direct on`,
-  `network.remote-dio disable`, and the quick-read, io-cache, read-ahead and
-  write-behind translators off; the plugin cannot check them from the
-  client). All are required: with the defaults a reader-side cache may
-  serve a stale `super` or manifest block, hiding a delete from a reader
-  that counts as fresh, and write-behind may land an object's header
-  before its payload (design §4.1); they also make data visible at once
-  instead of within about 9 ms, so fewer misses), ceph-fuse, BeeGFS (not validated),
-  other FUSE types (fcntl locks are node-local unless the FUSE daemon
-  implements them), and any unknown type;
+- every other mount is accepted without a warning, so meeting the
+  requirements above is the operator's job (per filesystem below);
 - O_DIRECT must work; buffered I/O is used only on tmpfs and ramfs.
+
+GlusterFS: set `performance.strict-o-direct on`, `network.remote-dio
+disable`, and the quick-read, io-cache, read-ahead and write-behind
+translators off; the plugin cannot check them from the client. All are
+required: with the defaults a reader-side cache may serve a stale `super`
+or manifest block, hiding a delete from a reader that counts as fresh, and
+write-behind may land an object's header before its payload (design §4.1);
+they also make data visible at once instead of within about 9 ms, so fewer
+misses.
+
+ceph-fuse, GPFS, Lustre and other FUSE types are not validated. A FUSE
+daemon's fcntl locks are node-local unless it implements them, and
+object-store FUSE clients are often close-to-open (only JuiceFS was
+measured, so only it is refused).
 
 BeeGFS (not validated, not checked at start): the client config needs
 `tuneUseGlobalFileLocks = true` (the default `false` makes fcntl locks

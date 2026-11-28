@@ -52,7 +52,6 @@ REC_SKIPPABLE = 0x80
 # Filesystems on which buffered I/O is as coherent as O_DIRECT (one host, no
 # page cache below the VFS), so an O_DIRECT refusal may fall back to it.
 BUFFERED_OK_FSTYPES = frozenset({"tmpfs", "ramfs"})
-LOCAL_FSTYPES = frozenset({"ext4", "xfs", "btrfs", "tmpfs", "ramfs"})
 
 _SUPER = struct.Struct("<8sIIQIIQQQIB64s")
 _HDR = struct.Struct("<8sI16sQQQQIB")
@@ -508,24 +507,18 @@ def find_mount(path: str, mountinfo: str) -> MountInfo:
     return best
 
 
-def check_mount(info: MountInfo) -> list[str]:
-    """Refuse mounts that cannot fence one writer or show writes to peers;
-    return warnings.
+def check_mount(info: MountInfo) -> None:
+    """Refuse mounts known to break the locking or visibility contract.
 
     Refused: NFS v2/v3 (NLM has no lease, so a dead owner's lock never
     expires), NFS with ``nolock`` or a ``local_lock`` other than ``none``,
     Lustre without ``flock``, and JuiceFS (close-to-open: an open fd does
     not see another client's overwrite, so readers would not see a peer's
-    new super, log blocks or objects).
+    new super, log blocks or objects). Every other mount is accepted; how to
+    meet the contract on a given filesystem is in the README.
 
     Args:
         info: The mount holding the namespace.
-
-    Returns:
-        Warning lines for filesystems that need options checked by hand or
-        that were not validated (GPFS, Lustre, BeeGFS, other FUSE and
-        unknown types); empty for NFS v4, kernel CephFS and local
-        filesystems.
 
     Raises:
         MountRefusedError: The mount cannot fence a single writer, or a
@@ -544,7 +537,6 @@ def check_mount(info: MountInfo) -> list[str]:
         local = [o for o in opts if o.startswith("local_lock=")]
         if local and local[0] != "local_lock=none":
             raise MountRefusedError("%s: %s makes locks host-local" % (where, local[0]))
-        return []
     if fs == "lustre" and "flock" not in opts:
         raise MountRefusedError("%s: Lustre needs the flock mount option" % where)
     if fs == "fuse.juicefs":
@@ -553,31 +545,6 @@ def check_mount(info: MountInfo) -> list[str]:
             "client's overwrite, and posix_dfs readers keep peer files open, "
             "so readers would not see a peer's updates; unsupported" % where
         )
-    if fs == "beegfs":
-        return [
-            "%s: not validated for posix_dfs; the client needs "
-            "tuneUseGlobalFileLocks and tuneRemoteFSync on (README)" % where
-        ]
-    if fs in ("gpfs", "lustre"):
-        return ["%s: an intended target, not validated for posix_dfs" % where]
-    if fs == "fuse.glusterfs":
-        return [
-            "%s: check the volume options strict-o-direct on, remote-dio disable "
-            "and performance.{quick-read,io-cache,read-ahead,write-behind} off" % where
-        ]
-    if fs == "fuse.ceph-fuse":
-        return ["%s: ceph-fuse locking and O_DIRECT are unverified" % where]
-    if fs in LOCAL_FSTYPES or fs == "ceph":
-        return []
-    if fs.startswith("fuse."):
-        return [
-            "%s: FUSE filesystem type is unverified for posix_dfs. fcntl locks "
-            "are node-local unless the daemon implements them, and object-store "
-            "FUSE clients are often close-to-open; posix_dfs needs cluster-wide "
-            "locks and an fd held open by one client that sees another "
-            "client's synced O_DIRECT writes" % where
-        ]
-    return ["%s: filesystem type is unverified for posix_dfs" % where]
 
 
 def open_file(path: str, flags: int, direct: bool) -> int:

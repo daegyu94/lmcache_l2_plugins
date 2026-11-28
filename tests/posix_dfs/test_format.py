@@ -203,12 +203,16 @@ MOUNTINFO = """\
         ("/data/x", "ext4"),
         ("/mnt/my nfs/ns", "nfs4"),
         ("/mnt/ceph/ns", "ceph"),
+        ("/mnt/gluster/ns", "fuse.glusterfs"),
+        ("/mnt/lustre2/ns", "lustre"),
+        ("/mnt/beegfs/ns", "beegfs"),
+        ("/mnt/weird/a", "zfs"),
     ],
 )
 def test_accepted_mounts_use_the_longest_prefix(path, fstype):
     info = fmt.find_mount(path, MOUNTINFO)
     assert info.fstype == fstype
-    assert fmt.check_mount(info) == []
+    fmt.check_mount(info)  # does not raise
 
 
 @pytest.mark.parametrize(
@@ -225,19 +229,6 @@ def test_accepted_mounts_use_the_longest_prefix(path, fstype):
 def test_mounts_without_cluster_wide_locks_are_refused(path):
     with pytest.raises(MountRefusedError):
         fmt.check_mount(fmt.find_mount(path, MOUNTINFO))
-
-
-def test_unverified_mounts_warn():
-    warn = fmt.check_mount(fmt.find_mount("/mnt/gluster/ns", MOUNTINFO))
-    assert "strict-o-direct" in warn[0]
-    assert "unverified" in fmt.check_mount(fmt.find_mount("/mnt/weird/a", MOUNTINFO))[0]
-    lustre = fmt.check_mount(fmt.find_mount("/mnt/lustre2/ns", MOUNTINFO))
-    assert "not validated" in lustre[0]
-    sshfs = fmt.check_mount(fmt.find_mount("/mnt/sshfs/ns", MOUNTINFO))
-    assert "node-local unless the daemon implements them" in sshfs[0]
-    for path in ("/mnt/beegfs/ns", "/mnt/beegfs2/ns"):
-        (beegfs,) = fmt.check_mount(fmt.find_mount(path, MOUNTINFO))
-        assert "not validated" in beegfs
 
 
 def test_juicefs_refusal_names_the_reason():
