@@ -1,18 +1,21 @@
 # posix_dfs
 
-A persistent L2 tier on a POSIX distributed filesystem you already run (NFS 4.x,
-GlusterFS and CephFS with the kernel client are tested; GPFS and Lustre are
-intended targets, not validated). Every LMCache MP server owns one pool in a shared
-namespace directory and is that pool's only writer. Every object is validated
-on load (exact length, layout fingerprint, header and whole-object CRC), so a
-race, a torn write or a zombie owner's late write becomes a miss, never wrong
-bytes. No core changes and no RPCs between servers; the plugin is pure Python.
+A persistent L2 tier on a POSIX distributed filesystem you already run (tested
+on one host: NFS 4.2 and GlusterFS at `89cbe72`; CephFS with the
+kernel client at the earlier head `7bbb8ce`; NFS 4.1 at `495104f`; GPFS and
+Lustre are intended targets, not validated). Every LMCache MP server owns one
+pool in a shared namespace directory and is that pool's only writer. Every
+object is validated on load (exact length, layout fingerprint, header and
+whole-object CRC), so a race, a torn write or a zombie owner's late write
+becomes a miss, never wrong bytes (barring a 2^-32 CRC match). No core changes
+and no RPCs between servers; the plugin is pure Python.
 
-Status: experimental. Functional and correctness tests only, all on one host:
-local filesystems (ext4, tmpfs), NFS v4.1 and v4.2 (knfsd), GlusterFS and
-CephFS (kernel client, MicroCeph 19.2.3) with four clients in separate network
-namespaces, and a pNFS flexfiles smoke test (knfsd; it stalls with concurrent writers and
-fails closed). No multi-host, production or performance verification.
+Status: experimental. Functional and correctness tests only, all on one host
+with four clients in separate network namespaces: local filesystems (ext4,
+tmpfs) in CI; NFS v4.2 (knfsd) and GlusterFS 11.1 at `89cbe72`; CephFS
+(kernel client, MicroCeph 19.2.3) at `7bbb8ce`; NFS v4.1 and a pNFS flexfiles
+smoke test (knfsd; it stalls with concurrent writers and fails closed) at
+`495104f`. No multi-host, production or performance verification.
 Maintainer: daegyu94 (GitHub). LMCache: `>=0.5.7`.
 
 The design (format, ordering, fencing, invariants) is in
@@ -54,7 +57,7 @@ lmcache server ... --l2-adapter '{
 | `nfiles` | 8 | data files per pool, for per-file write limits and read fan-out |
 | `align_kb` | 4 | extent alignment in KiB: a multiple of 4 that divides `slab_mb` x 1024. A stripe- or block-sized value keeps objects out of each other's stripes, at the cost of padding (a 32 MiB object takes 36 MiB at 4 MiB); not measured. Fixed when the pool is created (another value later fails with `PoolMismatchError`) |
 | `grace_s` | 5 | quarantine before a freed extent is reused |
-| `lease_s` | 90 | owner lease: an owner without a successful heartbeat for `lease_s / 2` stops writing for good, and a new owner after an unclean stop waits that long before it replays; independent of the filesystem's lock timeouts. Use one value per pool; lower it only after a clean stop |
+| `lease_s` | 90 | owner lease: an owner without a successful heartbeat for `lease_s / 2` stops writing for good, and a new owner after an unclean stop waits that long before it replays; independent of the filesystem's lock timeouts. Use one value per pool; lower it only after a clean stop. Start refuses `lease_s / 60 >= 0.9 x grace_s` (super re-reads must stay inside the freshness window) |
 | `refresh_ms` | 200 | period of the peer refresh tick |
 | `num_workers` | 4 | I/O threads |
 
@@ -241,10 +244,13 @@ stores on every pool it was reading. Reads stay correct (they fail closed).
   so two serde settings of equal size (fp8 `e4m3fn` vs `e5m2`) are not told
   apart.
 - Data files are sparse: keep the sum of every pool's `capacity_gb` within
-  the filesystem's free space and quota. A full filesystem fails stores; the
-  manifest log is written out when created, so its appends do not need new
-  space (except on copy-on-write or deduplicating storage, where a failed
-  append fences the pool).
+  the filesystem's free space and quota. A full filesystem fails stores. The
+  manifest log is written out when created, so appends to it need no new
+  space, but each rotation writes a new log (64 MiB at least): on a full
+  filesystem it fails and is retried 60 s later, and if the current log
+  fills up first, the rotation inside the append fails and fences the pool.
+  On copy-on-write or deduplicating storage even an append can need space,
+  and a failed append fences the pool.
 - Data is never synced on the store path. Only manifest appends, `super`
   writes, log rotation and a clean `close()` sync; a clean `close()` syncs data and manifest
   first. A power loss of the host or of the storage can lose recently stored
@@ -258,7 +264,8 @@ stores on every pool it was reading. Reads stay correct (they fail closed).
 `extent_allocator.py` was copied from LMCache's
 `lmcache/v1/distributed/l2_adapters/raw_block/extent_allocator.py` at PR #6955
 head `9def7126e`. The plugin owns this copy and does not wait for #6955; a test
-pins its sha256 as provenance.
+pins its sha256 as provenance. Its placement-tag API (FDP placement
+identifiers) is unused here and kept verbatim so the pin still matches.
 
 ## Tests
 
@@ -274,7 +281,7 @@ crash tests.
 CI runs the unit tests and the single-server e2e on a local filesystem only.
 No CI job runs on NFS, GlusterFS or CephFS, so filesystem-specific behaviour
 (cluster-wide locks, cross-client visibility, partition and takeover) is
-covered only by the multi-client matrix harness, run by hand. It needs root,
-changes host state and is not part of the plugin:
-[`tools/posix_dfs_matrix/`](https://github.com/daegyu94/lmcache_l2_plugins/tree/tools/posix-dfs-dfs-matrix/tools/posix_dfs_matrix)
-on the fork branch `tools/posix-dfs-dfs-matrix`.
+covered only by the multi-client matrix harness in
+[`tools/posix_dfs_matrix/`](https://github.com/LMCache/lmcache_l2_plugins/tree/main/tools/posix_dfs_matrix), run by
+hand and not in CI: it needs root and changes host state (network
+namespaces, exports, loop images, mounts).

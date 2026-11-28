@@ -5,7 +5,8 @@ filesystem.
 
 Every LMCache MP server owns one pool under ``root`` and is its only writer
 (``pool.py``). Objects are validated on every load, so a race, torn write or
-zombie write becomes a miss, never wrong bytes. The design is in
+zombie write becomes a miss, never wrong bytes (barring a 2^-32 CRC match).
+The design is in
 ``docs/design/posix_dfs/shared-l2.md``.
 """
 
@@ -43,10 +44,13 @@ from lmcache.v1.distributed.l2_adapters.base import L2AdapterInterface, L2TaskId
 from lmcache.v1.distributed.l2_adapters.config import L2AdapterConfigBase
 from lmcache.v1.platform import create_event_notifier
 
+# LMCache #6781 (c4bab3479, first released in v0.5.9rc1) moved logging to
+# lmcache.v1.common.logging; the releases before it, which the >=0.5.7 pin
+# allows, only have lmcache.logging.
 try:
     # Third Party
     from lmcache.v1.common.logging import init_logger
-except ImportError:  # lmcache < 0.5.9, which the >=0.5.7 pin still allows
+except ImportError:
     # Third Party
     from lmcache.logging import init_logger
 

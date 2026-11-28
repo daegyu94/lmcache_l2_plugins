@@ -83,8 +83,8 @@ def test_log_blocks_roundtrip_and_stop_at_first_invalid_block():
         got = fmt.parse_block(data[i * BLOCK : (i + 1) * BLOCK], 3, 10 + i)
         assert got is not None
         parsed += got
-    assert parsed[0] == ("put", KH, ENTRY, "m@0@0@00")
-    assert parsed[-1] == ("del", KH, ENTRY.gen)
+    assert parsed[0] == fmt.PutRecord(KH, ENTRY, "m@0@0@00")
+    assert parsed[-1] == fmt.DelRecord(KH, ENTRY.gen)
     assert len(parsed) == 201
     # Wrong position, wrong epoch, torn and zero blocks are all "end of log".
     first = data[:BLOCK]
@@ -111,8 +111,8 @@ def test_unknown_skippable_record_is_skipped():
     recs = [skip, put, empty, fmt.encode_del(ENTRY.gen, KH)]
     data = fmt.pack_blocks(recs, epoch=1, first_block=0)
     assert fmt.parse_block(data, 1, 0) == [
-        ("put", KH, ENTRY, "m@0@0@00"),
-        ("del", KH, ENTRY.gen),
+        fmt.PutRecord(KH, ENTRY, "m@0@0@00"),
+        fmt.DelRecord(KH, ENTRY.gen),
     ]
 
 
@@ -128,16 +128,30 @@ def test_unknown_non_skippable_record_fails_closed(kind):
 
 @pytest.mark.parametrize("follow", [[], [fmt.encode_del(5, KH)]])
 def test_skippable_record_overrunning_its_block_fails_closed(follow):
-    rec = struct.pack("<BH", 0x80, 4000) + bytes(10)  # claims 4000, has 10
+    rec = struct.pack("<BH", 0xA7, 4000) + bytes(10)  # claims 4000, has 10
     data = fmt.pack_blocks([rec, *follow], epoch=1, first_block=0)
     with pytest.raises(ValueError):
         fmt.parse_block(data, 1, 0)
 
 
+def test_snapshot_end_record_is_parsed():
+    """The snapshot-end record is skippable (an older reader ignores it) and
+    parses as ``SnapshotEnd`` between the records around it."""
+    recs = [fmt.encode_put(KH, ENTRY, "k"), fmt.encode_snapshot_end()]
+    recs.append(fmt.encode_del(ENTRY.gen, KH))
+    data = fmt.pack_blocks(recs, epoch=1, first_block=0)
+    assert fmt.encode_snapshot_end()[0] >= fmt.REC_SKIPPABLE
+    assert fmt.parse_block(data, 1, 0) == [
+        fmt.PutRecord(KH, ENTRY, "k"),
+        fmt.SnapshotEnd(),
+        fmt.DelRecord(KH, ENTRY.gen),
+    ]
+
+
 def test_reserved_slab_record_is_skipped():
     slab = bytes([fmt.REC_SLAB, 0, 0, 0, 0, 0, 1])
     data = fmt.pack_blocks([slab, fmt.encode_del(5, KH)], epoch=1, first_block=0)
-    assert fmt.parse_block(data, 1, 0) == [("del", KH, 5)]
+    assert fmt.parse_block(data, 1, 0) == [fmt.DelRecord(KH, 5)]
 
 
 def test_super_newest_valid_copy_wins(tmp_path):

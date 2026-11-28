@@ -57,11 +57,15 @@ LOG_FILL_CHUNK = 4 << 20
 MIN_ROTATE_BLOCKS = 1024
 # ... or is older than this, which bounds cold replay of a long-lived log.
 ROTATE_AGE_S = 3600.0
+# After a failed online rotation (e.g. a full filesystem), commits and deletes
+# do not retry it for this long; a log that fills meanwhile still rotates.
+ROTATE_RETRY_S = 60.0
 # Errnos after which the owner can no longer trust its lock or its files.
 FENCE_ERRNOS = frozenset({errno.EIO, errno.EBADF, errno.ESTALE, errno.ENOLCK})
 
-# Test seam: called with a crash-point name at each ordering step. Tests set
-# it (in a subprocess) to kill the process or delay it at that point.
+# Test-only seam, never set in production: called with a crash-point name at
+# each ordering step. Tests set it (in a subprocess) to kill the process or
+# delay it at that point.
 fault_hook: Optional[Callable[[str], None]] = None
 
 
@@ -108,7 +112,7 @@ class Clock:
 
 
 def fault(point: str) -> None:
-    """Call ``fault_hook`` at a named crash point, if a test set one."""
+    """Call ``fault_hook`` at a named crash point, if a test set one (test-only)."""
     if fault_hook is not None:
         fault_hook(point)
 
@@ -318,14 +322,17 @@ class OwnerPool:
             nfiles: Number of data files the slabs are spread over.
             align_bytes: Extent alignment; a multiple of 4 KiB.
             grace_s: Quarantine before a freed extent is reused (G).
-            lease_s: Lock lease of the filesystem; batches stop at lease/2
-                without a heartbeat, and an unclean takeover waits G + lease.
+            lease_s: Owner lease; batches stop at lease/2 without a heartbeat,
+                and an unclean takeover waits ``takeover_wait_s()`` (about
+                lease/2) before it replays. ``lease_s / 60`` must be below
+                ``0.9 * grace_s``.
             clock: Clock source; tests pass a fake.
             mountinfo: ``/proc/self/mountinfo`` text; read when None.
             heartbeat: Start the heartbeat thread (tests drive it by hand).
 
         Raises:
-            ValueError: The geometry is invalid.
+            ValueError: The geometry is invalid, or ``lease_s / 60`` is not
+                below ``0.9 * grace_s``.
             MountRefusedError: The filesystem cannot fence a single writer.
             PoolBusyError: Another owner holds the pool.
             PoolMismatchError: The pool on disk has another geometry.
@@ -335,6 +342,16 @@ class OwnerPool:
         """
         if align_bytes % BLOCK or slab_bytes % align_bytes or nfiles < 1:
             raise ValueError("align_bytes, slab_bytes or nfiles is invalid")
+        # Commits re-read super at most every lease_s / 60 (a tenth of the
+        # heartbeat period). Keeping that inside G - delta, the freshness window
+        # of design §5.3, means an owner still holding its lease but superseded
+        # sees the new epoch at a commit before an extent it freed after the
+        # bump can leave quarantine and be overwritten.
+        if lease_s / 60 >= 0.9 * grace_s:
+            raise ValueError(
+                "lease_s / 60 (%.3f s) must be below 0.9 x grace_s (%.3f s): "
+                "lower lease_s or raise grace_s" % (lease_s / 60, 0.9 * grace_s)
+            )
         self.nslabs = capacity_bytes // slab_bytes
         if self.nslabs < 1:
             raise ValueError("capacity must hold at least one slab")
@@ -347,9 +364,7 @@ class OwnerPool:
         self.max_object_bytes = slab_bytes // 4
         self.grace_s = grace_s
         self.lease_s = lease_s
-        # Store commits re-read super at most this often: a tenth of the
-        # heartbeat period (lease_s / 6), far below the G + lease_s a takeover
-        # holds free space for (design §4 step 4, §7.4).
+        # Store commits re-read super at most this often (design §4 step 4).
         self.super_recheck_s = lease_s / 60
         self.capacity_bytes = self.nslabs * slab_bytes
         self.clock = clock or Clock()
@@ -392,6 +407,8 @@ class OwnerPool:
         self.on_recovered: Optional[Callable[[], None]] = None
         # BOOTTIME start of the last super check that passed (see _commit).
         self._super_ok_at = float("-inf")
+        # Monotonic time before which _maybe_rotate does not retry a failure.
+        self._rotate_retry_at = float("-inf")
 
         if mountinfo is None:
             with open("/proc/self/mountinfo", encoding="utf-8") as f:
@@ -673,6 +690,7 @@ class OwnerPool:
     def extents(self) -> dict[str, list[tuple[int, int, int]]]:
         """Return every extent by state, ``(file, offset, length)`` each.
 
+        Test-only: the invariant tests (I7) use it; the adapter does not.
         States: ``live``, ``inflight``, ``quarantined``, ``free``. Together
         they partition every slab exactly once.
         """
@@ -715,7 +733,9 @@ class OwnerPool:
         synced, so a clean restart keeps every published object and no write
         of this owner lands after it: the next owner skips the takeover wait
         only then. A store still running after the drain fences the pool and
-        leaves the close unclean.
+        leaves the close unclean. A heartbeat still stuck in I/O ``lease_s / 2``
+        after the stop does too, and then every fd stays open until the
+        process exits.
         """
         if self._closed:
             return
@@ -730,7 +750,14 @@ class OwnerPool:
             self._fence("close: a store did not finish within lease_s / 2")
         self._stop.set()
         if self._hb_thread is not None:
-            self._hb_thread.join()
+            self._hb_thread.join(self.lease_s / 2)
+            if self._hb_thread.is_alive():
+                # Stuck in super I/O (a hung hard mount) while holding the log
+                # lock: leave the close unclean and every fd open, as closing
+                # one under its I/O could hand the number to another file.
+                self._fence("close: the heartbeat did not stop within lease_s / 2")
+                self._closed = True
+                return
         with self._log_lock:
             self._closed = True
             # A takeover that never replayed must stay unclean for the next start.
@@ -847,8 +874,7 @@ class OwnerPool:
         commit runs before the compacted log is in place; a store that comes
         first finds no allocator and fails.
         """
-        self.recovering = False
-        live, max_gen = self._replay(log_name)
+        live, max_gen = self._replay(log_name)[:2]
         if max_gen >> 32 >= self._sb.epoch:
             raise PoolCorruptError(
                 "%s: log %s holds gens of epoch %d >= %d"
@@ -860,6 +886,8 @@ class OwnerPool:
                 rec = len(fmt.encode_put(khash, e, skey))
                 self._index[khash] = (e, skey, rec)
                 self._live_rec_bytes += rec
+        # Only now: the index is rebuilt. _rotate's writability check needs it.
+        self.recovering = False
         self._rotate()  # compacted log, then super naming it
         # Readers can see silently dropped entries are gone only from here on;
         # an unclean takeover has already waited out the old owner.
@@ -908,11 +936,32 @@ class OwnerPool:
             replace(self._sb, seq=max(self._sb.seq, seen.seq) + 1, heartbeat_ctr=1)
         )
         self._last_hb = t0
+        self._recover(self._takeover_log())
+
+    def _takeover_log(self) -> str:
+        """Pick the log an unclean takeover replays (design §6.1 step 5).
+
+        The old owner may have rotated after our first super read, so the
+        newest log of an older epoch is followed rather than the one super
+        named, but only one whose compacted snapshot is complete (it reached
+        its snapshot-end record): a rotation that failed or crashed before
+        its fdatasync leaves a newer log that never became current. A newer
+        complete log that super never named (a crash after its fdatasync)
+        holds the same live set as the log before it, as no append follows a
+        rotation that did not switch super. Without any complete log, the log
+        super named is replayed.
+        """
         names = [n for n in os.listdir(self.dir) if LOG_NAME.fullmatch(n)]
         older = [n for n in names if _log_epoch(n) < self._sb.epoch]
-        # The old owner may have rotated after our super read: follow its
-        # newest log, not the one our first super copy named.
-        self._recover(max(older, key=_log_id_of, default=""))
+        for name in sorted(older, key=_log_id_of, reverse=True):
+            if self._replay(name)[2]:
+                return name
+            logger.warning(
+                "posix_dfs: pool %s: %s has no complete snapshot; not replayed",
+                self.pool_id,
+                name,
+            )
+        return self._prev.log_name if self._prev is not None else ""
 
     def _probe(self, super_path: str) -> None:
         """Check that O_DIRECT works here; refuse the mount if it does not.
@@ -939,36 +988,44 @@ class OwnerPool:
                 "I/O is not coherent across clients)" % self.dir
             ) from err
 
-    def _replay(self, log_name: str) -> tuple[dict[bytes, tuple[Entry, str]], int]:
+    def _replay(
+        self, log_name: str
+    ) -> tuple[dict[bytes, tuple[Entry, str]], int, bool]:
         """Rebuild the live set from ``log_name`` ("" or a missing log: empty).
 
         A DEL cancels the PUT with the same gen; overlapping extents keep the
         higher gen; extents outside the configured slabs are dropped. Object
         headers are not read: loads verify them.
+
+        Returns:
+            ``(live, max_gen, complete)``; ``complete`` is whether the log's
+            compacted snapshot reached its snapshot-end record.
         """
         live: dict[bytes, tuple[Entry, str]] = {}
         max_gen = 0
         if not log_name:
-            return live, max_gen
+            return live, max_gen, False
         try:
             fd = fmt.open_file(os.path.join(self.dir, log_name), os.O_RDONLY)
         except FileNotFoundError:
             # Unlinked after the old owner rotated past it: nothing to keep.
             logger.warning("posix_dfs: log %s is gone; starting empty", log_name)
-            return live, max_gen
+            return live, max_gen, False
         try:
             recs, _, _ = fmt.read_log(fd, _log_epoch(log_name), 0, 1 << 40)
         finally:
             os.close(fd)
+        complete = False
         for rec in recs:
-            if rec[0] == "put":
-                _, khash, e, skey = rec
-                live[khash] = (e, skey)
-                max_gen = max(max_gen, e.gen)
+            if isinstance(rec, fmt.PutRecord):
+                live[rec.khash] = (rec.entry, rec.key)
+                max_gen = max(max_gen, rec.entry.gen)
+            elif isinstance(rec, fmt.DelRecord):
+                hit = live.get(rec.khash)
+                if hit is not None and hit[0].gen == rec.gen:
+                    del live[rec.khash]
             else:
-                _, khash, gen = rec
-                if khash in live and live[khash][0].gen == gen:
-                    del live[khash]
+                complete = True
         by_file: dict[int, list[tuple[int, int, int, bytes]]] = {}
         for khash, (e, _) in list(live.items()):
             slab = self._slab_of(e.file, e.off)
@@ -996,7 +1053,7 @@ class OwnerPool:
                     del live[loser[3]]
                 else:
                     last = x
-        return live, max_gen
+        return live, max_gen, complete
 
     def _build_allocators(self, takeover: bool, deadline: float) -> None:
         """One allocator per slab; after a takeover all free space is quarantined."""
@@ -1210,23 +1267,36 @@ class OwnerPool:
             self._maybe_rotate()
 
     def _maybe_rotate(self) -> None:
+        now = self.clock.monotonic()
+        if now < self._rotate_retry_at:
+            return
         live_blocks = -(-self._live_rec_bytes // (BLOCK - 64))
         too_long = self._log_next > max(MIN_ROTATE_BLOCKS, 4 * live_blocks)
-        too_old = self.clock.monotonic() - self._log_born > ROTATE_AGE_S
+        too_old = now - self._log_born > ROTATE_AGE_S
         if too_long or too_old:
             try:
                 self._rotate()
             except (OSError, PoolFencedError):
-                logger.exception("posix_dfs: log rotation failed")
+                # Each attempt writes a whole new log: on a full filesystem,
+                # retrying after every commit would only add I/O.
+                logger.exception(
+                    "posix_dfs: log rotation failed; next try in %.0f s",
+                    ROTATE_RETRY_S,
+                )
+                self._rotate_retry_at = self.clock.monotonic() + ROTATE_RETRY_S
 
     def _rotate(self) -> None:
         """Write a compacted log of the live set and switch ``super`` to it.
 
         Caller holds ``_log_lock`` (or is the constructor). No record is
-        appended to the new log before the ``super`` write naming it.
+        appended to the new log before the ``super`` write naming it. A
+        failure before that ``super`` write removes the new log (or fences
+        if it cannot), so no complete log newer than the current one is left
+        for a takeover to replay (``_takeover_log``).
         """
         live = self.live()  # copies under _lock, sorts outside it
         recs = [fmt.encode_put(k, e, s) for k, s, e in live]
+        recs.append(fmt.encode_snapshot_end())
         data = fmt.pack_blocks(recs, self._log_epoch, 0)
         cap = max(LOG_BLOCKS, 8 * (len(data) // BLOCK))
         n = self._log_n + 1
@@ -1240,12 +1310,15 @@ class OwnerPool:
                 break
             except FileExistsError:
                 n += 1
+        path = os.path.join(self.dir, name)
+        self._log_n = n  # names are never reused, also after a failure here
         try:
+            fault("rotate.created")
             # Written, not ftruncate'd: appends then overwrite allocated blocks,
-            # so a full filesystem or quota fails stores, not the log append
-            # (which fences). 0xFF, not zeros, so zero-detecting storage keeps
-            # the blocks; they fail the block CRC like a hole. shortcut: no
-            # guarantee on copy-on-write or deduplicating backends.
+            # so a full filesystem or quota fails stores (and rotations), not
+            # the log append (which fences). 0xFF, not zeros, so zero-detecting
+            # storage keeps the blocks; they fail the block CRC like a hole.
+            # shortcut: no guarantee on copy-on-write or deduplicating backends.
             fill = fmt.aligned_buffer(LOG_FILL_CHUNK)
             fill[:] = b"\xff" * LOG_FILL_CHUNK
             view = memoryview(fill)
@@ -1260,14 +1333,20 @@ class OwnerPool:
             fault("rotate.log_written")  # also fires for the compacted log at start
             self._check_writable()
             self._check_super()
+        except BaseException:
+            os.close(fd)
+            self._discard_log(path)
+            raise
+        try:
             self._write_super(replace(self._sb, seq=self._sb.seq + 1, log_name=name))
         except BaseException:
+            # Fenced: the block may have landed and name this log, so keep it.
             os.close(fd)
             raise
         fault("rotate.super_switched")
         old = self._log_fd
         old_name = self._log_path_name if old >= 0 else None
-        self._log_fd, self._log_path_name, self._log_n = fd, name, n
+        self._log_fd, self._log_path_name = fd, name
         self._log_next = len(data) // BLOCK
         self._log_cap = cap
         self._log_born = self.clock.monotonic()
@@ -1281,6 +1360,24 @@ class OwnerPool:
                 )
             )
 
+    def _discard_log(self, path: str) -> None:
+        """Unlink a log whose rotation failed before super named it.
+
+        A fenced owner appends nothing more, so its new log holds the same
+        live set as the current one and is kept.
+        """
+        if self.fenced is not None:
+            return
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError as err:
+            # A complete snapshot left behind would look newer than the log
+            # later appends go to; stop appending instead (design §6.2).
+            logger.exception("posix_dfs: cannot remove unused log %s", path)
+            self._fence("cannot remove unused log: %s" % err)
+
     def _heartbeat_loop(self) -> None:
         while not self._stop.wait(self._heartbeat_wait_s()):
             try:
@@ -1289,7 +1386,7 @@ class OwnerPool:
                 logger.exception("posix_dfs: heartbeat failed")
 
     def _heartbeat_wait_s(self) -> float:
-        if self.recovering:
+        if self.recovering and self.fenced is None:
             return max(
                 0.01, min(self.lease_s / 6, self._ready_at - self.clock.boottime())
             )

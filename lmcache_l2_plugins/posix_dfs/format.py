@@ -19,7 +19,7 @@ from __future__ import annotations
 
 # Standard
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Union
 import errno
 import hashlib
 import mmap
@@ -46,8 +46,13 @@ REC_PUT, REC_DEL, REC_SLAB = 1, 2, 3
 # Types >= 0x80 are skippable: ``type u8, nbytes u16, body[nbytes]``. A reader
 # that does not know one skips it; an unknown type below 0x80 fails closed.
 # Only records that a reader may ignore without serving wrong bytes (requests,
-# hints) may be skippable. They are appended and synced like PUT and DEL.
+# hints, markers) may be skippable. They are appended and synced like PUT and
+# DEL, or written as part of a log's compacted snapshot.
 REC_SKIPPABLE = 0x80
+# Skippable: the last record of every compacted snapshot that starts a log. A
+# takeover replays only a log that reached it (pool.py), so a log whose
+# rotation never finished is not mistaken for the newest one.
+REC_SNAPSHOT_END = 0x80
 
 
 _SUPER = struct.Struct("<8sIIQIIQQQIB64s")
@@ -306,8 +311,34 @@ def encode_del(gen: int, khash: bytes) -> bytes:
     return _DEL.pack(REC_DEL, gen, khash)
 
 
-# A parsed record: ("put", khash, Entry, storage_key) or ("del", khash, gen).
-Record = tuple
+def encode_snapshot_end() -> bytes:
+    """Encode the record that closes a compacted snapshot."""
+    return _SKIP.pack(REC_SNAPSHOT_END, 0)
+
+
+@dataclass(frozen=True, slots=True)
+class PutRecord:
+    """A parsed PUT: ``key`` is "" when the reader skipped key strings."""
+
+    khash: bytes
+    entry: Entry
+    key: str
+
+
+@dataclass(frozen=True, slots=True)
+class DelRecord:
+    """A parsed DEL: it cancels only the PUT of ``khash`` with this ``gen``."""
+
+    khash: bytes
+    gen: int
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotEnd:
+    """The compacted snapshot before this record is complete."""
+
+
+Record = Union[PutRecord, DelRecord, SnapshotEnd]
 
 
 def pack_blocks(records: list[bytes], epoch: int, first_block: int) -> bytes:
@@ -384,16 +415,18 @@ def _parse_block(
             key = bytes(body[pos : pos + klen]).decode() if keys else ""
             pos += klen
             e = Entry(gen, ns_gen, length, fp, crc, file, off * BLOCK, alloc * BLOCK)
-            recs.append(("put", bytes(khash), e, key))
+            recs.append(PutRecord(bytes(khash), e, key))
         elif kind == REC_DEL:
             _, gen, khash = _DEL.unpack_from(body, pos)
             pos += _DEL.size
-            recs.append(("del", bytes(khash), gen))
+            recs.append(DelRecord(bytes(khash), gen))
         elif kind == REC_SLAB:
             pos += _SLAB.size  # reserved for slab drain (PR 6); never written yet
         elif kind >= REC_SKIPPABLE:
             _, n = _SKIP.unpack_from(body, pos)
             pos += _SKIP.size + n  # past the block end: the length check fails
+            if kind == REC_SNAPSHOT_END:
+                recs.append(SnapshotEnd())
         else:
             raise ValueError("unknown record type %d" % kind)
     if pos != end:

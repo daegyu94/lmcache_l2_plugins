@@ -99,7 +99,13 @@ def plugin_json(**fields) -> str:
 
 def make_adapter(root, l1=None, **fields) -> PosixDfsL2Adapter:
     params = dict(
-        root=root, pool_id="a", capacity_gb=8 / 1024, slab_mb=1, nfiles=2, grace_s=0.5
+        root=root,
+        pool_id="a",
+        capacity_gb=8 / 1024,
+        slab_mb=1,
+        nfiles=2,
+        grace_s=0.5,
+        lease_s=20.0,  # lease_s / 60 < 0.9 grace_s
     )
     params.update(fields)
     parser = add_l2_adapters_args(argparse.ArgumentParser())

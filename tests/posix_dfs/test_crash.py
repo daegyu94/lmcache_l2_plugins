@@ -99,9 +99,11 @@ def test_kill_9_mid_store_recovers_a_prefix(root, clock):
     [
         ("store.after_data", "store", False),
         ("store.after_put", "store", True),
+        ("rotate.created", "rotate", True),
         ("rotate.log_written", "rotate", True),
         ("rotate.super_switched", "rotate", True),
         ("start.epoch_written", "restart", True),
+        ("rotate.created", "restart", True),
         ("rotate.log_written", "restart", True),
         ("rotate.super_switched", "restart", True),
     ],

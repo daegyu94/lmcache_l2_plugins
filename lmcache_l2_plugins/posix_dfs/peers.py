@@ -137,10 +137,10 @@ class _Table:
         self.index: dict[bytes, int] = {}
         self.free: list[int] = []
 
-    def apply(self, recs: list) -> None:
+    def apply(self, recs: list[fmt.Record]) -> None:
         for rec in recs:
-            if rec[0] == "put":
-                _, khash, e, _ = rec
+            if isinstance(rec, fmt.PutRecord):
+                khash, e = rec.khash, rec.entry
                 row = self.index.get(khash)
                 if row is None:
                     row = self.free.pop() if self.free else len(self.index)
@@ -157,12 +157,11 @@ class _Table:
                     e.off,
                     e.alloc,
                 )
-            else:
-                _, khash, gen = rec
-                row = self.index.get(khash)
+            elif isinstance(rec, fmt.DelRecord):
+                row = self.index.get(rec.khash)
                 # Only the DEL of this exact object removes it (I9).
-                if row is not None and int(self.rows[row]["gen"]) == gen:
-                    del self.index[khash]
+                if row is not None and int(self.rows[row]["gen"]) == rec.gen:
+                    del self.index[rec.khash]
                     self.free.append(row)
 
     def get(self, khash: bytes) -> Optional[Entry]:

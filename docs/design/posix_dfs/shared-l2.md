@@ -27,7 +27,8 @@ header before the payload (§4.1) can leave a valid header over a bad payload.
 
 - One namespace `root` on a POSIX DFS. Every LMCache MP server owns exactly one
   pool, is its only writer and reads every other pool. A race, torn write or
-  zombie write becomes a miss, never wrong bytes.
+  zombie write becomes a miss, never wrong bytes (barring a 2^-32 CRC match,
+  §4.1, §5.4).
 - No RPCs between servers, no core changes, Python only. Dependencies: lmcache,
   numpy and optionally `isal` (hardware crc32; `zlib.crc32` gives identical
   values and is used when `isal` is absent).
@@ -100,9 +101,13 @@ header before the payload (§4.1) can leave a valid header over a bad payload.
   CRC like a hole; 0xFF, not zeros, so zero-detecting storage keeps them
   allocated). Appends then overwrite allocated blocks, so a full filesystem
   fails stores, not the append, whose failure fences the owner (§4 step 5).
-  Copy-on-write and deduplicating storage allocate on overwrite anyway; there
-  only the capacity rule above protects the log. A new log costs one
-  sequential write of its size (64 MiB at least) per rotation or start.
+  A rotation does need new space: on a full filesystem it fails, removes
+  its new log and is retried 60 s later (§6.2); if the current log fills up
+  before a rotation succeeds, the rotation inside the append fails and the
+  append fences the owner. Copy-on-write and deduplicating storage allocate
+  on overwrite anyway; there only the capacity rule above protects the log.
+  A new log costs one sequential write of its size (64 MiB at least) per
+  rotation or start.
 - **Alignment.** `align_bytes` comes from the adapter's `align_kb` (default 4
   KiB; a multiple of 4 KiB that divides `slab_bytes`). Every extent starts and
   ends on it, because slab bases are multiples of `slab_bytes` and the
@@ -139,7 +144,8 @@ header = magic DFSPOBJ2, FORMAT_VERSION, key_hash[16], gen u64, ns_gen u64, leng
 PUT  = type, key_hash[16], gen, ns_gen, length, fmt_fp, payload_crc, nextents, extents[n], keylen u16, key
 DEL  = type, gen, key_hash[16]
 SLAB = type, file u8, slab u32, state      (reserved, never written in PR 1 to 4)
-SKIP = type (≥ 0x80), nbytes u16, body[nbytes]   (skippable class; none written in PR 1 to 4)
+SKIP = type (≥ 0x80), nbytes u16, body[nbytes]   (skippable class; PR 1 to 4 write only SNAPSHOT_END)
+SNAPSHOT_END = SKIP type 0x80, nbytes 0       (last record of a log's compacted snapshot, §6.2)
 log block = magic DFSL, epoch u32, block_no u64, nrec u16, nbytes u16, records..., crc u32
 ```
 
@@ -173,9 +179,10 @@ log block = magic DFSL, epoch u32, block_no u64, nrec u16, nbytes u16, records..
   block is a hole that hides every later record, of any type, from a
   rebuilding reader. A record that overruns its block fails closed. Rotation
   copies only live PUTs (§6.2), so a skippable record lives only until the
-  log it is in is replaced.
-- The log is preallocated sparse (`ftruncate`) and rotated when full, so readers
-  do not depend on the server's view of EOF.
+  log it is in is replaced. The one exception is SNAPSHOT_END, which
+  rotation writes itself after the live PUTs; readers ignore it.
+- The log is preallocated by writing it (§3, written logs) and rotated when
+  full, so readers do not depend on the server's view of EOF.
 
 ## 4. Store and delete (owner)
 
@@ -193,7 +200,11 @@ log block = magic DFSL, epoch u32, block_no u64, nrec u16, nbytes u16, records..
 4. **Re-read `super`** through the locked fd, unless a check (commit or
    heartbeat) passed less than `super_recheck_s` = `lease_s / 60` (a tenth of
    the heartbeat period, 1.5 s by default) ago on `CLOCK_BOOTTIME`, timestamp
-   taken before that read; a higher epoch self-fences. This is cheap
+   taken before that read; a higher epoch self-fences. Start refuses
+   `lease_s / 60 ≥ 0.9 G`: the interval stays inside the G − δ freshness
+   window (§5.3), so an owner that was superseded while its lease still
+   runs rereads `super` before an extent it freed after the bump can leave
+   quarantine. This is cheap
    insurance, not the fence in the proof: epoch-named logs already make a
    zombie's appends invisible, and the lease check (step 1) still runs on
    every commit. Bounding it to one read per interval removes a serial round
@@ -415,9 +426,16 @@ core with the GIL released (zlib about 6.5).
    goes on. Why this suffices is in §7.3. A clean previous close skips the
    wait.
 5. Replay up to the first invalid block: after a clean close the log `super`
-   names, after a wait the newest `log.<e>.<n>` of an older epoch (the old
-   owner may have rotated after our first read; a missing log replays as
-   empty). A DEL cancels the PUT with the same `gen`; overlapping extents keep
+   names; after a wait the newest `log.<e>.<n>` of an older epoch whose
+   compacted snapshot reached its SNAPSHOT_END record (the old owner may
+   have rotated after our first read, so `super` is not trusted here), or
+   the log `super` named if no log has one; a missing log replays as empty.
+   A log without the record is one whose rotation failed or crashed before
+   its `fdatasync`, so it never became current. A complete log that `super`
+   never named (a crash between its `fdatasync` and the `super` write, or a
+   failed `super` write, which fences) holds the same live set as the log
+   before it: rotation holds the log lock, and no append follows a rotation
+   that did not switch `super` (§6.2). A DEL cancels the PUT with the same `gen`; overlapping extents keep
    the higher gen; extents outside the configured slabs are dropped; a gen of
    this or a later epoch refuses start. **No header reads** (R11): the CRC
    check on load and delete-on-failure self-heal. After a power loss the
@@ -425,8 +443,9 @@ core with the GIL released (zlib about 6.5).
    can name extents whose data did not persist or was overwritten after a
    lost DEL (§4.1); nothing in the unsynced tail is trusted beyond what a load
    validates.
-6. Write the compacted `log.<epoch>.<n>` (O_EXCL, `n + 1` on EEXIST), `fdatasync`,
-   check the lease and `super`, then write `super` naming it.
+6. Write the compacted `log.<epoch>.<n>` (O_EXCL, `n + 1` on EEXIST) ending
+   with SNAPSHOT_END, `fdatasync`, check the lease and `super`, then write
+   `super` naming it.
 7. **Only now** start the takeover quarantine (R3): every free byte of every slab
    enters the FIFO at `now + G`. This covers entries recovery dropped
    silently (including PUTs readers applied whose log blocks a power loss
@@ -448,8 +467,13 @@ A brand-new pool needs no quarantine: no reader can hold an entry for it.
 
 When `log_blocks > max(1024, 4 × live_blocks)`, the log is older than 1 h or the
 preallocated log is full, under the log lock and after the triggering batch is
-published: write `log.<epoch>.<n+1>` (one PUT per live key), `fdatasync`,
-fence-check and write `super` naming it, unlink the old log G later. The owner
+published: write `log.<epoch>.<n+1>` (one PUT per live key, then
+SNAPSHOT_END), `fdatasync`, fence-check and write `super` naming it, unlink the
+old log G later. A failure before the `super` write (ENOSPC while filling,
+a failed sync) unlinks the new log, fencing the owner if even that fails, so
+no complete log newer than the current one is left behind while appends go
+on (§6.1 step 5); the name is not reused. A size or age rotation that failed
+is retried only 60 s later, as each attempt writes a whole log. The owner
 adopts the new `super` only after its write succeeds; a failed `super` write
 self-fences, because the owner no longer knows which log readers follow. No append
 goes to a log before the `super` write that names it completes. Rotation drops
@@ -506,7 +530,8 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
 
 - Heartbeat every `lease_s / 6` (default lease 90 s): read `super`
   through the locked fd, check epoch and `boot_nonce`, write `heartbeat_ctr + 1`.
-  EIO, EBADF, ESTALE or a higher epoch self-fences (stop all writes, report
+  Any error on that read or write, or a higher epoch, self-fences, as do
+  EIO, EBADF, ESTALE and ENOLCK on a data write (stop all writes, report
   unhealthy). A lower epoch (a zombie's late `super` write) is rewritten.
 - A writer whose heartbeat age reaches `lease_s / 2` fences for good and
   reports unhealthy: no store, delete, rotation, clean close, and no later
@@ -780,10 +805,10 @@ server it picked, not to the key's owner.
 | I2 | An extent is handed out again only ≥ G after the point at which readers can see it is gone: its DEL append returned, or a `super` naming a log without it is durable (takeover: G after the compacted log's `super`; after an unclean close that comes only after the takeover wait) |
 | I3 | A peer read is accepted only if `now_boottime − r < G − δ` after the read, `r` being the start of a refresh that began before the entry was resolved, read the log to its first invalid block and published its changes |
 | I4 | Visibility ordering: data `pwritev` returned → PUT appended → index publish; DEL appended → quarantine timestamp. Data is never synced; every PUT and DEL append is synced before it is published (§4.1). A peer that reads a PUT before its data is visible, a crash before writeback or a power loss may leave a PUT over old, zero or partial data, and validation (I1) makes every such read a miss (an own entry is dropped on first load), never wrong bytes. Synced: `super(epoch + 1)` before the first data write, a log before the `super` naming it, the `super` naming a log before the first append to it, data files and log before `clean_close` |
-| I5 | At most one unfenced writer per pool. A writer self-fences for good at heartbeat age lease/2 (BOOTTIME), on a higher epoch, EIO or EBADF. After an unclean close the next incarnation replays and writes only after waiting lease/2 + δ + 1 s (with a 10^-3 clock-rate allowance) from its two-slot epoch bump, restarting the wait if an older copy replaced both slots. A log is written only by the incarnation named in it |
+| I5 | At most one unfenced writer per pool. A writer self-fences for good at heartbeat age lease/2 (BOOTTIME), on a higher epoch, EIO, EBADF, ESTALE or ENOLCK. After an unclean close the next incarnation replays and writes only after waiting lease/2 + δ + 1 s (with a 10^-3 clock-rate allowance) from its two-slot epoch bump, restarting the wait if an older copy replaced both slots. A log is written only by the incarnation named in it |
 | I6 | No `(pool, gen)` is reused; `gen` increases strictly across incarnations |
 | I7 | Every slab byte is in exactly one of {live, in flight, quarantined, free}; each extent is freed exactly once |
-| I8 | Replay yields the index of a prefix of the appended log: all of it after `kill -9` or a clean close, possibly less after a power loss; rotation never loses a published key; readers change logs only through `super` |
+| I8 | Replay yields the index of a prefix of the appended log: all of it after `kill -9` or a clean close, possibly less after a power loss (which can also undo the unlink of a failed rotation's log, whose snapshot is such a prefix); rotation never loses a published key; readers change logs only through `super` |
 | I9 | A peer entry is removed only by a DEL with a matching `gen` or by replacing that peer's table; peer tables never merge |
 | I10 | Usage equals Σ `alloc_bytes` of own live keys; recovered keys are counted once; events carry the backend identity |
 | I11 (PR 5) | No load that starts after `clear()` returns succeeds on an object with an older `ns_gen` |
@@ -798,9 +823,10 @@ server it picked, not to the key's owner.
   later re-indexed afresh (§8). Both trade availability for never serving unverified state.
 
 - Functional and correctness tests on one host (four clients in network
-  namespaces): local filesystems, NFS v4.1 and v4.2 (knfsd), GlusterFS,
-  CephFS with the kernel client (MicroCeph 19.2.3, one OSD host) and a pNFS
-  flexfiles smoke test, with no wrong bytes. Lustre and GPFS are intended
+  namespaces), with no wrong bytes: local filesystems (CI); NFS v4.2 (knfsd)
+  and GlusterFS 11.1 at `89cbe72`; CephFS with the kernel
+  client (MicroCeph 19.2.3, one OSD host) at the earlier head `7bbb8ce`;
+  NFS v4.1 and a pNFS flexfiles smoke test at `495104f`. Lustre and GPFS are intended
   targets and **not validated**; neither is ceph-fuse. On a DFS that revokes per-client
   grants (CephFS caps, Lustre locks, GPFS tokens), a partitioned client keeps
   them until its session or lease is evicted, so other clients' I/O on files
@@ -892,5 +918,6 @@ deployment.
 | 6 | orphan reclaim, `global_capacity_gb`, slab drain and punch | fake clock, kill and adopt |
 | 7 | multi-extent objects, only if `alloc_failure_count` shows a need | allocator simulation |
 
-No throughput claims are made: all tests ran on one host. Performance on real
-multi-node DFS deployments is to be measured by users with such clusters.
+Throughput was measured on one host only (NFS and GlusterFS exporting tmpfs,
+with netem delay), so it says nothing about multi-node scale; performance on
+real multi-node DFS deployments is to be measured on such clusters.

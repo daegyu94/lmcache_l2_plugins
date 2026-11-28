@@ -44,8 +44,9 @@ from lmcache_l2_plugins.posix_dfs.peers import (
 
 def _owner(root, clock, pool_id):
     # A lease far above the time steps below: an owner that heartbeats each
-    # step stays writable (a lapsed lease is never renewed).
-    pool = make_pool(root, clock, pool_id=pool_id, lease_s=4000.0)
+    # step stays writable (a lapsed lease is never renewed). G is raised with
+    # it, as lease_s / 60 must stay below 0.9 G.
+    pool = make_pool(root, clock, pool_id=pool_id, lease_s=4000.0, grace_s=80.0)
     register_pool(root, pool_id)
     return pool
 
@@ -55,13 +56,24 @@ def _reader(root, clock, owner, pool_id="r"):
     return PeerSet(root, pool_id, 1.0, clock=clock, start=False)
 
 
+# Generous: a loaded 2-vCPU CI runner can stall a thread for seconds. Hangs
+# that tests inject last HANG_S, far longer than any bound they assert.
+WAIT_S = 60.0
+HANG_S = 120.0
+
+
+def _wait_until(cond, timeout: float = WAIT_S) -> None:
+    """Poll ``cond`` until it holds; fail after ``timeout`` seconds."""
+    deadline = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < deadline, "condition not met in %.0f s" % timeout
+        time.sleep(0.01)
+
+
 def _settle(peers):
     """Tick until no peer refresh is still running (log rebuilds take longer)."""
     peers.tick()
-    for _ in range(500):
-        if not peers.status()["peers_refreshing"]:
-            break
-        time.sleep(0.01)
+    _wait_until(lambda: not peers.status()["peers_refreshing"])
     peers.tick()
 
 
@@ -205,7 +217,9 @@ def test_put_inside_the_super_recheck_window_during_takeover_is_kept(
     assert a.store([x1])[1]  # A's super check passes now
     # A second owner of the same pool in this process (a node-local lock).
     monkeypatch.setattr(pool_mod, "_owned", set())
-    b = make_pool(root, clock, pool_id="a", wait=False, lease_s=a.lease_s)
+    b = make_pool(
+        root, clock, pool_id="a", wait=False, lease_s=a.lease_s, grace_s=a.grace_s
+    )
     assert b.recovering and b.lookup(x1[0]) is None
     assert a.store([x2])[1]  # inside A's window: published to A's own log
     clock.advance(b.takeover_wait_s())
@@ -251,7 +265,7 @@ def _append_raw(root, pool_id, records):
         os.close(fd)
 
 
-@pytest.mark.parametrize("kind", [0x80, 0x05])
+@pytest.mark.parametrize("kind", [0xA7, 0x05])
 def test_reader_skips_only_skippable_unknown_records(root, clock, kind):
     """A peer log block with an unknown skippable record (type >= 0x80) is
     applied around it: the DEL after it still removes the key. An unknown
@@ -388,11 +402,14 @@ def test_peer_log_switch_rebuilds_off_the_tick(root, clock, event):
         a.close()
         a = _owner(root, clock, "a")
     peers.tick()  # the rebuild runs on this peer's refresh thread only
-    for _ in range(200):
+
+    def rebuilt():
         if peers.status()["peer_entries"] == 1 and _read(peers, x)[0] is None:
-            break
-        time.sleep(0.01)
+            return True
         _settle(peers)
+        return False
+
+    _wait_until(rebuilt)
     assert _read(peers, x) == (None, bytes(x[2]))
     peers.close()
     a.close()
@@ -450,10 +467,7 @@ def test_two_processes_two_pools_cross_read(root):
             root, arena.desc(), pool_id="reader", refresh_ms=50, grace_s=2.0
         )
         keys = [key(i) for i in range(4)]
-        deadline = time.monotonic() + 10
-        while lookup(reader, keys) != [True] * 4:
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
+        _wait_until(lambda: lookup(reader, keys) == [True] * 4)
         dst = [arena.obj((2, 16, 64, 8)) for _ in keys]
         assert load(reader, keys, dst) == [True] * 4
         for i, d in enumerate(dst):
@@ -462,9 +476,7 @@ def test_two_processes_two_pools_cross_read(root):
         child.stdin.write("\n")
         child.stdin.flush()
         assert child.stdout.readline().strip() == "deleted"
-        while lookup(reader, keys[:1]) != [False]:
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
+        _wait_until(lambda: lookup(reader, keys[:1]) == [False])
         assert load(reader, keys, [arena.obj((2, 16, 64, 8)) for _ in keys]) == [
             False,
             True,
@@ -541,7 +553,7 @@ def test_blocked_peer_does_not_stall_the_others(root, clock, monkeypatch):
 
     def hang(fd):
         if os.fstat(fd).st_ino == blk_ino:
-            release.wait(10)
+            release.wait(HANG_S)
         return real(fd)
 
     monkeypatch.setattr(fmt, "read_super", hang)
@@ -554,14 +566,10 @@ def test_blocked_peer_does_not_stall_the_others(root, clock, monkeypatch):
     assert peers.status()["peers_refreshing"] == 1
     t0 = time.monotonic()
     peers.close()
-    assert time.monotonic() - t0 < 1.0
+    assert time.monotonic() - t0 < WAIT_S / 4  # not the HANG_S block
     assert len(_refresh_threads()) == 1  # the blocked one, until its syscall returns
     release.set()
-    for _ in range(500):
-        if not _refresh_threads():
-            break
-        time.sleep(0.01)
-    assert not _refresh_threads()
+    _wait_until(lambda: not _refresh_threads())
     assert _open_fds() == fds
     blk.close()
     good.close()
@@ -583,12 +591,12 @@ def test_blocked_registry_stat_does_not_stall_the_peers(root, clock, monkeypatch
 
     def blocking_fstat(fd, *args, **kw):
         if os.readlink("/proc/self/fd/%d" % fd) == reg:
-            release.wait(10)
+            release.wait(HANG_S)
         return real_fstat(fd, *args, **kw)
 
     def blocking_stat(path, *args, **kw):
         if isinstance(path, str) and os.path.realpath(path) == reg:
-            release.wait(10)
+            release.wait(HANG_S)
         return real_stat(path, *args, **kw)
 
     monkeypatch.setattr(os, "fstat", blocking_fstat)
@@ -600,12 +608,13 @@ def test_blocked_registry_stat_does_not_stall_the_peers(root, clock, monkeypatch
         t0 = time.monotonic()
         peers.tick()
         # One refresh_s (1 s) for the blocked registry read, once; then none.
-        assert time.monotonic() - t0 < 2.5
+        # The bound only tells that wait apart from the HANG_S block.
+        assert time.monotonic() - t0 < WAIT_S / 4
         assert _read(peers, x) == (None, bytes(x[2]))
         assert _read(peers, y) == (None, bytes(y[2]))
     t0 = time.monotonic()
     peers.close()
-    assert time.monotonic() - t0 < 1.5
+    assert time.monotonic() - t0 < WAIT_S / 4
     release.set()
     monkeypatch.undo()
     a.close()
@@ -650,7 +659,7 @@ def test_blocked_first_open_does_not_stall_the_others(root, clock, monkeypatch):
 
     def hang(path, flags):
         if os.path.realpath(path) == blk_super:
-            release.wait(10)
+            release.wait(HANG_S)
         return real(path, flags)
 
     monkeypatch.setattr(fmt, "open_file", hang)
@@ -670,13 +679,9 @@ def test_blocked_first_open_does_not_stall_the_others(root, clock, monkeypatch):
     assert peers.status()["peers_refreshing"] == 1
     t0 = time.monotonic()
     peers.close()
-    assert time.monotonic() - t0 < 1.0
+    assert time.monotonic() - t0 < WAIT_S / 4  # not the HANG_S block
     release.set()
-    for _ in range(500):
-        if not _refresh_threads():
-            break
-        time.sleep(0.01)
-    assert not _refresh_threads()
+    _wait_until(lambda: not _refresh_threads())
     late.close()
     assert _open_fds() == fds
     good.close()
@@ -700,7 +705,7 @@ def test_blocked_peer_reads_are_capped(root, clock, monkeypatch):
         name = threading.current_thread().name
         if point == "peer.resolved" and name.startswith("hang"):
             entered.release()
-            release.wait(10)
+            release.wait(HANG_S)
 
     monkeypatch.setattr(pool_mod, "fault_hook", hang)
     results = []
@@ -714,14 +719,14 @@ def test_blocked_peer_reads_are_capped(root, clock, monkeypatch):
     ]
     for t in hung:
         t.start()
-        assert entered.acquire(timeout=5)
+        assert entered.acquire(timeout=WAIT_S)
     assert _read(peers, y) == (None, bytes(y[2]))  # 2 in flight, none stuck yet
     clock.advance(0.06)  # > refresh_s: the two hung reads are now stuck
     assert _read(peers, y)[0] == "busy"  # per-peer cap: 4 // 2
     assert _read(peers, x) == (None, bytes(x[2]))  # another peer still reads
     hung.append(threading.Thread(target=reader, args=(x,), name="hang-2"))
     hung[-1].start()
-    assert entered.acquire(timeout=5)
+    assert entered.acquire(timeout=WAIT_S)
     clock.advance(0.06)
     assert _read(peers, x)[0] == "busy"  # global cap: 4 - 1
     release.set()
@@ -998,7 +1003,7 @@ def test_blocked_peer_is_never_dropped(root, clock, monkeypatch, small_logs):
 
     def hang(fd):
         if os.fstat(fd).st_ino == blk_ino:
-            assert release.wait(60)
+            assert release.wait(HANG_S)
         return real(fd)
 
     monkeypatch.setattr(fmt, "read_super", hang)
@@ -1009,10 +1014,7 @@ def test_blocked_peer_is_never_dropped(root, clock, monkeypatch, small_logs):
     st = peers.status()
     assert (st["peers_refreshing"], st["peers_not_indexed_live"]) == (1, 1)
     release.set()
-    for _ in range(500):
-        if not peers.status()["peers_refreshing"]:
-            break
-        time.sleep(0.01)
+    _wait_until(lambda: not peers.status()["peers_refreshing"])
     # The reader, not the owner, was cut off: the next refresh sees a change.
     # (An owner cut off this long has fenced itself and is dead.)
     pools["blk"][0].heartbeat()
@@ -1049,13 +1051,13 @@ def test_peer_with_a_load_in_flight_is_dropped_only_after_it(
 
     def blocked(*args):
         entered.set()
-        assert release.wait(60)
+        assert release.wait(HANG_S)
         return real(*args)
 
     monkeypatch.setattr(peers_mod, "read_object", blocked)
     t = threading.Thread(target=_read, args=(peers, it))
     t.start()
-    assert entered.wait(10)
+    assert entered.wait(WAIT_S)
     _age(peers, clock, [pools["c"][0]], 1.5 * DEAD)
     assert peers.lookup(it[0])  # still indexed: a load is in flight
     assert peers.status()["peers_not_indexed_live"] == 1
@@ -1064,11 +1066,7 @@ def test_peer_with_a_load_in_flight_is_dropped_only_after_it(
     _age(peers, clock, [pools["c"][0]], 0.1 * DEAD, steps=2)
     assert _indexed(peers, {"a": pools["a"], "c": pools["c"]}) == {"c"}
     assert _read(peers, it)[0] == "absent"
-    for _ in range(500):
-        if not _fds_under(os.path.join(root, "pools", "a") + "/"):
-            break
-        time.sleep(0.01)
-    assert not _fds_under(os.path.join(root, "pools", "a") + "/")
+    _wait_until(lambda: not _fds_under(os.path.join(root, "pools", "a") + "/"))
     peers.close()
     pools["c"][0].close()
 
@@ -1153,7 +1151,7 @@ def test_reuse_race_never_returns_wrong_bytes(root):
         nfiles=1,
         capacity_bytes=1 << 20,
         grace_s=0.05,
-        lease_s=6.0,
+        lease_s=2.5,  # lease_s / 60 < 0.9 G
         heartbeat=True,
     )
     register_pool(root, "a")
@@ -1212,10 +1210,11 @@ class _FrozenBoottime(pool_mod.Clock):
         return self.t
 
 
-def _blocks_last_first(real):
+def _blocks_last_first(real, between):
     """``fmt.pwrite_full`` that writes data-file I/O one 4 KiB block at a
     time, last block first, so an object's header lands after its payload (as
-    on a client that buffers and reorders O_DIRECT writes)."""
+    on a client that buffers and reorders O_DIRECT writes), and calls
+    ``between()`` after each block."""
 
     def write(fd, bufs, offset, total):
         if "/data." not in os.readlink("/proc/self/fd/%d" % fd):
@@ -1227,72 +1226,67 @@ def _blocks_last_first(real):
             off += len(mv)
         for o, mv in reversed(blocks):
             real(fd, [mv], o, len(mv))
-            time.sleep(0)  # let readers in between the blocks
+            between()
 
     return write
 
 
 def test_reuse_race_without_freshness_is_caught_by_header_and_crc(root, monkeypatch):
-    """I1 alone: with the freshness check bypassed, G undersized (1 ms) and
-    headers landing after payloads, readers hit reused extents through stale
-    entries; header and CRC checks reject them all, and no accepted read is
-    wrong."""
-    monkeypatch.setattr(fmt, "pwrite_full", _blocks_last_first(fmt.pwrite_full))
+    """I1 alone: with the freshness check bypassed and G undersized, readers
+    hit reused extents through stale entries, also halfway through a write
+    whose header lands after its payload; header and CRC checks reject them
+    all, and no accepted read is wrong.
+
+    Deterministic: the owner is stepped on a fake clock, and every reader
+    pass runs between two block writes of a reusing store.
+    """
+    keys = 8
+    size = [3000 + k * 2500 for k in range(keys)]  # extents shift on reuse
+    counts: dict = {}
+    wrong = 0
+    peers = None
+
+    def probe():
+        nonlocal wrong
+        if peers is None:
+            return
+        for k in range(keys):
+            dst = payload(size[k], 0)
+            reason = peers.read(item(k, 1)[0], dst, 7) or "ok"
+            if reason == "ok":
+                wrong += not _check(k, bytes(dst))
+            counts[reason] = counts.get(reason, 0) + 1
+
+    monkeypatch.setattr(fmt, "pwrite_full", _blocks_last_first(fmt.pwrite_full, probe))
+    clock = FakeClock()
     owner = make_pool(
         root,
-        pool_mod.Clock(),
+        clock,
         pool_id="a",
         nfiles=1,
         capacity_bytes=1 << 20,
-        grace_s=0.001,
-        heartbeat=True,
+        grace_s=0.01,
+        lease_s=0.5,
     )
     register_pool(root, "a")
+    owner.store([_versioned(k, 0, size[k]) for k in range(keys)])
     peers = PeerSet(root, "r", 1.0, clock=_FrozenBoottime(), start=False)
-    keys = 8
-    size = [3000 + k * 2500 for k in range(keys)]  # extents shift on reuse
-    stop = threading.Event()
-
-    def churn():
-        v = 0
-        owner.store([_versioned(k, 0, size[k]) for k in range(keys)])
-        while not stop.is_set():
-            v += 1
+    try:
+        for v in range(1, 21):
+            _settle(peers)  # fresh entries, made stale by this round's reuse
             for k in range(keys):
                 owner.delete([item(k, 1)[0]])
-                owner.store([_versioned(k, v, size[k])])
-
-    writer = threading.Thread(target=churn)
-    writer.start()
-    counts: dict = {}
-    wrong = reads = 0
-    rng = random.Random(1)
-    deadline = time.monotonic() + 30
-    try:
-        peers.tick()
-        while time.monotonic() < deadline:
-            reads += 1
-            if reads % 200 == 0:
-                peers.tick()  # new entries, made stale again by the churn
-            k = rng.randrange(keys)
-            dst = payload(size[k], 0)
-            reason = peers.read(item(k, 1)[0], dst, 7)
-            if reason is None:
-                reason = "ok"
-                wrong += not _check(k, bytes(dst))
-            counts[reason] = counts.get(reason, 0) + 1
-            rejected = counts.get("header", 0) + counts.get("generation", 0)
-            if reads >= 2000 and counts.get("crc", 0) >= 5 and rejected >= 5:
-                break
+                clock.advance(owner.grace_s)  # the extent leaves quarantine
+                owner.heartbeat()
+                assert owner.store([_versioned(k, v, size[k])])[1]
+            probe()
     finally:
-        stop.set()
-        writer.join()
         peers.close()
         owner.close()
-    print("reads", reads, "by reason", counts)
+    print("by reason", counts)
     assert wrong == 0
-    assert counts.get("crc", 0) >= 5, counts
-    assert counts.get("header", 0) + counts.get("generation", 0) >= 5, counts
+    assert counts.get("crc", 0) >= 1, counts
+    assert counts.get("header", 0) + counts.get("generation", 0) >= 1, counts
     assert "stale" not in counts  # the freshness check never fired
 
 

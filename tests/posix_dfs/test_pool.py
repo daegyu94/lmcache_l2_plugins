@@ -842,8 +842,9 @@ def test_rotation_inside_a_group_append_keeps_every_key(root, monkeypatch):
     first = [[item(i, 100)] for i in range(2)]
     for b in first:
         assert pool.store(b)[1]
-    # 60 records of ~100 B fill more than one block; the log holds 3 blocks.
-    batches = [[item(1000 + 10 * i + j, 100) for j in range(10)] for i in range(7)]
+    # 200 records of ~170 B fill about 9 blocks; the first log holds 8 (8x
+    # its one-block snapshot), 3 of them used.
+    batches = [[item(1000 + 10 * i + j, 100) for j in range(10)] for i in range(20)]
     rotations = pool.status()["rotations"]
     results, counts = _grouped_stores(pool, monkeypatch, batches)
     assert all(ok for _, ok in results)
@@ -1332,3 +1333,109 @@ def test_writes_past_half_lease_are_refused_everywhere(root, clock):
     pool.close()
     sb = _super(root)
     assert sb.seq == seq and not sb.clean_close and sb.log_name == name
+
+
+def test_lease_that_outlasts_the_freshness_window_is_refused(root):
+    """Commits re-read super every lease_s / 60, which must stay below G - delta."""
+    with pytest.raises(ValueError, match="lease_s / 60"):
+        make_pool(root, grace_s=1.0, lease_s=54.0)  # 0.9 s, not below 0.9 G
+    make_pool(root, grace_s=1.0, lease_s=53.0).close()
+
+
+def _fail_new_log_writes(monkeypatch, pool, err):
+    """Fail every write to a log other than the pool's current one."""
+    real = fmt.pwrite_full
+    state = {"on": True, "failed": 0}
+
+    def wrapper(fd, bufs, offset, total):
+        path = os.readlink("/proc/self/fd/%d" % fd)
+        current = pool.status()["log_name"]
+        if state["on"] and "/log." in path and not path.endswith("/" + current):
+            state["failed"] += 1
+            raise OSError(err, os.strerror(err))
+        return real(fd, bufs, offset, total)
+
+    monkeypatch.setattr(fmt, "pwrite_full", wrapper)
+    return state
+
+
+def test_enospc_during_rotation_leaves_no_log_and_backs_off(root, clock, monkeypatch):
+    """A rotation that fails to write its new log (a full filesystem) removes
+    it, does not fence, and is retried only after ROTATE_RETRY_S."""
+    monkeypatch.setattr(pool_mod, "MIN_ROTATE_BLOCKS", 4)
+    monkeypatch.setattr(pool_mod, "ROTATE_RETRY_S", 1.0)
+    pool = make_pool(root, clock)
+    logs = _logs(root)
+    full = _fail_new_log_writes(monkeypatch, pool, errno.ENOSPC)
+    for i in range(12):
+        assert pool.store([item(i, 100)])[1]
+        pool.delete([item(i, 100)[0]])
+    assert pool.fenced is None and _logs(root) == logs
+    assert full["failed"] == 1  # one attempt, then the backoff
+    full["on"] = False
+    clock.advance(1.0)
+    pool.heartbeat()
+    pool.store([item(99, 100)])
+    assert pool.status()["rotations"] == 1
+    assert pool.status()["log_name"] not in logs
+    pool.close()
+
+
+def test_failed_rotation_whose_log_cannot_be_removed_fences(root, monkeypatch):
+    """A new log left behind could hold a complete snapshot newer than the
+    log later appends would go to: the owner stops appending instead."""
+    pool = make_pool(root)
+    pool.store([item(1, 100)])
+    _fail_new_log_writes(monkeypatch, pool, errno.ENOSPC)
+    _fail_once(monkeypatch, os, "unlink", OSError(errno.EIO, "io"))
+    with pytest.raises(OSError):
+        pool.rotate()
+    assert pool.fenced is not None
+    pool.close()
+
+
+@pytest.mark.parametrize("orphan", ["fill", "partial", "empty"])
+def test_takeover_skips_a_newer_log_without_a_complete_snapshot(root, clock, orphan):
+    """§6.1 step 5: a log newer than the current one that a rotation left
+    behind before its fdatasync (0xFF fill, a snapshot prefix, an empty file)
+    is not replayed; the takeover keeps the current log's index."""
+    _unclean(root)
+    pdir = os.path.join(root, "pools", "a")
+    current = _super(root).log_name
+    epoch = int(current.split(".")[1])
+    name = "log.%d.%d" % (epoch, int(current.split(".")[2]) + 1)
+    if orphan == "fill":
+        data = b"\xff" * (4 * BLOCK)
+    elif orphan == "partial":  # PUTs of the snapshot, its end record not yet
+        data = fmt.pack_blocks([fmt.encode_del(1, b"\0" * 16)], epoch, 0)
+    else:
+        data = b""
+    with open(os.path.join(pdir, name), "wb") as f:
+        f.write(data)
+    pool = make_pool(root, clock)
+    assert read_back(pool, item(1, 5000)) == (None, bytes(item(1, 5000)[2]))
+    pool.close()
+
+
+def test_close_returns_when_the_heartbeat_hangs(root, monkeypatch):
+    """A heartbeat stuck in super I/O (a hung hard mount) does not hang
+    close(): it returns after lease_s / 2 with the pool fenced and unclean."""
+    pool = make_pool(root, clock=pool_mod.Clock(), lease_s=0.6, heartbeat=True)
+    release, entered = threading.Event(), threading.Event()
+    real = fmt.read_super
+
+    def hang(fd):
+        if threading.current_thread().name == "posix-dfs-heartbeat":
+            entered.set()
+            release.wait(60)
+        return real(fd)
+
+    monkeypatch.setattr(fmt, "read_super", hang)
+    assert entered.wait(30)
+    t0 = time.monotonic()
+    pool.close()
+    assert time.monotonic() - t0 < 20  # lease_s / 2, far from the 60 s hang
+    assert pool.fenced is not None
+    release.set()
+    monkeypatch.undo()
+    assert not _super(root).clean_close

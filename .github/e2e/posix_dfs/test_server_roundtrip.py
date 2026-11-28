@@ -62,10 +62,10 @@ def _pool_keys(root: str, pool_id: str) -> set[bytes]:
         os.close(fd)
     live: dict[bytes, int] = {}
     for rec in recs:
-        if rec[0] == "put":
-            live[rec[1]] = rec[2].gen
-        elif live.get(rec[1]) == rec[2]:
-            del live[rec[1]]
+        if isinstance(rec, fmt.PutRecord):
+            live[rec.khash] = rec.entry.gen
+        elif isinstance(rec, fmt.DelRecord) and live.get(rec.khash) == rec.gen:
+            del live[rec.khash]
     return set(live)
 
 
