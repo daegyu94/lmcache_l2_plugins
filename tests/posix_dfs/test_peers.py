@@ -192,6 +192,36 @@ def test_put_visible_before_its_data_is_a_miss_then_a_hit(
     a.close()
 
 
+def test_put_inside_the_super_recheck_window_after_takeover_is_invisible(
+    root, clock, monkeypatch
+):
+    """§7.4 sequential start: owner A publishes inside its no-recheck window
+    after B took the pool over. A reader that follows B's super never indexes
+    that PUT, B hands out no extent before G + lease_s, and A's next commit
+    after the window fences."""
+    a = _owner(root, clock, "a")
+    x1, x2, x3 = item(1, 9000), item(2, 9000), item(3, 9000)
+    assert a.store([x1])[1]  # A's super check passes now
+    # A second owner of the same pool in this process (a node-local lock).
+    monkeypatch.setattr(pool_mod, "_owned", set())
+    b = make_pool(root, clock, pool_id="a")
+    assert a.store([x2])[1]  # inside A's window: published to A's own log
+    peers = _reader(root, clock, b)
+    _settle(peers)
+    assert peers.lookup(x1[0])  # B replayed A's log at its start
+    assert not peers.lookup(x2[0])
+    assert _read(peers, x2)[0] == "absent"
+    clock.advance(a.super_recheck_s)  # past A's window: its next commit fences
+    assert a.store([x3]) == ([], False) and a.fenced is not None
+    clock.advance(b.grace_s + b.lease_s - a.super_recheck_s - 0.01)
+    b.heartbeat()
+    assert b.store([item(4, 9000)]) == ([], False)  # all free space still held
+    assert b.extents()["free"] == []  # A's extent of x2 included
+    peers.close()
+    b.close()
+    a.close()
+
+
 def test_peer_reads_a_pool_with_a_larger_alignment(root, clock):
     """Extents in PUTs are in 4 KiB units whatever the pool's alignment."""
     a = make_pool(root, clock, pool_id="a", align_bytes=64 << 10)

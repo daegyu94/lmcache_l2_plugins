@@ -533,7 +533,8 @@ def test_concurrent_stores_share_one_super_check_and_one_append(root, monkeypatc
     pool = make_pool(root, capacity_bytes=16 * MiB)
     batches = [[item(10 * i + j, 3000 + i) for j in range(1 + i % 3)] for i in range(8)]
     results, counts = _grouped_stores(pool, monkeypatch, batches)
-    assert counts == {"super": 2, "put": 2, "log": 2}
+    # The second group commits within super_recheck_s of the first check.
+    assert counts == {"super": 1, "put": 2, "log": 2}
     for b, (stored, ok) in zip(batches, results, strict=True):
         assert ok and [i for i, _ in stored] == list(range(len(b)))
     every = [it for b in batches for it in b]
@@ -775,6 +776,38 @@ def test_higher_epoch_in_super_fences_the_owner(root):
     with pytest.raises(PoolFencedError):
         pool.store([item(2, 100)])
     assert pool.lookup(item(1, 100)[0]) is None
+    pool.close()
+
+
+def test_commit_rereads_super_at_most_once_per_recheck_interval(
+    root, clock, monkeypatch
+):
+    """A newer owner is caught by the first commit super_recheck_s after the
+    last check."""
+    pool = make_pool(root, clock)
+    reads = []
+    real = fmt.read_super
+
+    def counted(fd):
+        reads.append(fd)
+        return real(fd)
+
+    monkeypatch.setattr(fmt, "read_super", counted)
+    assert pool.store([item(1, 100)])[1]
+    assert pool.store([item(2, 100)])[1]  # same instant: no re-read
+    assert len(reads) == 1
+    sb = _super(root)
+    fd = os.open(os.path.join(root, "pools", "a", "super"), os.O_RDWR)
+    newer = replace(sb, epoch=sb.epoch + 1, seq=sb.seq + 1)
+    os.pwrite(fd, newer.encode(), (newer.seq % 2) * BLOCK)
+    os.close(fd)
+    clock.advance(pool.super_recheck_s * 0.99)
+    assert pool.store([item(3, 100)])[1]  # within the interval: published
+    clock.advance(pool.super_recheck_s * 0.02)
+    assert pool.store([item(4, 100)]) == ([], False)
+    own = [r for r in reads if r == reads[0]]  # _super() reads through its own fd
+    assert len(own) == 2 and pool.fenced is not None
+    monkeypatch.undo()
     pool.close()
 
 

@@ -350,6 +350,10 @@ class OwnerPool:
         self.max_object_bytes = slab_bytes // 4
         self.grace_s = grace_s
         self.lease_s = lease_s
+        # Store commits re-read super at most this often: a tenth of the
+        # heartbeat period (lease_s / 6), far below the G + lease_s a takeover
+        # holds free space for (design §4 step 4, §7.4).
+        self.super_recheck_s = lease_s / 60
         self.capacity_bytes = self.nslabs * slab_bytes
         self.clock = clock or Clock()
 
@@ -380,6 +384,8 @@ class OwnerPool:
         self._data_fds: list[int] = []
         self._log_fd = -1
         self._super_fd = -1
+        # BOOTTIME start of the last super check that passed (see _commit).
+        self._super_ok_at = float("-inf")
 
         if mountinfo is None:
             with open("/proc/self/mountinfo", encoding="utf-8") as f:
@@ -429,8 +435,9 @@ class OwnerPool:
         """Write a batch of objects, then publish them with one log append.
 
         Batches whose writes return while another append runs are published
-        together by the next append (group commit): one ``super`` check and
-        one log write for the group.
+        together by the next append (group commit): one log write for the
+        group, and a ``super`` check unless one passed less than
+        ``super_recheck_s`` ago.
 
         Args:
             items: ``(key_hash, storage_key, payload, fmt_fp)`` per object.
@@ -985,6 +992,7 @@ class OwnerPool:
         """Fence on a newer incarnation; return the copy that was read."""
         if self.fenced is not None:
             raise PoolFencedError(self.fenced)
+        t0 = self.clock.boottime()
         try:
             seen = fmt.read_super(self._super_fd)
         except OSError as err:
@@ -1002,6 +1010,7 @@ class OwnerPool:
                 self.pool_id,
                 seen.epoch,
             )
+        self._super_ok_at = t0
         return seen
 
     def _write_super(self, sb: Super) -> None:
@@ -1040,7 +1049,7 @@ class OwnerPool:
         self._log_next += len(data) // BLOCK
 
     def _commit(self) -> None:
-        """Publish every waiting store batch with one super check and one append.
+        """Publish every waiting store batch with one append.
 
         Caller holds ``_log_lock``. Every batch taken is marked done before the
         lock is released: published, or abandoned when the writability or
@@ -1055,7 +1064,10 @@ class OwnerPool:
                 [fmt.encode_put(k, e, s) for _, k, s, e in b.written] for b in group
             ]
             self._check_writable()
-            self._check_super()
+            # Insurance, not the fence (design §4 step 4); heartbeat, rotation
+            # and close always read super.
+            if self.clock.boottime() - self._super_ok_at >= self.super_recheck_s:
+                self._check_super()
             appended = True  # from here the PUTs may have landed
             self._append([r for rs in recs for r in rs])
             fault("store.after_put")

@@ -189,9 +189,17 @@ log block = magic DFSL, epoch u32, block_no u64, nrec u16, nbytes u16, records..
    batch has returned. Data is never synced, on any filesystem: a reader
    that sees the PUT before the data gets a validation miss, not wrong bytes
    (§4.1).
-4. **Re-read `super`** through the locked fd; a higher epoch self-fences. This is
-   cheap insurance, not the fence in the proof: epoch-named logs already make a
-   zombie's appends invisible.
+4. **Re-read `super`** through the locked fd, unless a check (commit or
+   heartbeat) passed less than `super_recheck_s` = `lease_s / 60` (a tenth of
+   the heartbeat period, 1.5 s by default) ago on `CLOCK_BOOTTIME`, timestamp
+   taken before that read; a higher epoch self-fences. This is cheap
+   insurance, not the fence in the proof: epoch-named logs already make a
+   zombie's appends invisible, and the lease check (step 1) still runs on
+   every commit. Bounding it to one read per interval removes a serial round
+   trip from most stores on any filesystem. The interval is far below the
+   G + `lease_s` for which a takeover holds all free space (§7.4). Heartbeat,
+   rotation and clean close always read `super`, because each precedes a
+   `super` write.
 5. **Append** the batch's PUT blocks (an append never shares a block with an
    earlier one); `fdatasync` only where a returned write may not be stable
    (§4.1). **Any** append failure (EIO, ENOSPC,
@@ -202,16 +210,18 @@ log block = magic DFSL, epoch u32, block_no u64, nrec u16, nbytes u16, records..
 
 **Group commit.** Steps 4 to 6 run under the log lock for every batch whose
 writes have returned by the time the lock is free: the first such store takes
-them all, re-checks the lease (step 1) and `super` once, appends once for the
+them all, re-checks the lease (step 1) and, at most once per
+`super_recheck_s`, `super` (step 4), appends once for the
 group, publishes each batch and marks it done; the others find their batch
 done and return. Each batch joins a group only after its own `pwritev`s
-returned, so the checks follow them and precede the append that publishes
-them. If a check fails, every batch of the group fails and its extents are
+returned, so the lease check follows them and precedes the append that
+publishes them. If a check fails, every batch of the group fails and its extents are
 quarantined like a failed data write (no PUT names them). Any failure once the
 append has started fences the owner first (the PUTs may have landed, step 5),
 then fails the whole group. On a sync-exported NFS a 4 KiB append is a
 `FILE_SYNC` WRITE, a server-side sync, and a `super` re-read is a READ;
-grouping divides both by the group size.
+grouping divides the appends by the group size, and the reads are at most
+one per `super_recheck_s`.
 
 **Delete:** remove unpinned keys from the index, append DEL (synced as in step 5), then push
 `(t_mono_after_append + G, extent)` onto the quarantine FIFO. Only after the
@@ -506,9 +516,11 @@ where it can be detected; what follows is what happens where it cannot.
 - **Sequential starts** (B starts after A's epoch bump is durable). B reads
   `super`, takes epoch `e + 1` over A's `e`, writes a new log and a `super`
   naming it, and quarantines all free space. A fences at its next `super`
-  check: the next group commit or heartbeat (at most `lease_s / 6`). Until
-  then A behaves like the zombie of §7.3, but unpartitioned, so its window is
-  one commit or heartbeat instead of `lease_s / 2`, and its PUTs go to its
+  check: the first group commit `super_recheck_s` or more after its last
+  check, or the next heartbeat (at most `lease_s / 6`). Until then A behaves
+  like the zombie of §7.3, but unpartitioned, so its window is one commit plus
+  `super_recheck_s`, or a heartbeat period when A is idle, instead of
+  `lease_s / 2`, and its PUTs go to its
   own log, which readers stop following once B's `super` names B's log. B's
   start also schedules A's log for unlink after G. B holds all free space in
   its takeover quarantine for G + `lease_s`, longer than A's window, so B's
