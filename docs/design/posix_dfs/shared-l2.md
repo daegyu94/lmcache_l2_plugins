@@ -65,7 +65,7 @@ header before the payload (§4.1) can leave a valid header over a bad payload.
 | `register_listener` | replay recovered keys to that listener, oldest `gen` first | |
 | `list_l2_keys` | own index | not listed |
 | `report_status` | `type: "posix_dfs"`, `is_healthy`, `pool_id`, `epoch`, peers, oldest refresh age, `quarantined_bytes`, alloc failures (quarantine vs other), misses by reason, `einval_errors` | |
-| `close` | stop threads, sync data files and log, write `clean_close`, close fds, release the lock last | |
+| `close` | refuse new stores, wait up to `lease_s / 2` for running ones, stop threads, sync data files and log, write `clean_close`, close fds, release the lock last | |
 
 ## 3. On-disk layout and space
 
@@ -324,8 +324,12 @@ append is synced.
   rotation, clean close), a new log before the `super` naming it (§6.1, §6.2),
   and a registry append (§8). `super(epoch + 1)` must be stable before the
   first data write, or a lost epoch could repeat `gen`s (I6).
-- **Clean close** syncs every data file and the log, then writes `clean_close`;
-  a clean restart therefore keeps every published object the storage still
+- **Clean close** refuses new stores and waits for running ones to return,
+  then syncs every data file and the log and writes `clean_close`, so no write
+  of the closing owner lands after it. A store still running after
+  `lease_s / 2` (stuck in I/O) fences the pool and leaves the close unclean;
+  its data fds stay open so a reused fd number cannot take its late write.
+  A clean restart keeps every published object the storage still
   holds (a sync cannot restore what a storage-side loss already dropped, nor
   help on a device that ignores flushes). If a sync fails, `clean_close` is
   not written and the next start treats the close as unclean.

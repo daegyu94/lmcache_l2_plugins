@@ -378,6 +378,65 @@ def test_clean_takeover_does_not_wait(root, clock):
     pool.close()
 
 
+def _block_data_writes(monkeypatch):
+    """Hold every data write until the returned event is set."""
+    entered, release = threading.Event(), threading.Event()
+    real = pool_mod.write_object
+
+    def wrapper(*args):
+        entered.set()
+        release.wait(30)
+        return real(*args)
+
+    monkeypatch.setattr(pool_mod, "write_object", wrapper)
+    return entered, release
+
+
+def test_close_drains_a_running_store_before_the_clean_close(root, clock, monkeypatch):
+    """A store in its write loop finishes and publishes before ``clean_close``
+    is written; stores that arrive during close are refused."""
+    pool = make_pool(root, clock)
+    entered, release = _block_data_writes(monkeypatch)
+    result = []
+    store = threading.Thread(target=lambda: result.append(pool.store([item(1, 5000)])))
+    store.start()
+    assert entered.wait(5)
+    closer = threading.Thread(target=pool.close)
+    closer.start()
+    time.sleep(0.1)
+    assert closer.is_alive()  # waiting for the store
+    with pytest.raises(PoolFencedError):
+        pool.store([item(2, 5000)])
+    release.set()
+    store.join(5)
+    closer.join(5)
+    assert result[0][1] and not closer.is_alive()
+    assert _super(root).clean_close
+    pool = make_pool(root, clock, wait=False)
+    assert not pool.recovering
+    assert read_back(pool, item(1, 5000)) == (None, bytes(item(1, 5000)[2]))
+    pool.close()
+
+
+def test_close_with_a_stuck_store_stays_unclean(root, clock, monkeypatch):
+    """A store that outlasts the drain may still write, so the next owner
+    must wait out the lease: no ``clean_close``."""
+    pool = make_pool(root, clock, lease_s=0.4)
+    entered, release = _block_data_writes(monkeypatch)
+    result = []
+    store = threading.Thread(target=lambda: result.append(pool.store([item(1, 5000)])))
+    store.start()
+    assert entered.wait(5)
+    pool.close()  # gives up after lease_s / 2
+    assert pool.fenced is not None and not _super(root).clean_close
+    release.set()
+    store.join(5)
+    assert result == [([], False)]
+    pool = make_pool(root, clock, wait=False)
+    assert pool.recovering
+    pool.close()
+
+
 def test_takeover_wait_restarts_when_the_old_owner_overwrote_super(root, clock):
     """A late write of the old owner over both super copies may have renewed
     its lease, so the wait starts again from the rewrite (design §7.3)."""

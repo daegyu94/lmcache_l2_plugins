@@ -383,6 +383,11 @@ class OwnerPool:
         self._rr = 0
         self.fenced: Optional[str] = None
         self._closed = False
+        # close() sets _closing to refuse new stores, then waits on
+        # _stores_idle for the _stores still running to finish.
+        self._closing = False
+        self._stores = 0
+        self._stores_idle = threading.Condition(self._lock)
         self._data_fds: list[int] = []
         self._log_fd = -1
         self._super_fd = -1
@@ -447,7 +452,7 @@ class OwnerPool:
         Raises:
             ValueError: An object exceeds ``max_object_bytes`` or a storage
                 key exceeds ``MAX_KEY_BYTES``; nothing is written.
-            PoolFencedError: The owner may not write.
+            PoolFencedError: The owner may not write or is closing.
         """
         for _, skey, src, _ in items:
             if object_bytes(src.nbytes) > self.max_object_bytes:
@@ -463,7 +468,10 @@ class OwnerPool:
         plan: list[tuple[int, bytes, str, memoryview, Entry]] = []
         ok = True
         with self._lock:
+            if self._closing:
+                raise PoolFencedError("pool is closing")
             self._check_writable()
+            self._stores += 1
             for i, (khash, skey, src, fp) in enumerate(items):
                 if khash in self._index or khash in self._inflight:
                     continue
@@ -479,37 +487,42 @@ class OwnerPool:
                 self._inflight[khash] = e
                 plan.append((i, khash, skey, src, e))
 
-        written: list[tuple[int, bytes, str, Entry]] = []
-        for n, (i, khash, skey, src, e) in enumerate(plan):
-            # Past lease_s / 2 a successor may have replayed: no more writes.
-            if self.fenced is not None or not self._lease_valid():
-                self._abandon([(k, x) for _, k, _, _, x in plan[n:]])
-                ok = False
-                break
-            e = replace(e, crc=fmt.crc32(src, fmt.payload_seed(e.gen, khash)))
-            try:
-                if write_object(self._data_fds[e.file], khash, e, src, self.direct):
-                    self._count("bounced_objects")
-                written.append((i, khash, skey, e))
-            except OSError as err:
-                logger.exception("posix_dfs: write of %s failed", skey)
-                self._on_io_error(err)
-                ok = False
-                self._abandon([(khash, e)])
-        # Never synced: data not yet visible to a reader is a miss (design §4.1).
-        fault("store.after_data")
-        if not written:
-            return [], ok and not plan
-        batch = _Batch(written)
-        with self._pending_lock:
-            self._pending.append(batch)
-        with self._log_lock:
-            # A leader that took the log lock first may have published us.
-            if not batch.done:
-                self._commit()
-        if not batch.published:
-            return [], False
-        return [(i, e) for i, _, _, e in written], ok and len(written) == len(plan)
+        try:
+            written: list[tuple[int, bytes, str, Entry]] = []
+            for n, (i, khash, skey, src, e) in enumerate(plan):
+                # Past lease_s / 2 a successor may have replayed: no more writes.
+                if self.fenced is not None or not self._lease_valid():
+                    self._abandon([(k, x) for _, k, _, _, x in plan[n:]])
+                    ok = False
+                    break
+                e = replace(e, crc=fmt.crc32(src, fmt.payload_seed(e.gen, khash)))
+                try:
+                    if write_object(self._data_fds[e.file], khash, e, src, self.direct):
+                        self._count("bounced_objects")
+                    written.append((i, khash, skey, e))
+                except OSError as err:
+                    logger.exception("posix_dfs: write of %s failed", skey)
+                    self._on_io_error(err)
+                    ok = False
+                    self._abandon([(khash, e)])
+            # Never synced: data not yet visible to a reader is a miss (design §4.1).
+            fault("store.after_data")
+            if not written:
+                return [], ok and not plan
+            batch = _Batch(written)
+            with self._pending_lock:
+                self._pending.append(batch)
+            with self._log_lock:
+                # A leader that took the log lock first may have published us.
+                if not batch.done:
+                    self._commit()
+            if not batch.published:
+                return [], False
+            return [(i, e) for i, _, _, e in written], ok and len(written) == len(plan)
+        finally:
+            with self._lock:
+                self._stores -= 1
+                self._stores_idle.notify_all()
 
     def lookup(self, khash: bytes, pin: bool = False) -> Optional[Entry]:
         """Return the entry of ``khash`` (pinning it when ``pin``), or None."""
@@ -700,13 +713,27 @@ class OwnerPool:
             }
 
     def close(self) -> None:
-        """Stop the heartbeat, sync data and log, mark a clean close, release.
+        """Drain stores, stop the heartbeat, sync, mark a clean close, release.
 
-        ``clean_close`` is written only after the data files and the log are
-        synced, so a clean restart keeps every published object.
+        New stores are refused at once (``PoolFencedError``); stores already
+        running get ``lease_s / 2`` to finish. ``clean_close`` is written only
+        once every store has returned and the data files and the log are
+        synced, so a clean restart keeps every published object and no write
+        of this owner lands after it: the next owner skips the takeover wait
+        only then. A store still running after the drain fences the pool and
+        leaves the close unclean.
         """
         if self._closed:
             return
+        with self._lock:
+            self._closing = True
+            # The heartbeat still runs, so a store's own lease check does not
+            # stop it; one that outlasts lease_s / 2 is stuck in I/O.
+            drained = self._stores_idle.wait_for(
+                lambda: self._stores == 0, self.lease_s / 2
+            )
+        if not drained:
+            self._fence("close: a store did not finish within lease_s / 2")
         self._stop.set()
         if self._hb_thread is not None:
             self._hb_thread.join()
@@ -724,7 +751,8 @@ class OwnerPool:
                     )
                 except (OSError, PoolFencedError):
                     logger.exception("posix_dfs: clean close not recorded")
-        self._release()
+        # A stuck store may still write: keep its data fds open (see _fence).
+        self._release(close_data=drained)
 
     # ------------------------------------------------------------------
     # Startup and recovery
@@ -1279,10 +1307,11 @@ class OwnerPool:
             )
         return self.lease_s / 6
 
-    def _release(self) -> None:
-        for fd in self._data_fds:
-            os.close(fd)
-        self._data_fds = []
+    def _release(self, close_data: bool = True) -> None:
+        if close_data:
+            for fd in self._data_fds:
+                os.close(fd)
+            self._data_fds = []
         if self._log_fd >= 0:
             os.close(self._log_fd)
             self._log_fd = -1
