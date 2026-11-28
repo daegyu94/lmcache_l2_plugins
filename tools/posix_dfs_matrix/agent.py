@@ -154,13 +154,12 @@ class Node:
                     "waited_s": time.time() - t0,
                 }
         if own:
-            register_pool(root, pool_id, self.pool.direct)
+            register_pool(root, pool_id)
         if peers:
             self.peers = PeerSet(
                 root,
                 pool_id,
                 refresh_ms / 1000,
-                self.pool.direct if own else True,
                 clock=FrozenBoottime() if freeze_boottime else None,
                 start=not manual_tick,
             )
@@ -170,7 +169,6 @@ class Node:
             out.update(
                 epoch=self.pool.epoch,
                 recovered=len(self.pool.live()),
-                direct=self.pool.direct,
             )
         return out
 

@@ -111,6 +111,11 @@ def pool_args(**kw) -> dict:
     return a
 
 
+def takeover_wait_s() -> float:
+    """The wait an unclean takeover holds before it replays: lease/2 + 0.1 G + 1 s."""
+    return ARGS.lease / 2 * 1.001 + 0.1 * pool_args()["grace_s"] + 1.0
+
+
 def pct(xs, p):
     if not xs:
         return None
@@ -510,7 +515,7 @@ def scen_3() -> dict:
     # Unclean takeover: the new owner waits about lease/2 + 0.1 G + 1 s before
     # it replays; meanwhile its own reads of the published keys must miss.
     during = t.call("read", names=names, sizes=sizes)["counts"]
-    expect_wait = ARGS.lease / 2 * 1.001 + 0.1 * pool_args()["grace_s"] + 1.0
+    expect_wait = takeover_wait_s()
     while t.call("status").get("recovering") and time.time() - t_open < 3 * expect_wait:
         time.sleep(0.2)
     waited = round(time.time() - t_open, 2)
@@ -804,7 +809,9 @@ def scen_7() -> dict:
     )
     r.ev("takeover_open", res=res, since_cut_s=round(time.time() - t_cut, 2))
     t_open = time.time()
-    # The new owner fills the free space once its takeover quarantine ends
+    # The new owner (an unclean takeover) stores nothing during its wait and
+    # holds its free space for G after it, then fills the pool.
+    fill_after_s = takeover_wait_s() + pool_args()["grace_s"]
     t.call(
         "store_loop",
         tag="f",
@@ -815,7 +822,7 @@ def scen_7() -> dict:
         max_count=40,
     )
     t0 = time.time()
-    while time.time() - t0 < ARGS.lease + 40:
+    while time.time() - t0 < fill_after_s + 60:
         ls = t.call("loop_stats", tag="f")
         if ls["stored"] >= 36:
             break
