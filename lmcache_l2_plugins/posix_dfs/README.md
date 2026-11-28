@@ -97,7 +97,7 @@ Two things are required and not checked beyond the mount type:
    2^-32 CRC collision (on a client that buffers O_DIRECT writes, every
    early read of a new object is such a trial). Data must eventually become
    visible through an fd that stays open. Once a manifest append or `super`
-   write returns (synced, where the plugin syncs), every client must see it
+   write returns (synced), every client must see it
    at once, also through an fd it already holds open, or a refresh can miss
    a delete and still count as fresh. Nobody may access pool files with
    buffered I/O.
@@ -127,10 +127,11 @@ lease: a dead client's locks are released only when the servers drop that
 client, so keep `lease_s / 2` below that time; an unclean takeover waits for
 it.
 
-On every filesystem except NFS v4, kernel CephFS and local filesystems, a
-returned write can sit in a client or server cache, so the plugin syncs each
-manifest append before publishing it (`report_status()["log_sync"]`): a lost
-append would hide later deletes. Data is never synced: a peer that reads
+A returned write can sit in a client or server cache, so the plugin syncs
+every manifest append before publishing it, on every filesystem: a lost
+append would hide later deletes. On NFS 4.2 and GlusterFS this cost no
+measurable store throughput (one host); on a local NVMe ext4 it cost 34 to
+54 % (16 and 4 MiB objects). Data is never synced: a peer that reads
 an object before its data is visible gets a miss, and if the owner's client
 crashes before writeback, the object's entry is dropped on its first load.
 
@@ -237,9 +238,8 @@ stores on every pool it was reading. Reads stay correct (they fail closed).
   manifest log is written out when created, so its appends do not need new
   space (except on copy-on-write or deduplicating storage, where a failed
   append fences the pool).
-- Data is never synced on the store path. Only manifest appends (except on
-  NFS v4, kernel CephFS and local filesystems), `super` writes, log rotation
-  and a clean `close()` sync; a clean `close()` syncs data and manifest
+- Data is never synced on the store path. Only manifest appends, `super`
+  writes, log rotation and a clean `close()` sync; a clean `close()` syncs data and manifest
   first. A power loss of the host or of the storage can lose recently stored
   objects; they come back as misses, never as wrong bytes.
 - `clear()` is not implemented yet.

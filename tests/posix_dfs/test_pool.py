@@ -1017,27 +1017,6 @@ def test_failed_del_append_fences(root, monkeypatch):
     pool.close()
 
 
-def test_stores_and_deletes_never_sync(root, monkeypatch):
-    """I4: on a filesystem where a returned write is stable or shares the
-    readers' fate (here tmpfs), no store, PUT or DEL is synced; only super is."""
-    pool = make_pool(root)
-    synced = []
-    real = os.fdatasync
-
-    def spy(fd):
-        synced.append(os.readlink("/proc/self/fd/%d" % fd).rsplit("/", 1)[1])
-        real(fd)
-
-    monkeypatch.setattr(os, "fdatasync", spy)
-    a = item(1, 70_000)
-    assert pool.store([a, item(2, 5000)])[1]
-    pool.delete([a[0]])
-    assert synced == []
-    pool.heartbeat()
-    assert synced == ["super"]
-    pool.close()
-
-
 def _spy_syncs(monkeypatch):
     """Record the file name of every fdatasync."""
     synced = []
@@ -1051,33 +1030,19 @@ def _spy_syncs(monkeypatch):
     return synced
 
 
-@pytest.mark.parametrize(
-    "fstype, opts, log_sync",
-    [
-        ("fuse.glusterfs", "rw", True),
-        ("fuse.ceph-fuse", "rw", True),
-        ("gpfs", "rw", True),
-        ("fuse.other", "rw", True),
-        ("nfs4", "rw,vers=4.2", False),
-        ("ceph", "rw", False),
-        ("xfs", "rw", False),
-    ],
-)
-def test_data_is_never_synced_and_appends_only_where_listed(
-    root, monkeypatch, fstype, opts, log_sync
-):
-    """I4: no store syncs a data file on any filesystem; outside
-    ``UNSYNCED_LOG_FSTYPES`` each PUT and DEL append is synced, once."""
-    mountinfo = "36 1 0:50 / %s rw - %s srv:/x %s\n" % (root, fstype, opts)
-    pool = make_pool(root, mountinfo=mountinfo)
-    assert pool.status()["log_sync"] is log_sync
+def test_data_is_never_synced_and_every_append_is(root, monkeypatch):
+    """I4: no store syncs a data file; each PUT and DEL append and each
+    super write is synced, once."""
+    pool = make_pool(root)
     synced = _spy_syncs(monkeypatch)
     batch = [item(i, 70_000) for i in range(4)]  # round-robin over both files
     assert pool.store(batch)[1]
     assert pool.store([item(9, 5000)])[1]
     pool.delete([batch[0][0]])
     log = pool.status()["log_name"]
-    assert synced == ([log] * 3 if log_sync else [])
+    assert synced == [log] * 3
+    pool.heartbeat()
+    assert synced == [log] * 3 + ["super"]
     pool.close()
 
 

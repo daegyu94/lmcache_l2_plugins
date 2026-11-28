@@ -6,8 +6,9 @@ once into one extent of one slab, and its PUT record is appended to the
 manifest log only after the data write has returned; a DEL is appended before
 the extent enters the quarantine, and only after the grace period ``G`` does
 the extent go back to the allocator. Readers (``peers.py``) depend on exactly
-that order. Stores and deletes are not synced: what a power loss leaves behind
-fails validation on load (design ``docs/design/posix_dfs/shared-l2.md`` §4.1).
+that order. Data writes are never synced and every PUT and DEL append is:
+data that a power loss or a late writeback leaves behind fails validation on
+load (design ``docs/design/posix_dfs/shared-l2.md`` §4.1).
 
 The space allocator is ``extent_allocator.py``, copied from
 ``lmcache/v1/distributed/l2_adapters/raw_block/extent_allocator.py`` at LMCache
@@ -672,7 +673,6 @@ class OwnerPool:
                 "epoch": self._sb.epoch,
                 "fenced": self.fenced,
                 "direct_io": self.direct,
-                "log_sync": self.sync_log,
                 "capacity_bytes": self.capacity_bytes,
                 "free_bytes": sum(a.free_bytes for a in self._allocs),
                 "quarantined_bytes": self.quarantined_bytes,
@@ -714,8 +714,6 @@ class OwnerPool:
     def _open(self, fstype: str) -> None:
         super_path = os.path.join(self.dir, "super")
         self.direct = self._probe(super_path, fstype)
-        # Syncs log appends only; data is never synced before a PUT (§4.1).
-        self.sync_log = fstype not in fmt.UNSYNCED_LOG_FSTYPES
         self._super_fd = acquire_fd(super_path, self.direct, create=True)
         try:
             fcntl.lockf(self._super_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1027,7 +1025,7 @@ class OwnerPool:
         self._sb = sb
 
     def _append(self, recs: list[bytes]) -> None:
-        """Append records as fresh sealed blocks; synced only if ``sync_log``.
+        """Append records as fresh sealed blocks and sync them.
 
         Any failure fences: the blocks may have landed, and reusing their
         block numbers would hide them from readers that already applied
@@ -1041,8 +1039,7 @@ class OwnerPool:
             buf = fmt.aligned_buffer(len(data))
             buf[:] = data
             fmt.pwrite_full(self._log_fd, [buf], self._log_next * BLOCK, len(data))
-            if self.sync_log:
-                os.fdatasync(self._log_fd)
+            os.fdatasync(self._log_fd)
         except Exception as err:
             self._fence("log append failed: %r" % err)
             raise PoolFencedError(self.fenced) from err

@@ -201,8 +201,7 @@ log block = magic DFSL, epoch u32, block_no u64, nrec u16, nbytes u16, records..
    rotation and clean close always read `super`, because each precedes a
    `super` write.
 5. **Append** the batch's PUT blocks (an append never shares a block with an
-   earlier one); `fdatasync` only where a returned write may not be stable
-   (§4.1). **Any** append failure (EIO, ENOSPC,
+   earlier one), then `fdatasync` it (§4.1). **Any** append failure (EIO, ENOSPC,
    EDQUOT, ETIMEDOUT on a soft mount) fails the batch and self-fences: the
    blocks may have landed and readers may have applied them, so their block
    numbers are never reused and their extents never return to the allocator.
@@ -233,8 +232,8 @@ validation on load is deleted the same way (self-heal).
 A cache may lose objects; it must never return wrong bytes. So stores and
 deletes order what readers can **see**, and validation (§5) makes up for
 what a crash does not keep or a reader cannot see yet. Data writes are never
-synced on the store path (only a clean close syncs them); PUT and DEL appends
-are synced only where a returned write may be lost while the owner runs on.
+synced on the store path (only a clean close syncs them); every PUT and DEL
+append is synced.
 
 - **Ordering.** Every data `pwritev` of a batch has returned before its PUT
   is appended; a reader acts on an object only after reading its PUT. The
@@ -242,7 +241,7 @@ are synced only where a returned write may be lost while the owner runs on.
   data writes may become visible late (on a client that buffers writes,
   only after writeback), and validation turns every not-yet-visible or
   stale data read into a miss. Log and `super` writes are different: once
-  an append or `super` write returns (synced, where the plugin syncs), every
+  an append or `super` write returns (synced), every
   client must see it within δ = 0.1 G, also through an fd it already holds
   open. A refresh that reads an invisible block as the log's end still
   counts as fresh, so a DEL seen later than δ breaks I3 (§5.3) and leaves
@@ -273,20 +272,19 @@ are synced only where a returned write may be lost while the owner runs on.
   without any violated bound; a client whose returned O_DIRECT write is
   complete (local filesystems, NFS, kernel CephFS, GlusterFS with the README
   options) does not have this exposure.
-- **Where appends are synced.** The freshness argument (§5.3) needs a
+- **Every append is synced.** The freshness argument (§5.3) needs a
   returned DEL to stay readable while its owner runs on: a lost append
   leaves a hole, a reader that rebuilds the log stops there as at its end,
-  stays fresh and never sees later DELs. That holds without a sync on NFS
-  v4 (a sync export makes returned writes stable), on kernel CephFS, and on
-  local filesystems (the readers share the owner's host, so a loss restarts
-  them all). On GlusterFS, ceph-fuse (its object cacher can acknowledge
-  first), GPFS and every type not on the list (Lustre, BeeGFS and FUSE
-  types included: their behaviour was not verified here) a brick, server or
-  client cache can hold or lose a returned write while the owner keeps
-  running, or that was not ruled out, so there every PUT and DEL append is
-  followed by `fdatasync` before the batch is published
-  (`status()["log_sync"]`). The fstype list is `fmt.UNSYNCED_LOG_FSTYPES`.
-  Syncing data too would only reduce misses, at a cost: on GlusterFS
+  stays fresh and never sees later DELs. A brick, server or client cache
+  can hold or lose a returned write while the owner keeps running, and the
+  plugin cannot tell from the client where that is ruled out, so every PUT
+  and DEL append is followed by `fdatasync` before the batch is published,
+  on every filesystem. Measured cost on store throughput (one host, 4
+  stores in flight, 4 and 16 MiB objects, medians of 5): NFS 4.2 at RTT 0
+  and 1 ms and GlusterFS within ±2 %, inside the run-to-run range (an
+  O_DIRECT write there is already stable when it returns, so the sync sends
+  no extra RPC); local ext4 on NVMe 34 % (16 MiB) to 54 % (4 MiB) lower, as
+  each sync commits the journal. Syncing data too would only reduce misses, at a cost: on GlusterFS
   (README volume options, one host, 1 MiB objects, 8 data files) it took 4
   concurrent single-object stores from about 720 to 510 MiB/s, and with
   the README options a returned write is visible at once anyway.
@@ -318,7 +316,7 @@ are synced only where a returned write may be lost while the owner runs on.
   synced. Loads drop what fails lazily: an own object that fails is deleted
   (self-heal), a peer's object is a miss on every reader until its owner loads
   or evicts it. Recovery reads no headers (R11).
-- **What still syncs** (rare, and it protects pool identity and log choice):
+- **What else syncs** (rare, and it protects pool identity and log choice):
   every `super` write (epoch bump at start, heartbeat every `lease_s / 6`,
   rotation, clean close), a new log before the `super` naming it (§6.1, §6.2),
   and a registry append (§8). `super(epoch + 1)` must be stable before the
@@ -745,7 +743,7 @@ server it picked, not to the key's owner.
 | I1 | A load succeeds only if exactly `length` bytes were read and magic, header CRC, version, `key_hash`, `gen`, `ns_gen`, `length`, `fmt_fp` and the extent table equal the entry, `length` equals the destination's length, `fmt_fp` equals the destination's fingerprint and the seeded CRC matches. Otherwise bit 0, and L1 bytes outside the object are never written |
 | I2 | An extent is handed out again only ≥ G after the point at which readers can see it is gone: its DEL append returned, or a `super` naming a log without it is durable (takeover: G, or G + lease after an unclean close) |
 | I3 | A peer read is accepted only if `now_boottime − r < G − δ` after the read, `r` being the start of a refresh that began before the entry was resolved, read the log to its first invalid block and published its changes |
-| I4 | Visibility ordering: data `pwritev` returned → PUT appended → index publish; DEL appended → quarantine timestamp. Data is never synced; where a returned write is not known to be stable (fstypes outside `UNSYNCED_LOG_FSTYPES`), every PUT and DEL append is synced before it is published; elsewhere nothing on the store path is synced (§4.1). A peer that reads a PUT before its data is visible, a crash before writeback or a power loss may leave a PUT over old, zero or partial data, and validation (I1) makes every such read a miss (an own entry is dropped on first load), never wrong bytes. Synced: `super(epoch + 1)` before the first data write, a log before the `super` naming it, the `super` naming a log before the first append to it, data files and log before `clean_close` |
+| I4 | Visibility ordering: data `pwritev` returned → PUT appended → index publish; DEL appended → quarantine timestamp. Data is never synced; every PUT and DEL append is synced before it is published (§4.1). A peer that reads a PUT before its data is visible, a crash before writeback or a power loss may leave a PUT over old, zero or partial data, and validation (I1) makes every such read a miss (an own entry is dropped on first load), never wrong bytes. Synced: `super(epoch + 1)` before the first data write, a log before the `super` naming it, the `super` naming a log before the first append to it, data files and log before `clean_close` |
 | I5 | At most one unfenced writer per pool. A writer self-fences at heartbeat age lease/2 (BOOTTIME), on a higher epoch, EIO or EBADF. A log is written only by the incarnation named in it |
 | I6 | No `(pool, gen)` is reused; `gen` increases strictly across incarnations |
 | I7 | Every slab byte is in exactly one of {live, in flight, quarantined, free}; each extent is freed exactly once |
@@ -779,7 +777,7 @@ server it picked, not to the key's owner.
 - **Correctness preconditions** (README): (1) a returned data write
   becomes visible to other clients eventually, also through an fd they hold
   open (until then their reads miss); (2) a returned log or `super` write
-  (synced, where the plugin syncs) is visible to every client within δ,
+  (synced) is visible to every client within δ,
   also through a held fd, and no client cache serves an older copy of
   those blocks (on GlusterFS: the README volume options, §4.1); (3) a
   returned `fdatasync` reaches stable storage (NFS `sync` exports; on

@@ -53,14 +53,6 @@ REC_SKIPPABLE = 0x80
 # page cache below the VFS), so an O_DIRECT refusal may fall back to it.
 BUFFERED_OK_FSTYPES = frozenset({"tmpfs", "ramfs"})
 LOCAL_FSTYPES = frozenset({"ext4", "xfs", "btrfs", "tmpfs", "ramfs"})
-# A returned O_DIRECT write is stable here (NFS v4 on a sync export, kernel
-# CephFS), or every reader shares the host (local filesystems), so log appends
-# are not synced. Elsewhere (GlusterFS, ceph-fuse, GPFS, unknown) a returned
-# write can be lost while the owner runs on, and a lost append leaves a hole
-# that hides later DELs from rebuilding readers, so each append is synced.
-# Data is never synced before its PUT: data a reader cannot see yet, or that a
-# crash lost, fails validation and is a miss.
-UNSYNCED_LOG_FSTYPES = LOCAL_FSTYPES | {"nfs", "nfs4", "ceph"}
 
 _SUPER = struct.Struct("<8sIIQIIQQQIB64s")
 _HDR = struct.Struct("<8sI16sQQQQIB")
