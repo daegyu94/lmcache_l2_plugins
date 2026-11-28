@@ -1110,8 +1110,8 @@ class OwnerPool:
             fill[:] = b"\xff" * LOG_FILL_CHUNK
             view = memoryview(fill)
             for off in range(len(data), cap * BLOCK, LOG_FILL_CHUNK):
-                n = min(LOG_FILL_CHUNK, cap * BLOCK - off)
-                fmt.pwrite_full(fd, [view[:n]], off, n)
+                chunk = min(LOG_FILL_CHUNK, cap * BLOCK - off)
+                fmt.pwrite_full(fd, [view[:chunk]], off, chunk)
             if data:
                 buf = fmt.aligned_buffer(len(data))
                 buf[:] = data

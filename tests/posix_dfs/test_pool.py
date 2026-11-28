@@ -724,6 +724,20 @@ def test_size_rotation_triggers_and_old_logs_are_unlinked_after_grace(
     pool.close()
 
 
+def test_log_names_strictly_increase_across_rotations_with_unlinks(root, clock):
+    """Design §3: log names are never reused, also once older logs are gone."""
+    pool = make_pool(root, clock)
+    names = [pool.status()["log_name"]]
+    for _ in range(4):
+        pool.rotate()
+        clock.advance(pool.grace_s + 0.01)
+        pool.heartbeat()  # unlinks the previous log
+        names.append(pool.status()["log_name"])
+    nums = [tuple(int(p) for p in n.split(".")[1:]) for n in names]
+    assert nums == sorted(set(nums)), names
+    pool.close()
+
+
 # --------------------------------------------------------------------------
 # Fencing (I5) and zombie writes
 # --------------------------------------------------------------------------
