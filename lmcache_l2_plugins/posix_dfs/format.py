@@ -64,7 +64,6 @@ UNSYNCED_LOG_FSTYPES = LOCAL_FSTYPES | {"nfs", "nfs4", "ceph"}
 # Filesystems whose st_blksize reports the block or stripe size that extents
 # should be aligned to (Lustre always reports 4 MiB, so it is not listed).
 BLKSIZE_FSTYPES = frozenset({"gpfs", "ceph", "fuse.ceph-fuse"})
-BEEGFS_PROC = "/proc/fs/beegfs"
 
 _SUPER = struct.Struct("<8sIIQIIQQQIB64s")
 _HDR = struct.Struct("<8sI16sQQQQIB")
@@ -520,64 +519,24 @@ def find_mount(path: str, mountinfo: str) -> MountInfo:
     return best
 
 
-def _beegfs_flags(info: MountInfo, proc_dir: str) -> dict[str, Optional[bool]]:
-    """Return ``tuneUseGlobalFileLocks`` and ``tuneRemoteFSync`` of the BeeGFS
-    client serving ``info``; a value is None when it is unknown.
-
-    The client writes its config to ``<proc_dir>/<session>/config`` as
-    ``key = value`` lines, one directory per mount. A mount's ``cfgFile=``
-    option selects the sessions with that ``cfgFile``; when it matches none
-    (or is absent), every session counts. A value is known only when all the
-    counted sessions agree.
-    """
-    cfg = next((o[8:] for o in info.options if o.startswith("cfgFile=")), None)
-    confs = []
-    try:
-        sessions = os.listdir(proc_dir)
-    except OSError:
-        sessions = []
-    for session in sessions:
-        try:
-            with open(os.path.join(proc_dir, session, "config"), encoding="utf-8") as f:
-                lines = f.read().splitlines()
-        except OSError:
-            continue
-        confs.append(
-            dict(
-                (k.strip(), v.strip())
-                for k, _, v in (ln.partition("=") for ln in lines)
-            )
-        )
-    mine = [c for c in confs if cfg is not None and c.get("cfgFile") == cfg] or confs
-    out: dict[str, Optional[bool]] = {}
-    for key in ("tuneUseGlobalFileLocks", "tuneRemoteFSync"):
-        seen = {c.get(key) == "1" for c in mine if c.get(key) in ("0", "1")}
-        known = len(seen) == 1 and all(c.get(key) in ("0", "1") for c in mine)
-        out[key] = seen.pop() if known else None
-    return out
-
-
-def check_mount(info: MountInfo, beegfs_proc: str = BEEGFS_PROC) -> list[str]:
+def check_mount(info: MountInfo) -> list[str]:
     """Refuse mounts that cannot fence one writer or show writes to peers;
     return warnings.
 
     Refused: NFS v2/v3 (NLM has no lease, so a dead owner's lock never
     expires), NFS with ``nolock`` or a ``local_lock`` other than ``none``,
-    Lustre without ``flock``, BeeGFS with ``tuneUseGlobalFileLocks`` off
-    (fcntl locks are then node-local) or ``tuneRemoteFSync`` off (the log
-    append and ``super`` syncs stay on the client), and JuiceFS
-    (close-to-open: an open fd does not see another client's overwrite, so
-    readers would not see a peer's new super, log blocks or objects).
+    Lustre without ``flock``, and JuiceFS (close-to-open: an open fd does
+    not see another client's overwrite, so readers would not see a peer's
+    new super, log blocks or objects).
 
     Args:
         info: The mount holding the namespace.
-        beegfs_proc: Where the BeeGFS client publishes its config.
 
     Returns:
         Warning lines for filesystems that need options checked by hand or
-        that were not validated (GPFS, Lustre, BeeGFS whose config
-        cannot be read, other FUSE and unknown types); empty for NFS v4,
-        kernel CephFS and local filesystems.
+        that were not validated (GPFS, Lustre, BeeGFS, other FUSE and
+        unknown types); empty for NFS v4, kernel CephFS and local
+        filesystems.
 
     Raises:
         MountRefusedError: The mount cannot fence a single writer, or a
@@ -606,27 +565,10 @@ def check_mount(info: MountInfo, beegfs_proc: str = BEEGFS_PROC) -> list[str]:
             "so readers would not see a peer's updates; unsupported" % where
         )
     if fs == "beegfs":
-        flags = _beegfs_flags(info, beegfs_proc)
-        if flags["tuneUseGlobalFileLocks"] is False:
-            raise MountRefusedError(
-                "%s: tuneUseGlobalFileLocks is off, so fcntl locks are "
-                "node-local and two servers could own one pool; set "
-                "tuneUseGlobalFileLocks = true in the client config" % where
-            )
-        if flags["tuneRemoteFSync"] is False:
-            raise MountRefusedError(
-                "%s: tuneRemoteFSync is off, so the log and super syncs do "
-                "not reach the storage servers; set tuneRemoteFSync = true" % where
-            )
-        unknown = [k for k, v in flags.items() if v is None]
-        if unknown:
-            return [
-                "%s: cannot read %s from %s/*/config; tuneUseGlobalFileLocks "
-                "and tuneRemoteFSync must be true, or two servers can own one "
-                "pool and syncs may stay on the client"
-                % (where, " and ".join(unknown), beegfs_proc)
-            ]
-        return ["%s: not validated for posix_dfs" % where]
+        return [
+            "%s: not validated for posix_dfs; the client needs "
+            "tuneUseGlobalFileLocks and tuneRemoteFSync on (README)" % where
+        ]
     if fs in ("gpfs", "lustre"):
         return ["%s: an intended target, not validated for posix_dfs" % where]
     if fs == "fuse.glusterfs":

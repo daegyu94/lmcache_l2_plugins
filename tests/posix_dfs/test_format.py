@@ -235,73 +235,11 @@ def test_unverified_mounts_warn():
     assert "not validated" in lustre[0]
     sshfs = fmt.check_mount(fmt.find_mount("/mnt/sshfs/ns", MOUNTINFO))
     assert "node-local unless the daemon implements them" in sshfs[0]
+    for path in ("/mnt/beegfs/ns", "/mnt/beegfs2/ns"):
+        (beegfs,) = fmt.check_mount(fmt.find_mount(path, MOUNTINFO))
+        assert "not validated" in beegfs
 
 
 def test_juicefs_refusal_names_the_reason():
     with pytest.raises(MountRefusedError, match="close-to-open"):
         fmt.check_mount(fmt.find_mount("/mnt/jfs/ns", MOUNTINFO))
-
-
-def _beegfs_sessions(tmp_path, *sessions) -> str:
-    """Write ``(cfgFile, tuneUseGlobalFileLocks[, tuneRemoteFSync])`` client
-    configs as the BeeGFS client module prints them under
-    /proc/fs/beegfs/<session>/config (``None`` leaves a key out)."""
-    for i, (cfg, locks, *rest) in enumerate(sessions):
-        fsync = rest[0] if rest else 1
-        d = tmp_path / ("6A2B-5F3C%d-node" % i)
-        d.mkdir()
-        lines = ["cfgFile = %s" % cfg, "logLevel = 3", "connClientPort = 8004"]
-        if fsync is not None:
-            lines.append("tuneRemoteFSync = %d" % fsync)
-        if locks is not None:
-            lines.append("tuneUseGlobalFileLocks = %d" % locks)
-        lines.append("tuneRefreshOnGetAttr = 0")
-        (d / "config").write_text("\n".join(lines) + "\n")
-    return str(tmp_path)
-
-
-A_CONF, B_CONF = "/etc/beegfs/a.conf", "/etc/beegfs/b.conf"
-
-
-@pytest.mark.parametrize(
-    "path, sessions, outcome",
-    [
-        ("/mnt/beegfs/ns", [(A_CONF, 0)], "refused"),
-        ("/mnt/beegfs/ns", [(A_CONF, 1)], "accepted"),
-        ("/mnt/beegfs/ns", [(A_CONF, 1, 0)], "refused"),  # fsync stays local
-        # The mount's cfgFile picks its own session among several.
-        ("/mnt/beegfs/ns", [(A_CONF, 1), (B_CONF, 0)], "accepted"),
-        ("/mnt/beegfs/ns", [(A_CONF, 0), (B_CONF, 1)], "refused"),
-        # No session has the mount's cfgFile (a symlinked path): all count.
-        ("/mnt/beegfs/ns", [(B_CONF, 0)], "refused"),
-        ("/mnt/beegfs/ns", [(B_CONF, 1)], "accepted"),
-        # Without a cfgFile option every session counts; they must agree.
-        ("/mnt/beegfs2/ns", [(A_CONF, 1), (B_CONF, 1)], "accepted"),
-        ("/mnt/beegfs2/ns", [(A_CONF, 0), (B_CONF, 0)], "refused"),
-        ("/mnt/beegfs2/ns", [(A_CONF, 1), (B_CONF, 0)], "unknown"),
-        ("/mnt/beegfs2/ns", [(A_CONF, 1), (B_CONF, None)], "unknown"),
-        ("/mnt/beegfs/ns", [(A_CONF, None)], "unknown"),
-        ("/mnt/beegfs/ns", [(A_CONF, 1, None)], "unknown"),
-        ("/mnt/beegfs/ns", [], "unknown"),
-    ],
-)
-def test_beegfs_needs_global_locks_and_remote_fsync(tmp_path, path, sessions, outcome):
-    info = fmt.find_mount(path, MOUNTINFO)
-    proc = _beegfs_sessions(tmp_path, *sessions)
-    if outcome == "refused":
-        with pytest.raises(
-            MountRefusedError, match="tuneUseGlobalFileLocks|tuneRemoteFSync"
-        ):
-            fmt.check_mount(info, beegfs_proc=proc)
-        return
-    (warn,) = fmt.check_mount(info, beegfs_proc=proc)
-    if outcome == "accepted":
-        assert "not validated" in warn
-    else:
-        assert "cannot read" in warn
-
-
-def test_beegfs_without_its_proc_directory_warns(tmp_path):
-    info = fmt.find_mount("/mnt/beegfs/ns", MOUNTINFO)
-    (warn,) = fmt.check_mount(info, beegfs_proc=str(tmp_path / "absent"))
-    assert "cannot read tuneUseGlobalFileLocks and tuneRemoteFSync" in warn

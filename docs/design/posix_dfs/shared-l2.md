@@ -434,20 +434,13 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
   servers own one pool (§7.4).
 - `/proc/self/mountinfo` (longest mount prefix of `realpath(root)`, `\040` escapes
   decoded) is checked at start. Refused: NFS v2 or v3, NFS `nolock`, NFS
-  `local_lock` other than `none`, Lustre without `flock`, BeeGFS whose client
-  runs with `tuneUseGlobalFileLocks` off (the default: fcntl locks are then
-  checked on the local node only) or `tuneRemoteFSync` off (`fsync` then
-  stays on the client, which voids the log-append and `super` syncs of
-  §4.1), and JuiceFS
-  (`fuse.juicefs`, close-to-open, §10.1). For BeeGFS both values are read
-  from the client's `/proc/fs/beegfs/<session>/config` (`key = 0|1`, one
-  directory per mount; a mount's `cfgFile=` option selects its sessions,
-  and every session counts when it matches none); if a value cannot be
-  read, or the counted sessions disagree, start warns that it must be on.
-  BeeGFS has no lock lease in the NFS sense: when a client dies, its locks
-  go only when the servers drop that client, so `lease_s / 2` must not
-  exceed that time and an unclean takeover waits for it (not measured; the
-  BeeGFS module could not be loaded on the test host). Warned with the needed options: `fuse.glusterfs`
+  `local_lock` other than `none`, Lustre without `flock`, and JuiceFS
+  (`fuse.juicefs`, close-to-open, §10.1). BeeGFS requirements are
+  documented but not checked: `tuneUseGlobalFileLocks` on (the
+  default off makes fcntl locks node-local), `tuneRemoteFSync` on (off keeps
+  `fsync` on the client, which voids the log-append and `super` syncs of
+  §4.1), and, as it has no lock lease in the NFS sense, `lease_s / 2` below
+  the time the servers take to drop a dead client. Warned with the needed options: `fuse.glusterfs`
   (`strict-o-direct on`, `remote-dio disable`, cache xlators off) and
   `fuse.ceph-fuse`. Warned as not validated: GPFS, Lustre and BeeGFS
   (intended targets; BeeGFS could not be loaded on the test host). Other
@@ -771,8 +764,8 @@ server it picked, not to the key's owner.
   (synced, where the plugin syncs) is visible to every client within δ,
   also through a held fd, and no client cache serves an older copy of
   those blocks (on GlusterFS: the README volume options, §4.1); (3) a
-  returned `fdatasync` reaches stable storage (NFS `sync` exports, BeeGFS
-  `tuneRemoteFSync`); (4) nobody accesses pool files with buffered I/O (a
+  returned `fdatasync` reaches stable storage (NFS `sync` exports; on
+  BeeGFS, not validated, `tuneRemoteFSync`); (4) nobody accesses pool files with buffered I/O (a
   page-cache copy on one client is not invalidated by another client's
   O_DIRECT write). All are assumed, not checked, beyond the fstype rules
   of §7.1.

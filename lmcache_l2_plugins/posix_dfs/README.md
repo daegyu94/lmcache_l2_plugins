@@ -95,10 +95,7 @@ Two things are required and not checked beyond the mount type:
 Checked at start from `/proc/self/mountinfo`:
 
 - refused: NFS v2/v3, NFS `nolock`, NFS `local_lock` other than `none`,
-  Lustre without `flock`, BeeGFS with `tuneUseGlobalFileLocks = false` (the
-  BeeGFS default; set it to `true` in the client config) or
-  `tuneRemoteFSync = false` (both read back from `/proc/fs/beegfs/*/config`),
-  and JuiceFS (close-to-open: an fd held open did not see another client's
+  Lustre without `flock`, and JuiceFS (close-to-open: an fd held open did not see another client's
   overwrite, so readers would not see a peer's updates; unsupported);
 - warned: GlusterFS (set `performance.strict-o-direct on`,
   `network.remote-dio disable`, and the quick-read, io-cache, read-ahead and
@@ -107,17 +104,20 @@ Checked at start from `/proc/self/mountinfo`:
   serve a stale `super` or manifest block, hiding a delete from a reader
   that counts as fresh, and write-behind may land an object's header
   before its payload (design §4.1); they also make data visible at once
-  instead of within about 9 ms, so fewer misses), ceph-fuse, BeeGFS (not validated; a loud
-  warning instead of the check when the client config cannot be read),
+  instead of within about 9 ms, so fewer misses), ceph-fuse, BeeGFS (not validated),
   other FUSE types (fcntl locks are node-local unless the FUSE daemon
   implements them), and any unknown type;
 - O_DIRECT must work; buffered I/O is used only on tmpfs and ramfs;
 - on GPFS and CephFS, a log line when the data files' `st_blksize` (block or
   object size) exceeds `align_kb`.
 
-BeeGFS has no lock lease: a dead client's locks are released only when the
-servers drop that client, so keep `lease_s / 2` below that time; an unclean
-takeover waits for it.
+BeeGFS (not validated, not checked at start): the client config needs
+`tuneUseGlobalFileLocks = true` (the default `false` makes fcntl locks
+node-local, so two servers could own one pool) and `tuneRemoteFSync = true`
+(otherwise the log and `super` syncs stay on the client). BeeGFS has no lock
+lease: a dead client's locks are released only when the servers drop that
+client, so keep `lease_s / 2` below that time; an unclean takeover waits for
+it.
 
 On every filesystem except NFS v4, kernel CephFS and local filesystems, a
 returned write can sit in a client or server cache, so the plugin syncs each
