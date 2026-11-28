@@ -507,6 +507,17 @@ def scen_3() -> dict:
     res = t.call("open", root=root(4, r.ns), pool_id="n3", retry_s=150, **pool_args())
     r.ev("takeover_open", res=res, since_kill_s=round(time.time() - t_kill, 2))
     t_open = time.time()
+    # Unclean takeover: the new owner waits about lease/2 + 0.1 G + 1 s before
+    # it replays; meanwhile its own reads of the published keys must miss.
+    during = t.call("read", names=names, sizes=sizes)["counts"]
+    expect_wait = ARGS.lease / 2 * 1.001 + 0.1 * pool_args()["grace_s"] + 1.0
+    while t.call("status").get("recovering") and time.time() - t_open < 3 * expect_wait:
+        time.sleep(0.2)
+    waited = round(time.time() - t_open, 2)
+    r.ev(
+        "takeover_wait", waited_s=waited, expect_s=round(expect_wait, 2), during=during
+    )
+    t_open = time.time()
     # Readers resync onto the new log name
     t0 = time.time()
     while True:
@@ -523,7 +534,7 @@ def scen_3() -> dict:
     }
     own_after = t.call("read", names=names, sizes=sizes)["counts"]
     r.ev("read_after_takeover", counts=after, owner=own_after)
-    # First successful store after an unclean takeover (free space held G + lease)
+    # First successful store after the wait (free space held G after it)
     t0 = time.time()
     first = None
     while time.time() - t0 < ARGS.lease + 30:
@@ -540,11 +551,15 @@ def scen_3() -> dict:
         orphan_reads=orphan,
         takeover=res,
         takeover_wait_after_kill_s=res.get("waited_s"),
+        takeover_recover_wait_s=waited,
+        takeover_wait_ok=expect_wait - 1 <= waited <= expect_wait + 5,
+        own_reads_during_wait=during,
         after_takeover=after,
         owner_reads=own_after,
         first_store_after_open_s=first,
         wrong=sum(
-            wrong(c) for c in list(orphan.values()) + list(after.values()) + [own_after]
+            wrong(c)
+            for c in list(orphan.values()) + list(after.values()) + [own_after, during]
         ),
     )
     ags[3].p.wait(10)
