@@ -415,6 +415,40 @@ def _close_within(adapter, timeout_s: float) -> list:
     return raised
 
 
+def test_close_raises_again_until_the_stuck_store_returns(root, monkeypatch):
+    """LMCache retries a close that raised: a concurrent or repeat close
+    raises while the stuck store still runs and returns once it finished."""
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc(), lease_s=1.0)
+    entered, release = threading.Event(), threading.Event()
+
+    def hang(point):
+        if point == "store.after_data":
+            entered.set()
+            release.wait(30)
+
+    monkeypatch.setattr(pool_mod, "fault_hook", hang)
+    adapter.submit_store_task([key(1)], [arena.obj((2, 8, 256, 8))])
+    assert entered.wait(10)
+    raised: list = []
+    closers = [
+        threading.Thread(target=lambda: raised.extend(_close_within(adapter, 10)))
+        for _ in range(2)
+    ]
+    for t in closers:
+        t.start()
+    for t in closers:
+        t.join(15)
+    raised += _close_within(adapter, 10)
+    assert len(raised) == 3 and all(isinstance(e, RuntimeError) for e in raised)
+    monkeypatch.setattr(pool_mod, "fault_hook", None)
+    release.set()
+    deadline = time.monotonic() + 10
+    while _close_within(adapter, 10):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
 def test_close_returns_while_a_store_hangs(root, monkeypatch):
     """A store stuck in the filesystem delays close by about lease_s; close
     then raises, so the caller keeps L1, and the store publishes nothing."""

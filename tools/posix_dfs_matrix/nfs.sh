@@ -9,6 +9,8 @@ IMG=$LMC_IMG_DIR/nfs.img
 SRV=$LMC_SRV/nfs
 # nfs-server state before the first `up`, restored by `down`.
 PRIOR=/run/lmcmatrix-nfs-server.prior
+# knfsd lease and grace before `up` changed them, restored by `down`.
+PRIOR_TIMES=/run/lmcmatrix-nfsd-times.prior
 case "$1" in
 up)
   mkdir -p $(dirname $IMG) $SRV
@@ -19,6 +21,7 @@ up)
   chown $LMC_UID:$LMC_GID $SRV
   [ -f $PRIOR ] || echo "$(systemctl is-active nfs-server) $(systemctl is-enabled nfs-server 2>/dev/null)" > $PRIOR
   if ! systemctl is-active -q nfs-server; then
+    [ -f $PRIOR_TIMES ] || echo "$(cat /proc/fs/nfsd/nfsv4leasetime) $(cat /proc/fs/nfsd/nfsv4gracetime)" > $PRIOR_TIMES
     echo 30 > /proc/fs/nfsd/nfsv4leasetime
     echo 15 > /proc/fs/nfsd/nfsv4gracetime
     systemctl start nfs-server
@@ -49,6 +52,15 @@ down)
     [ "$act" = active ] || systemctl stop nfs-server
     [ "$en" = enabled ] || systemctl disable nfs-server 2>/dev/null
     rm -f $PRIOR
+    if [ -f $PRIOR_TIMES ]; then
+      read -r lease grace < $PRIOR_TIMES
+      # Writable only while nfsd is stopped; a running server keeps 30 s / 15 s.
+      if ! systemctl is-active -q nfs-server && echo $lease > /proc/fs/nfsd/nfsv4leasetime && echo $grace > /proc/fs/nfsd/nfsv4gracetime; then
+        rm -f $PRIOR_TIMES
+      else
+        echo "nfs.sh: knfsd lease/grace stay 30 s / 15 s until nfsd is stopped and they are reset (prior: $lease / $grace)" >&2
+      fi
+    fi
   else
     echo "nfs.sh: no state from 'up'; nfs-server left as it is" >&2
   fi

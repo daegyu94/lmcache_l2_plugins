@@ -1414,6 +1414,30 @@ def test_failed_rotation_whose_log_cannot_be_removed_fences(root, monkeypatch):
     pool.close()
 
 
+def test_old_log_is_unlinked_even_if_closing_it_fails(root, clock, monkeypatch):
+    """Once super names the new log, an error closing the old log's fd
+    neither fails the rotation nor leaks the old log."""
+    pool = make_pool(root, clock)
+    pool.store([item(1, 100)])
+    old = pool.status()["log_name"]
+    real = os.close
+
+    def close(fd):
+        is_old = os.readlink("/proc/self/fd/%d" % fd).endswith(old)
+        real(fd)  # Linux frees the fd even when close reports an error
+        if is_old:
+            raise OSError(errno.EIO, "io")
+
+    monkeypatch.setattr(os, "close", close)
+    pool.rotate()
+    monkeypatch.setattr(os, "close", real)
+    assert pool.status()["log_name"] != old and pool.fenced is None
+    clock.advance(pool.grace_s + 0.01)
+    pool.heartbeat()
+    assert old not in _logs(root)
+    pool.close()
+
+
 @pytest.mark.parametrize("orphan", ["fill", "partial", "empty"])
 def test_takeover_skips_a_newer_log_without_a_complete_snapshot(root, clock, orphan):
     """§6.1 step 5: a log newer than the current one that a rotation left

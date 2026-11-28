@@ -57,12 +57,14 @@ def main(fs):
         rows.append(
             (
                 "3 kill -9",
-                "published %d; orphan reads %s; takeover waited %.2f s epoch %s "
+                "published %d; orphan reads %s; takeover recover wait %.2f s, "
+                "takeover open call %.2f s, epoch %s "
                 "recovered %s; after takeover %s owner %s; first store %.1f s after open; wrong %d"  # noqa: E501
                 % (
                     d["published_before_kill"],
                     d["orphan_reads"],
-                    d["takeover"]["waited_s"],
+                    d["takeover_recover_wait_s"],
+                    d["takeover_open_call_s"],
                     d["takeover"].get("epoch"),
                     d["takeover"].get("recovered"),
                     d["after_takeover"],

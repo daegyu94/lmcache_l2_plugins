@@ -66,7 +66,7 @@ header before the payload (§4.1) can leave a valid header over a bad payload.
 | `register_listener` | replay recovered keys to that listener, oldest `gen` first | |
 | `list_l2_keys` | own index | not listed |
 | `report_status` | `type: "posix_dfs"`, `is_healthy`, `pool_id`, `epoch`, peers, oldest refresh age, `quarantined_bytes`, alloc failures (quarantine vs other), misses by reason, `einval_errors` | |
-| `close` | refuse new stores, wait up to `lease_s / 2` for running ones, stop threads, sync data files and log, write `clean_close`, close fds, release the lock last | |
+| `close` | refuse new stores, wait up to `lease_s / 2` for running ones, stop threads, sync data files and log, write `clean_close`, close fds, release the lock last; the adapter first gives its running tasks `lease_s / 2` and raises `RuntimeError` if any is still running (LMCache then leaves L1 open) | |
 
 ## 3. On-disk layout and space
 

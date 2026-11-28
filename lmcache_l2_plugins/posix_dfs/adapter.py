@@ -244,6 +244,9 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         )
         self._tasks: set[Future] = set()  # submitted, not yet finished
         self._closed = False
+        self._stuck: set[Future] = set()  # still running when close() returned
+        # Serializes close() calls; not _lock, which _task_done takes.
+        self._close_lock = threading.Lock()
         logger.info(
             "Created posix_dfs L2 adapter: root=%s pool_id=%s capacity=%d bytes",
             config.root,
@@ -447,9 +450,21 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         """Cancel queued tasks, close the pool (clean close), release fds.
 
         Running tasks get ``lease_s / 2`` to finish. Close then goes on
-        either way, so a store or load stuck on a hung file cannot block it;
-        with the pool's own store drain and heartbeat join it takes at most
-        about ``1.5 x lease_s``. A second call returns at once.
+        either way, so a store or load stuck on a hung file cannot block it.
+        If the mount is already hung when close starts, close with the
+        pool's own store drain and heartbeat join takes at most about
+        ``1.5 x lease_s``, plus up to about ``3 x refresh_ms`` for the
+        peers. A hang that begins during close is not bounded:
+        the clean-close path can block in ``fdatasync`` or a ``super`` read
+        or write, ``os.close`` can block on FUSE, and closing the peers can
+        wait for a refresh thread that looked idle.
+
+        The first call does the cleanup; a concurrent call waits for it. A
+        later call does not redo the cleanup: it raises again while a task
+        the first call left running is still running, and returns once all
+        of them are done (LMCache retries a close that raised). If the
+        cleanup itself raised (an I/O error closing the pool), a retry
+        returns without finishing it.
 
         Raises:
             RuntimeError: A task was still running after the wait. It may
@@ -457,19 +472,21 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 them (LMCache's StorageManager then leaves L1 open). Such a
                 thread also delays process exit until its syscall returns.
         """
-        with self._lock:
-            if self._closed:
-                return
-            self._closed = True
-        self._workers.shutdown(wait=False, cancel_futures=True)
-        with self._lock:  # after shutdown: no task can be added any more
-            running = list(self._tasks)
-        stuck = wait(running, timeout=self._pool.lease_s / 2).not_done
-        self._peers.close()
-        self._pool.close()
-        self._store_efd.close()
-        self._lookup_efd.close()
-        self._load_efd.close()
+        with self._close_lock:
+            with self._lock:
+                first = not self._closed
+                self._closed = True
+            if first:
+                self._workers.shutdown(wait=False, cancel_futures=True)
+                with self._lock:  # after shutdown: no task can be added any more
+                    running = list(self._tasks)
+                self._stuck = wait(running, timeout=self._pool.lease_s / 2).not_done
+                self._peers.close()
+                self._pool.close()
+                self._store_efd.close()
+                self._lookup_efd.close()
+                self._load_efd.close()
+            stuck = [f for f in self._stuck if not f.done()]
         if stuck:
             raise RuntimeError(
                 "posix_dfs: %d tasks still in the filesystem at close" % len(stuck)

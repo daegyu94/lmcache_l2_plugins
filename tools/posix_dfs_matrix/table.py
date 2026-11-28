@@ -38,6 +38,8 @@ def cell(path: str) -> str:
     c = "ok" if w is None else str(w)
     if d.get("passed") is False or d.get("takeover_wait_ok") is False:
         c = "FAIL (wrong %s)" % c
+    elif d.get("fault_injected") and not any(d.get("rejects", {}).values()):
+        c = "not exercised (wrong %s)" % c
     if "lease_s" in d:  # races: the lease each ran with
         c += " (lease %g s)" % d["lease_s"]
     return c

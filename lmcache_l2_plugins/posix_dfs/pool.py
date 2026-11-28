@@ -1369,7 +1369,6 @@ class OwnerPool:
         self._log_cap = cap
         self._log_born = self.clock.monotonic()
         if old >= 0:
-            os.close(old)
             self.counters["rotations"] += 1
             self._unlinks.append(
                 (
@@ -1377,6 +1376,12 @@ class OwnerPool:
                     os.path.join(self.dir, old_name),
                 )
             )
+            # The switch is done and the fd is freed even on error (Linux):
+            # failing here would fence or back off a rotation that succeeded.
+            try:
+                os.close(old)
+            except OSError:
+                logger.exception("posix_dfs: cannot close old log %s", old_name)
 
     def _discard_log(self, path: str) -> None:
         """Unlink a log whose rotation failed before super named it.

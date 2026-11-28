@@ -205,9 +205,10 @@ as stuck: once `num_workers // 2` loads are stuck on one peer (or
 least one I/O thread stays free once a stall is older than `refresh_ms`. Loads
 that start within `refresh_ms` of a stall are not capped and can take every
 I/O thread (own stores and loads share them) until the filesystem returns. This needs `num_workers >= 2`; with one worker
-a single stuck load blocks every task. Adapter `close()` and process exit wait
-for loads stuck in the filesystem (the I/O threads cannot be interrupted); the
-caps bound how many there are.
+a single stuck load blocks every task. Adapter `close()` gives running tasks
+`lease_s / 2`, then raises if any is still stuck, and LMCache leaves L1 open;
+process exit still waits for the stuck syscall (the I/O threads cannot be
+interrupted). The caps bound how many loads are stuck.
 
 On filesystems with per-client locks, tokens or caps (Lustre, GPFS, possibly
 CephFS; none validated), a partitioned reader may hold read grants that an

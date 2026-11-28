@@ -766,8 +766,13 @@ def race(name: str, g: float, fault: bool = False, reorder: bool = False) -> dic
         "wrong": tot.get("wrong", 0) + tot.get("guard", 0),
         "capacity_turnovers": round(own["stored"] * (262144 + 8192) / (8 << 20), 1),
     }
+    # A fault run without a single reject did not test what it injected:
+    # neither passed nor failed (table.py shows it as not exercised).
+    exercised = not fault or any(res["rejects"].values())
     res["passed"] = (
         res["wrong"] == 0 and res["validated_reads"] > 0 and own["fenced"] is None
+        if exercised
+        else None
     )
     r.out.update(res)
     r.ev("race", G=g, lease_s=lease, total=tot, rejects=res["rejects"], owner=own)

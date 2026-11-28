@@ -24,8 +24,10 @@ sudo bash nfs.sh mount 4.2          # one NFS client per netns at $LMC_MNT/n<i>
 `gluster.sh up|mount` and `ceph.sh up|mount` do the same for GlusterFS and
 CephFS (`ceph.sh install <snapdir>` installs MicroCeph from downloaded snaps;
 hold refreshes with `snap refresh --hold microceph`). `nfs.sh up` sets the
-knfsd lease to 30 s before nfsd starts; pass `--lease` to `scen.py` to match
-an already running server.
+knfsd lease to 30 s and grace to 15 s before nfsd starts; `nfs.sh down`
+stops nfsd if it was stopped before and restores the prior values (if nfsd
+keeps running, they persist until it is stopped and reset). Pass `--lease` to
+`scen.py` to match an already running server.
 
 ## Run
 
@@ -49,7 +51,8 @@ unless every open succeeded, some read validated and the owner never fenced); `6
 frozen BOOTTIME clock, run once with the filesystem's write order and once with
 the owner's data blocks written last first, so only header and CRC checks
 remain (results list `rejects` by reason: crc, header, generation, short,
-freshness); `7` owner partition, takeover, heal; `7b`
+freshness; a run with no reject at all is reported as `not exercised`, not as
+passed); `7` owner partition, takeover, heal; `7b`
 bystander reads while an owner is partitioned; `7c` (NFS only) a second NFS
 mount over one peer's pool directory is cut, so only that peer's files hang;
 `7d` (NFS only) n1's registry file is bind-mounted from a second NFS mount
