@@ -31,9 +31,6 @@ def _adapter_config(root: str, pool_id: str) -> dict[str, object]:
             "root": root,
             "pool_id": pool_id,
             "capacity_gb": 0.0625,
-            "slab_mb": 16,
-            "nfiles": 2,
-            "grace_s": 2.0,
             "refresh_ms": 100,
         },
     }
@@ -57,15 +54,17 @@ def _pool_keys(root: str, pool_id: str) -> set[bytes]:
         return set()
     fd = os.open(os.path.join(pool_dir, sb.log_name), os.O_RDONLY)
     try:
-        recs, _, _ = fmt.read_log(fd, int(sb.log_name.split(".")[1]), 0, 1 << 20)
+        recs, _ = fmt.read_log(fd, sb, 0, keys=False)
     finally:
         os.close(fd)
-    live: dict[bytes, int] = {}
+    live: dict[bytes, tuple] = {}
     for rec in recs:
-        if isinstance(rec, fmt.PutRecord):
-            live[rec.khash] = rec.entry.gen
-        elif isinstance(rec, fmt.DelRecord) and live.get(rec.khash) == rec.gen:
-            del live[rec.khash]
+        if rec[0] == fmt.REC_PUT:
+            live[rec[1]] = (rec[2].seg, rec[2].off)
+        elif rec[0] == fmt.REC_DEL and live.get(rec[1]) == (rec[2], rec[3]):
+            del live[rec[1]]
+        elif rec[0] == fmt.REC_DROP:
+            live = {k: v for k, v in live.items() if v[0] != rec[1]}
     return set(live)
 
 
