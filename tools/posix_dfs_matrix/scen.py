@@ -778,7 +778,7 @@ def race(
     }
     # A fault run without a single reject did not test what it injected:
     # neither passed nor failed (table.py shows it as not exercised).
-    exercised = not fault or any(res["rejects"].values())
+    exercised = not (fault or late) or any(res["rejects"].values())
     res["passed"] = (
         res["wrong"] == 0 and res["validated_reads"] > 0 and own["fenced"] is None
         if exercised
