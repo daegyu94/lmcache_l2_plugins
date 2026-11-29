@@ -36,26 +36,25 @@ python3 scen.py --fs nfs42 --counters nfs --scen probe,1,2,3,5,6,6f,7,7b,7c,ops
 python3 mp.py --fs nfs42            # four real `lmcache server` processes
 python3 table.py                     # FS x scenario wrong-byte table
 python3 summarize.py nfs42           # per-scenario details
-sudo bash lockcheck.sh lockcheck.jsonl   # lock reach of owners mounted with nolock, local_lock, vers=3
 ```
 
 Scenarios: `probe` filesystem semantics; `1` cross-client hits (4 owners x 64
-objects); `2` join and leave; `3` kill -9 mid-store and takeover
-(`takeover_wait_ok` needs the new owner recovering right after its open and
-waiting lease/2 + 0.1 G + 1 s); `5` capacity;
-`5b` ENOSPC; `6` reuse race (small owner pool, readers read live and deleted
-names; `--race-g`, `--race-s`; each race fails unless every open succeeded,
-some read validated and the owner never fenced); `6f` fault-injected reuse race: G undersized
-(`--fault-g`, default 0.05 s) and the readers' freshness check bypassed with a
-frozen BOOTTIME clock, run once with the filesystem's write order and once with
-the owner's data blocks written last first, so only header and CRC checks
-remain (results list `rejects` by reason: crc, header, generation, short,
-freshness; a run with no reject at all is reported as `not exercised`, not as
-passed); `7` owner partition, takeover, heal; `7b`
+objects); `2` join and leave; `3` kill -9 mid-store, then the pool is opened
+on another client and its published keys must hit right away; `5` capacity
+(each pool stores 3x its capacity; usage stays under it, objects read before
+are kept); `5b` ENOSPC; `6` store/drop race (a small owner pool that drops a
+segment every few stores, readers read live and dropped names; `--race-s`);
+`6l` the same race with the owner's payload landing 50 ms after its PUT;
+`6r` the same race with the owner's data blocks written last block first.
+Every race fails unless every open succeeded and some read validated; a
+fault run without a single reject (`crc`, `header`, `short`, `errno`) is
+reported as `not exercised`, not as passed. `7` owner partition, open on
+another client, heal (the old owner's late writes must not be served); `7b`
 bystander reads while an owner is partitioned; `7c` (NFS only) a second NFS
 mount over one peer's pool directory is cut, so only that peer's files hang;
 `7d` (NFS only) n1's registry file is bind-mounted from a second NFS mount
-that is then cut, so only its registry calls hang; `ops` filesystem RPCs per plugin operation (`--counters nfs|gluster|ceph`).
+that is then cut, so only its registry calls hang; `ops` filesystem RPCs per
+plugin operation (`--counters nfs|gluster|ceph`).
 Results go to `$LMC_LOGS/<fs>/<scenario>.json`, agent logs next to them.
 
 ## Cleanup

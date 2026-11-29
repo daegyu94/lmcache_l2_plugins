@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""On-disk format of a posix_dfs namespace, plus startup filesystem checks.
+"""On-disk format of a posix_dfs namespace.
 
-Everything here is pure encoding, decoding and probing; the owner and reader
-protocols live in ``pool.py`` and ``peers.py``. The layout is described in
-``docs/design/posix_dfs/shared-l2.md``::
+Pure encoding, decoding and probing; the owner and reader protocols live in
+``pool.py`` and ``peers.py``. Layout (``docs/design/posix_dfs/shared-l2.md``)::
 
-    <root>/registry                 4 KiB blocks, one per pool id
-    <root>/pools/<id>/super         two 4 KiB copies, then one probe block
-    <root>/pools/<id>/data.<k>      sparse data files holding the slabs
-    <root>/pools/<id>/log.<e>.<n>   manifest: sealed 4 KiB blocks of records
+    <root>/registry                         4 KiB blocks, one per pool id
+    <root>/pools/<id>/super                 two 4 KiB copies, then a probe block
+    <root>/pools/<id>/seg.<e>.<nonce>.<n>   segments: objects, each written once
+    <root>/pools/<id>/log.<e>.<nonce>.<n>   manifest: sealed 4 KiB record blocks
 
-Every block that another process reads ends with a CRC, so a torn or
-unwritten (zero) block is always detected as invalid.
+``<e>`` is the owner's epoch and ``<nonce>`` a random number of that start, so
+no file name is ever used twice. Every block another process reads ends with a
+CRC, so a torn or unwritten (zero) block is always invalid.
 """
 
 # Future
@@ -19,12 +19,12 @@ from __future__ import annotations
 
 # Standard
 from dataclasses import dataclass
-from typing import Any, Callable, Optional, Union
+from typing import Any, Callable, Optional
 import errno
 import hashlib
 import mmap
-import re
 import os
+import re
 import struct
 import zlib
 
@@ -36,58 +36,41 @@ except ImportError:  # isal is the optional fast path; the values are identical.
 
 BLOCK = 4096
 FORMAT_VERSION = 1
-MAX_EXTENTS = 8
 O_DIRECT = getattr(os, "O_DIRECT", 0)
 
-SUPER_MAGIC = b"DFSPSUP2"
-OBJ_MAGIC = b"DFSPOBJ2"
+SUPER_MAGIC = b"DFSPSUP3"
+OBJ_MAGIC = b"DFSPOBJ3"
 LOG_MAGIC = b"DFSL"
+REC_PUT, REC_DROP, REC_DEL = 1, 2, 3
 
-REC_PUT, REC_DEL, REC_SLAB = 1, 2, 3
-# Types >= 0x80 are skippable: ``type u8, nbytes u16, body[nbytes]``. A reader
-# that does not know one skips it; an unknown type below 0x80 fails closed.
-# Only records that a reader may ignore without serving wrong bytes (requests,
-# hints, markers) may be skippable. They are appended and synced like PUT and
-# DEL, or written as part of a log's compacted snapshot.
-REC_SKIPPABLE = 0x80
-# Skippable: the last record of every compacted snapshot that starts a log. A
-# takeover replays only a log that reached it (pool.py), so a log whose
-# rotation never finished is not mistaken for the newest one.
-REC_SNAPSHOT_END = 0x80
-
-
-_SUPER = struct.Struct("<8sIIQIIQQQIIB64s")
-_HDR = struct.Struct("<8sI16sQQQQIB")
-_EXT = struct.Struct("<BII")
-_PUT = struct.Struct("<B16sQQQQIB")
-_DEL = struct.Struct("<BQ16s")
-_SLAB = struct.Struct("<BBIB")
-_SKIP = struct.Struct("<BH")
-_KEYLEN = struct.Struct("<H")
-_BLK = struct.Struct("<4sIQHH")
 _CRC = struct.Struct("<I")
 _BODY_END = BLOCK - _CRC.size
+_SUPER = struct.Struct("<8sIQIQ64s")  # magic, version, seq, epoch, nonce, log name
+_HDR = struct.Struct("<8s16sIQIQQQI")  # magic, key hash, segment, off, len, fp, crc
+_SEED = struct.Struct("<IQIQ16s")  # segment, offset, key hash
+_BLK = struct.Struct("<4sIQQH")  # magic, epoch, nonce, block number, records
+_PUT = struct.Struct("<B16sIQIQQQIH")  # type, key hash, entry, key length
+_DROP = struct.Struct("<BIQI")  # type, segment
+_DEL = struct.Struct("<B16s")  # type, key hash
 # Longest storage key a PUT can carry: a record never spans blocks.
-MAX_KEY_BYTES = _BODY_END - _BLK.size - _PUT.size - _EXT.size - _KEYLEN.size
+MAX_KEY_BYTES = _BODY_END - _BLK.size - _PUT.size
 
+SEG_NAME = re.compile(r"seg\.(\d+)\.([0-9a-f]{16})\.(\d+)")
+LOG_NAME = re.compile(r"log\.(\d+)\.([0-9a-f]{16})\.(\d+)")
 
-LOG_NAME = re.compile(r"log\.(\d+)\.(\d+)")
+SegId = tuple[int, int, int]  # (epoch, nonce, n): unique in its pool
 
 
 class PoolBusyError(RuntimeError):
-    """Another owner (this process or another) holds the pool."""
-
-
-class PoolMismatchError(RuntimeError):
-    """The pool on disk has a different geometry or format version."""
+    """Another live server owns the pool."""
 
 
 class PoolCorruptError(RuntimeError):
-    """The pool directory is not empty but has no valid superblock."""
+    """A pool file is malformed (not torn: torn blocks are just invalid)."""
 
 
 class MountRefusedError(RuntimeError):
-    """The filesystem holding ``root`` lacks O_DIRECT or fcntl locks."""
+    """The mount lacks O_DIRECT."""
 
 
 def crc32(data: Any, seed: int = 0) -> int:
@@ -98,11 +81,6 @@ def crc32(data: Any, seed: int = 0) -> int:
 def key_hash(storage_key: str) -> bytes:
     """Return the 128-bit hash of ``encode_storage_key(key)``."""
     return hashlib.blake2b(storage_key.encode(), digest_size=16).digest()
-
-
-def payload_seed(gen: int, khash: bytes) -> int:
-    """CRC seed binding a payload to its object, so foreign bytes never match."""
-    return crc32(struct.pack("<Q", gen) + khash)
 
 
 def fmt_fingerprint(metadata: Any) -> int:
@@ -130,28 +108,13 @@ def fmt_fingerprint(metadata: Any) -> int:
 
 
 def aligned_buffer(size: int) -> mmap.mmap:
-    """Return a zeroed, page-aligned buffer of ``size`` bytes for O_DIRECT.
-
-    Private, so a forked child never shares a buffer (pool.py reuses them).
-    """
+    """Return a zeroed, page-aligned, private buffer of ``size`` bytes for O_DIRECT."""
     return mmap.mmap(-1, max(size, BLOCK), flags=mmap.MAP_PRIVATE)
 
 
 def round_up(n: int, unit: int) -> int:
     """Round ``n`` up to a multiple of ``unit``."""
     return -(-n // unit) * unit
-
-
-def log_id(name: str) -> tuple[int, int]:
-    """``(epoch, n)`` of a log named ``log.<epoch>.<n>``.
-
-    Raises:
-        PoolCorruptError: ``name`` is not a log name.
-    """
-    m = LOG_NAME.fullmatch(name)
-    if m is None:
-        raise PoolCorruptError("bad log name %r" % name)
-    return int(m.group(1)), int(m.group(2))
 
 
 def seal(body: bytes) -> bytes:
@@ -172,57 +135,56 @@ def unseal(block: Any) -> Optional[memoryview]:
     return body if crc32(body) == want else None
 
 
+def seg_name(seg: SegId) -> str:
+    """File name of segment ``seg``."""
+    return "seg.%d.%016x.%d" % seg
+
+
+def log_name(epoch: int, nonce: int, n: int) -> str:
+    """File name of manifest log ``n`` of the start ``(epoch, nonce)``."""
+    return "log.%d.%016x.%d" % (epoch, nonce, n)
+
+
 @dataclass(frozen=True, slots=True)
 class Entry:
-    """Location and identity of one stored object.
+    """Where one object lives: its segment, header offset and payload length."""
 
-    ``off`` and ``alloc`` are in bytes: the extent ``[off, off + alloc)`` of
-    data file ``file`` holds the 4 KiB header and the padded payload.
-    """
-
-    gen: int
-    ns_gen: int
+    seg: SegId
+    off: int
     length: int
     fmt_fp: int
     crc: int
-    file: int
-    off: int
-    alloc: int
+
+    @property
+    def alloc(self) -> int:
+        """Bytes the object takes in its segment: header and padded payload."""
+        return BLOCK + round_up(self.length, BLOCK)
+
+
+def payload_crc(data: Any, seg: SegId, off: int, khash: bytes) -> int:
+    """CRC of a payload seeded with where it lives, so foreign bytes never match."""
+    return crc32(data, crc32(_SEED.pack(*seg, off, khash)))
 
 
 @dataclass(frozen=True, slots=True)
 class Super:
-    """One copy of a pool superblock."""
+    """One copy of a pool's superblock: its current manifest log."""
 
-    align_bytes: int
-    slab_bytes: int
-    nfiles: int
-    epoch: int
-    boot_nonce: int
     seq: int
-    heartbeat_ctr: int
-    grace_ms: int
-    clean_close: bool
+    epoch: int
+    nonce: int
     log_name: str
-    lease_ms: int = 0  # the owner's lease_s: a successor waits for the larger
     version: int = FORMAT_VERSION
 
     def encode(self) -> bytes:
-        """Return the sealed 4 KiB block for this copy."""
+        """Return the sealed 4 KiB block of this copy."""
         return seal(
             _SUPER.pack(
                 SUPER_MAGIC,
                 self.version,
-                self.align_bytes,
-                self.slab_bytes,
-                self.nfiles,
-                self.epoch,
-                self.boot_nonce,
                 self.seq,
-                self.heartbeat_ctr,
-                self.grace_ms,
-                self.lease_ms,
-                int(self.clean_close),
+                self.epoch,
+                self.nonce,
                 self.log_name.encode(),
             )
         )
@@ -236,37 +198,20 @@ class Super:
         f = _SUPER.unpack_from(body)
         if f[0] != SUPER_MAGIC:
             return None
-        return cls(
-            version=f[1],
-            align_bytes=f[2],
-            slab_bytes=f[3],
-            nfiles=f[4],
-            epoch=f[5],
-            boot_nonce=f[6],
-            seq=f[7],
-            heartbeat_ctr=f[8],
-            grace_ms=f[9],
-            lease_ms=f[10],
-            clean_close=bool(f[11]),
-            log_name=f[12].rstrip(b"\0").decode(),
-        )
+        return cls(f[2], f[3], f[4], f[5].rstrip(b"\0").decode(), f[1])
 
 
 def read_super(fd: int) -> Optional[Super]:
-    """Read both superblock copies in one read; return the newest valid one."""
+    """Return the newer valid copy (by ``seq``), or None if neither is valid."""
     buf = aligned_buffer(2 * BLOCK)
     n = os.preadv(fd, [buf], 0)
     copies = [Super.decode(buf[i * BLOCK : (i + 1) * BLOCK]) for i in range(n // BLOCK)]
     valid = [c for c in copies if c is not None]
-    return max(valid, key=lambda c: (c.epoch, c.seq)) if valid else None
+    return max(valid, key=lambda c: c.seq) if valid else None
 
 
 def write_super(fd: int, sb: Super) -> None:
-    """Write ``sb`` over the older copy (``seq % 2``) and make it durable.
-
-    Every write carries the full state, so a torn copy always leaves the other,
-    complete one as the newest valid copy. A short write raises EIO.
-    """
+    """Write ``sb`` over the older copy (``seq % 2``) and sync it."""
     buf = aligned_buffer(BLOCK)
     buf[:] = sb.encode()
     pwrite_full(fd, [buf], (sb.seq % 2) * BLOCK, BLOCK)
@@ -274,110 +219,54 @@ def write_super(fd: int, sb: Super) -> None:
 
 
 def encode_header(khash: bytes, e: Entry) -> bytes:
-    """Return the sealed 4 KiB object header for entry ``e``."""
-    ext = _EXT.pack(e.file, e.off // BLOCK, e.alloc // BLOCK)
-    ext += bytes(_EXT.size * (MAX_EXTENTS - 1))
-    return seal(
-        _HDR.pack(
-            OBJ_MAGIC,
-            FORMAT_VERSION,
-            khash,
-            e.gen,
-            e.ns_gen,
-            e.length,
-            e.fmt_fp,
-            e.crc,
-            1,
-        )
-        + ext
-    )
+    """Return the sealed 4 KiB header written in front of a payload."""
+    return seal(_HDR.pack(OBJ_MAGIC, khash, *e.seg, e.off, e.length, e.fmt_fp, e.crc))
 
 
-def header_matches(block: Any, khash: bytes, e: Entry) -> Optional[str]:
-    """Check an object header against its index entry.
-
-    Returns:
-        None when every field matches, else the miss reason (``"header"``
-        for a torn or foreign block, ``"format"`` for an unknown version,
-        ``"generation"`` for any field that differs).
-    """
+def header_matches(block: Any, khash: bytes, e: Entry) -> bool:
+    """Whether a header block is the one written for entry ``e``."""
     body = unseal(block)
     if body is None:
-        return "header"
-    f = _HDR.unpack_from(body)
-    if f[0] != OBJ_MAGIC:
-        return "header"
-    if f[1] != FORMAT_VERSION or f[8] != 1:
-        return "format"
-    ext = _EXT.unpack_from(body, _HDR.size)
-    want = (khash, e.gen, e.ns_gen, e.length, e.fmt_fp, e.crc)
-    if f[2:8] != want or ext != (e.file, e.off // BLOCK, e.alloc // BLOCK):
-        return "generation"
-    return None
+        return False
+    want = (OBJ_MAGIC, khash, *e.seg, e.off, e.length, e.fmt_fp, e.crc)
+    return _HDR.unpack_from(body) == want
 
 
 def encode_put(khash: bytes, e: Entry, storage_key: str) -> bytes:
     """Encode a PUT record."""
     key = storage_key.encode()
     return (
-        _PUT.pack(REC_PUT, khash, e.gen, e.ns_gen, e.length, e.fmt_fp, e.crc, 1)
-        + _EXT.pack(e.file, e.off // BLOCK, e.alloc // BLOCK)
-        + _KEYLEN.pack(len(key))
+        _PUT.pack(REC_PUT, khash, *e.seg, e.off, e.length, e.fmt_fp, e.crc, len(key))
         + key
     )
 
 
-def encode_del(gen: int, khash: bytes) -> bytes:
-    """Encode a DEL record."""
-    return _DEL.pack(REC_DEL, gen, khash)
+def encode_drop(seg: SegId) -> bytes:
+    """Encode a DROP record: every object of ``seg`` is gone."""
+    return _DROP.pack(REC_DROP, *seg)
 
 
-def encode_snapshot_end() -> bytes:
-    """Encode the record that closes a compacted snapshot."""
-    return _SKIP.pack(REC_SNAPSHOT_END, 0)
+def encode_del(khash: bytes) -> bytes:
+    """Encode a DEL record: the key is gone; its bytes stay until its segment drops."""
+    return _DEL.pack(REC_DEL, khash)
 
 
-@dataclass(frozen=True, slots=True)
-class PutRecord:
-    """A parsed PUT: ``key`` is "" when the reader skipped key strings."""
-
-    khash: bytes
-    entry: Entry
-    key: str
-
-
-@dataclass(frozen=True, slots=True)
-class DelRecord:
-    """A parsed DEL: it cancels only the PUT of ``khash`` with this ``gen``."""
-
-    khash: bytes
-    gen: int
-
-
-@dataclass(frozen=True, slots=True)
-class SnapshotEnd:
-    """The compacted snapshot before this record is complete."""
-
-
-Record = Union[PutRecord, DelRecord, SnapshotEnd]
-
-
-def pack_blocks(records: list[bytes], epoch: int, first_block: int) -> bytes:
+def pack_blocks(records: list[bytes], sb: Super, first_block: int) -> bytes:
     """Pack encoded records into sealed log blocks starting at ``first_block``.
 
-    Records never span blocks; a batch always starts a fresh block.
+    A record never spans blocks; a batch always starts a fresh block.
     """
+    room = _BODY_END - _BLK.size
     out: list[bytes] = []
     cur: list[bytes] = []
-    room = _BODY_END - _BLK.size
+    used = 0
 
     def flush() -> None:
-        body = b"".join(cur)
-        head = _BLK.pack(LOG_MAGIC, epoch, first_block + len(out), len(cur), len(body))
-        out.append(seal(head + body))
+        no = first_block + len(out)
+        head = _BLK.pack(LOG_MAGIC, sb.epoch, sb.nonce, no, len(cur))
+        out.append(seal(head + b"".join(cur)))
         cur.clear()
 
-    used = 0
     for rec in records:
         if len(rec) > room:
             raise ValueError("record too large for one block: %d" % len(rec))
@@ -392,120 +281,89 @@ def pack_blocks(records: list[bytes], epoch: int, first_block: int) -> bytes:
 
 
 def parse_block(
-    block: Any, epoch: int, block_no: int, keys: bool = True
-) -> Optional[list[Record]]:
-    """Decode one log block; None when it is invalid (the end of the log).
+    block: Any, sb: Super, block_no: int, keys: bool = True
+) -> Optional[list[tuple]]:
+    """Decode one block of the log ``sb`` names; None at the end of the log.
 
-    Readers pass ``keys=False`` to skip decoding key strings (they index by
-    key hash).
+    Records are ``(REC_PUT, key_hash, entry, storage_key)`` (the key is ""
+    unless ``keys``), ``(REC_DROP, segment)`` and ``(REC_DEL, key_hash)``.
 
     Raises:
-        ValueError: The block is valid but malformed or holds an unknown
-            record type below ``REC_SKIPPABLE``; the caller must fail closed
-            for the whole pool. Unknown skippable records are skipped.
+        ValueError: The block is valid but malformed or of an unknown type.
     """
-    try:
-        return _parse_block(block, epoch, block_no, keys)
-    except (struct.error, IndexError) as err:
-        raise ValueError("malformed log block %d: %s" % (block_no, err)) from err
-
-
-def _parse_block(
-    block: Any, epoch: int, block_no: int, keys: bool
-) -> Optional[list[Record]]:
     body = unseal(block)
     if body is None:
         return None
-    magic, blk_epoch, no, nrec, nbytes = _BLK.unpack_from(body)
-    if magic != LOG_MAGIC or blk_epoch != epoch or no != block_no:
+    magic, epoch, nonce, no, nrec = _BLK.unpack_from(body)
+    if (magic, epoch, nonce, no) != (LOG_MAGIC, sb.epoch, sb.nonce, block_no):
         return None
-    recs: list[Record] = []
+    out: list[tuple] = []
     pos = _BLK.size
-    end = pos + nbytes
-    for _ in range(nrec):
-        kind = body[pos]
-        if kind == REC_PUT:
-            _, khash, gen, ns_gen, length, fp, crc, n = _PUT.unpack_from(body, pos)
-            pos += _PUT.size
-            if n != 1:
-                raise ValueError("unsupported extent count %d" % n)
-            file, off, alloc = _EXT.unpack_from(body, pos)
-            pos += _EXT.size
-            (klen,) = _KEYLEN.unpack_from(body, pos)
-            pos += _KEYLEN.size
-            key = bytes(body[pos : pos + klen]).decode() if keys else ""
-            pos += klen
-            e = Entry(gen, ns_gen, length, fp, crc, file, off * BLOCK, alloc * BLOCK)
-            recs.append(PutRecord(bytes(khash), e, key))
-        elif kind == REC_DEL:
-            _, gen, khash = _DEL.unpack_from(body, pos)
-            pos += _DEL.size
-            recs.append(DelRecord(bytes(khash), gen))
-        elif kind == REC_SLAB:
-            pos += _SLAB.size  # reserved for slab drain (PR 6); never written yet
-        elif kind >= REC_SKIPPABLE:
-            _, n = _SKIP.unpack_from(body, pos)
-            pos += _SKIP.size + n  # past the block end: the length check fails
-            if kind == REC_SNAPSHOT_END:
-                recs.append(SnapshotEnd())
-        else:
-            raise ValueError("unknown record type %d" % kind)
-    if pos != end:
-        raise ValueError("log block %d length mismatch" % block_no)
-    return recs
+    try:
+        for _ in range(nrec):
+            kind = body[pos]
+            if kind == REC_PUT:
+                f = _PUT.unpack_from(body, pos)
+                pos += _PUT.size
+                key = bytes(body[pos : pos + f[9]]).decode() if keys else ""
+                pos += f[9]
+                out.append((REC_PUT, bytes(f[1]), Entry(f[2:5], *f[5:9]), key))
+            elif kind == REC_DROP:
+                f = _DROP.unpack_from(body, pos)
+                pos += _DROP.size
+                out.append((REC_DROP, f[1:4]))
+            elif kind == REC_DEL:
+                f = _DEL.unpack_from(body, pos)
+                pos += _DEL.size
+                out.append((REC_DEL, bytes(f[1])))
+            else:
+                raise ValueError("unknown record type %d" % kind)
+    except (struct.error, IndexError) as err:
+        raise ValueError("malformed log block %d: %s" % (block_no, err)) from err
+    return out
 
 
 def read_blocks(
-    fd: int, first: int, max_blocks: int, decode: Callable[[Any, int], Any]
-) -> tuple[list[Any], int, bool]:
+    fd: int, first: int, decode: Callable[[Any, int], Any]
+) -> tuple[list[Any], int]:
     """Decode blocks from ``first`` until ``decode`` returns None.
 
-    Reads 1 block first and doubles while every block is valid, so polling
-    an unchanged tail costs one small read.
+    Reads 1 block first and doubles while every block is valid, so polling an
+    unchanged tail costs one small read.
 
     Returns:
-        ``(decoded, next_block, reached_end)``. ``reached_end`` is False when
-        ``max_blocks`` were read without meeting an invalid block: the
-        caller has not seen the tail.
+        ``(decoded, next_block)``.
     """
     out: list[Any] = []
     block_no, want = first, 1
-    while block_no - first < max_blocks:
-        want = min(want, max_blocks - (block_no - first))
+    while True:
         buf = aligned_buffer(want * BLOCK)
         n = os.preadv(fd, [buf], block_no * BLOCK)
         for i in range(n // BLOCK):
             got = decode(buf[i * BLOCK : (i + 1) * BLOCK], block_no)
             if got is None:
-                return out, block_no, True
+                return out, block_no
             out.append(got)
             block_no += 1
         if n < want * BLOCK:
-            return out, block_no, True
+            return out, block_no
         want *= 2
-    return out, block_no, False
 
 
 def read_log(
-    fd: int, epoch: int, first_block: int, max_blocks: int, keys: bool = True
-) -> tuple[list[Record], int, bool]:
-    """``read_blocks`` over log blocks, flattened to records.
+    fd: int, sb: Super, first_block: int, keys: bool = True
+) -> tuple[list[tuple], int]:
+    """Records of the log ``sb`` names, from ``first_block`` to its end.
 
     Raises:
         ValueError: A valid block is malformed or has an unknown record type.
     """
-    blocks, nxt, end = read_blocks(
-        fd, first_block, max_blocks, lambda b, n: parse_block(b, epoch, n, keys)
-    )
-    return [r for blk in blocks for r in blk], nxt, end
+    blocks, nxt = read_blocks(fd, first_block, lambda b, n: parse_block(b, sb, n, keys))
+    return [r for blk in blocks for r in blk], nxt
 
 
 def pwrite_full(fd: int, bufs: list[Any], offset: int, total: int) -> None:
-    """``pwritev`` that treats a short write as EIO.
-
-    O_DIRECT writes are never retried piecemeal: a short count means the
-    device or server failed, and the extent is abandoned.
-    """
+    """``pwritev`` that treats a short write as EIO."""
     n = os.pwritev(fd, bufs, offset)
     if n != total:
         raise OSError(errno.EIO, "short write: %d of %d bytes" % (n, total))

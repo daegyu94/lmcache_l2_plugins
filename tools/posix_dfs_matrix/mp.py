@@ -29,26 +29,17 @@ SPEC = "(2,16,16,8,128):float16:4"  # 512 KiB per 16-token chunk
 R = 4  # requests per server, 64 tokens (4 chunks) each
 
 
-LAYOUT = "extent"
-
-
 def adapter(root: str, pool_id: str) -> dict:
     return {
         "type": "plugin",
         "module_path": "lmcache_l2_plugins.posix_dfs",
         "class_name": "PosixDfsL2Adapter",
         "shared": True,
-        "eviction": {"eviction_policy": "LRU", "trigger_watermark": 0.8},
         "adapter_params": {
             "root": root,
             "pool_id": pool_id,
             "capacity_gb": 0.25,
-            "slab_mb": 16,
-            "nfiles": 2,
-            "grace_s": 2.0,
-            "lease_s": 30.0,
             "refresh_ms": 100,
-            **({"layout": "segment", "segment_mb": 16} if LAYOUT == "segment" else {}),
         },
     }
 
@@ -157,10 +148,7 @@ def retrieve(i: int, tokens: list, expected) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--fs", required=True)
-    ap.add_argument("--layout", default="extent", choices=["extent", "segment"])
     a = ap.parse_args()
-    global LAYOUT
-    LAYOUT = a.layout
     logdir = os.path.join(LOGS, a.fs)
     os.makedirs(logdir, exist_ok=True)
     ns = "%s_mp_%d" % (a.fs, int(time.time()))

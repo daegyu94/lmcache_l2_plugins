@@ -57,14 +57,14 @@ def main(fs):
         rows.append(
             (
                 "3 kill -9",
-                "published %d; orphan reads %s; takeover recover wait %.2f s, "
-                "takeover open call %.2f s, epoch %s "
+                "published %d; orphan reads %s; open on another client %.2f s, "
+                "own reads right after it %s, epoch %s "
                 "recovered %s; after takeover %s owner %s; first store %.1f s after open; wrong %d"  # noqa: E501
                 % (
                     d["published_before_kill"],
                     d["orphan_reads"],
-                    d["takeover_recover_wait_s"],
                     d["takeover_open_call_s"],
+                    d["own_reads_right_after_open"],
                     d["takeover"].get("epoch"),
                     d["takeover"].get("recovered"),
                     d["after_takeover"],
@@ -77,21 +77,21 @@ def main(fs):
     d = load(fs, "s5_capacity")
     if d:
         f = d["fill"]["1"]
-        g = d["grace"]["1"]
         rows.append(
             (
                 "5 capacity",
-                "per pool stored %d, usage %d of %d, total %d of %d; during G %d "
-                "(alloc_fail_quarantine %d), after G %d"
+                "pool 1 stored %d, used %d of %d, dropped segments %d, copied "
+                "forward %d, hot reads own %s peer %s; usage ok %s; wrong %d"
                 % (
                     f["stored"],
-                    f["usage"],
-                    f["capacity"],
-                    d["total_usage"],
-                    d["total_capacity"],
-                    g["store_during_grace"],
-                    g["alloc_fail_quarantine"],
-                    g["store_after_grace"],
+                    f["used_bytes"],
+                    d["capacity_bytes"],
+                    f["dropped_segments"],
+                    f["copied_forward"],
+                    f["hot_reads"],
+                    d["peer_hot_reads"]["1"],
+                    d["usage_ok"],
+                    d["wrong"],
                 ),
             )
         )
@@ -111,16 +111,11 @@ def main(fs):
             )
         )
     for name in sorted(os.listdir(os.path.join(LOGS, fs))):
-        if name.startswith(("s6_race", "s6f_fault")) and name.endswith(".json"):
+        if name.startswith(("s6_race", "s6l_", "s6r_")) and name.endswith(".json"):
             d = json.load(open(os.path.join(LOGS, fs, name)))
-            label = "6 race G=%s" % d["G"]
-            if d.get("fault_injected") or name.startswith("s6f_fault"):
-                label = "6f fault G=%s%s" % (
-                    d["G"],
-                    " reordered"
-                    if d.get("reordered_writes") or "_reorder" in name
-                    else "",
-                )
+            label = {"s6_race": "6 race", "s6l_late_data": "6l late data"}.get(
+                name[: -len(".json")], "6r reordered writes"
+            )
             if "validated_reads" not in d:  # the race never ran (an open failed)
                 failed = {
                     i: o for i, o in d.get("opens", {}).items() if not o.get("ok")
@@ -148,12 +143,11 @@ def main(fs):
         rows.append(
             (
                 "7 partition",
-                "takeover after %.1f s (epoch %s), zombie fenced=%r, zombie loop %s, "
+                "open elsewhere after %.1f s (epoch %s), zombie loop %s, "
                 "zombie published %d, readers %s, new owner %s, wrong %d"
                 % (
-                    d["takeover_wait_after_cut_s"],
+                    d["takeover_open_after_cut_s"],
                     d["takeover"].get("epoch"),
-                    (d["zombie_status"] or {}).get("fenced"),
                     {
                         k: d["zombie_loop"].get(k)
                         for k in ("stored", "failed", "errors")

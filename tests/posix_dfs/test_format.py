@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""On-disk encoding, checksums and the startup mount checks."""
+"""On-disk encoding and checksums."""
 
 # Standard
 from dataclasses import replace
@@ -16,17 +16,10 @@ import torch
 from lmcache_l2_plugins.posix_dfs import format as fmt
 from lmcache_l2_plugins.posix_dfs.format import BLOCK, Entry
 
-ENTRY = Entry(
-    gen=3 << 32 | 9,
-    ns_gen=0,
-    length=12345,
-    fmt_fp=0xABCDEF,
-    crc=0x1234,
-    file=1,
-    off=8 * BLOCK,
-    alloc=5 * BLOCK,
-)
+SEG = (3, 0xABCDEF0123456789, 9)
+ENTRY = Entry(seg=SEG, off=8 * BLOCK, length=12345, fmt_fp=0xABCDEF, crc=0x1234)
 KH = fmt.key_hash("m@0@0@00")
+SB = fmt.Super(seq=5, epoch=3, nonce=77, log_name="log.3.000000000000004d.1")
 
 
 def test_crc_matches_zlib_including_seeds():
@@ -36,136 +29,140 @@ def test_crc_matches_zlib_including_seeds():
     assert fmt.crc32(data[100:], fmt.crc32(data[:100])) == zlib.crc32(data)
 
 
-def test_seed_binds_payload_to_gen_and_key():
-    seeds = {
-        fmt.payload_seed(1, KH),
-        fmt.payload_seed(2, KH),
-        fmt.payload_seed(1, fmt.key_hash("other")),
+def test_payload_crc_binds_bytes_to_segment_offset_and_key():
+    """The same bytes stored anywhere else, or under another key, never match."""
+    data = b"x" * 5000
+    crcs = {
+        fmt.payload_crc(data, SEG, BLOCK, KH),
+        fmt.payload_crc(data, (3, SEG[1], 10), BLOCK, KH),
+        fmt.payload_crc(data, (4, SEG[1], 9), BLOCK, KH),
+        fmt.payload_crc(data, (3, SEG[1] ^ 1, 9), BLOCK, KH),
+        fmt.payload_crc(data, SEG, 2 * BLOCK, KH),
+        fmt.payload_crc(data, SEG, BLOCK, fmt.key_hash("other")),
     }
-    assert len(seeds) == 3
+    assert len(crcs) == 6
 
 
 def test_header_roundtrip_and_every_field_is_checked():
     block = fmt.encode_header(KH, ENTRY)
     assert len(block) == BLOCK
-    assert fmt.header_matches(block, KH, ENTRY) is None
-    assert fmt.header_matches(block, fmt.key_hash("x"), ENTRY) == "generation"
-    for field in ("gen", "ns_gen", "length", "fmt_fp", "crc", "file", "off", "alloc"):
-        bump = BLOCK if field in ("off", "alloc") else 1
-        other = replace(ENTRY, **{field: getattr(ENTRY, field) + bump})
-        assert fmt.header_matches(block, KH, other) == "generation", field
+    assert fmt.header_matches(block, KH, ENTRY)
+    assert not fmt.header_matches(block, fmt.key_hash("x"), ENTRY)
+    others = [
+        replace(ENTRY, seg=(4, SEG[1], 9)),
+        replace(ENTRY, seg=(3, SEG[1] + 1, 9)),
+        replace(ENTRY, seg=(3, SEG[1], 10)),
+        replace(ENTRY, off=ENTRY.off + BLOCK),
+        replace(ENTRY, length=ENTRY.length + 1),
+        replace(ENTRY, fmt_fp=ENTRY.fmt_fp + 1),
+        replace(ENTRY, crc=ENTRY.crc + 1),
+    ]
+    for other in others:
+        assert not fmt.header_matches(block, KH, other), other
 
 
 def test_torn_or_foreign_header_is_rejected():
     block = bytearray(fmt.encode_header(KH, ENTRY))
     block[100] ^= 1
-    assert fmt.header_matches(block, KH, ENTRY) == "header"
-    assert fmt.header_matches(bytes(BLOCK), KH, ENTRY) == "header"
-    assert fmt.header_matches(fmt.seal(b"NOTMAGIC"), KH, ENTRY) == "header"
+    assert not fmt.header_matches(block, KH, ENTRY)
+    assert not fmt.header_matches(bytes(BLOCK), KH, ENTRY)
+    assert not fmt.header_matches(fmt.seal(b"NOTMAGIC"), KH, ENTRY)
 
 
-def test_unknown_version_or_extent_count_is_a_format_miss():
-    block = bytearray(fmt.encode_header(KH, ENTRY))
-    block[8] = fmt.FORMAT_VERSION + 1  # version u32 follows the magic
-    assert (
-        fmt.header_matches(fmt.seal(bytes(block[: BLOCK - 4])), KH, ENTRY) == "format"
-    )
+def test_entry_alloc_is_header_plus_padded_payload():
+    assert replace(ENTRY, length=1).alloc == 2 * BLOCK
+    assert replace(ENTRY, length=BLOCK).alloc == 2 * BLOCK
+    assert replace(ENTRY, length=BLOCK + 1).alloc == 3 * BLOCK
+
+
+def _parse_all(data, sb, first):
+    out = []
+    for i in range(len(data) // BLOCK):
+        got = fmt.parse_block(data[i * BLOCK : (i + 1) * BLOCK], sb, first + i)
+        assert got is not None
+        out += got
+    return out
 
 
 def test_log_blocks_roundtrip_and_stop_at_first_invalid_block():
     recs = [fmt.encode_put(KH, ENTRY, "m@0@0@%02x" % i) for i in range(200)]
-    recs.append(fmt.encode_del(ENTRY.gen, KH))
-    data = fmt.pack_blocks(recs, epoch=3, first_block=10)
-    n = len(data) // BLOCK
-    assert n > 1 and len(data) % BLOCK == 0
-    parsed = []
-    for i in range(n):
-        got = fmt.parse_block(data[i * BLOCK : (i + 1) * BLOCK], 3, 10 + i)
-        assert got is not None
-        parsed += got
-    assert parsed[0] == fmt.PutRecord(KH, ENTRY, "m@0@0@00")
-    assert parsed[-1] == fmt.DelRecord(KH, ENTRY.gen)
-    assert len(parsed) == 201
-    # Wrong position, wrong epoch, torn and zero blocks are all "end of log".
+    recs += [fmt.encode_drop(SEG), fmt.encode_del(KH)]
+    data = fmt.pack_blocks(recs, SB, first_block=10)
+    assert len(data) > BLOCK and len(data) % BLOCK == 0
+    parsed = _parse_all(data, SB, 10)
+    assert len(parsed) == 202
+    assert parsed[0] == (fmt.REC_PUT, KH, ENTRY, "m@0@0@00")
+    assert parsed[-2:] == [(fmt.REC_DROP, SEG), (fmt.REC_DEL, KH)]
     first = data[:BLOCK]
-    assert fmt.parse_block(first, 3, 11) is None
-    assert fmt.parse_block(first, 4, 10) is None
-    assert fmt.parse_block(bytes(BLOCK), 3, 10) is None
+    assert fmt.parse_block(first, SB, 10, keys=False)[0] == (fmt.REC_PUT, KH, ENTRY, "")
+    # Wrong position, epoch or nonce, torn and zero blocks are all "end of log".
+    assert fmt.parse_block(first, SB, 11) is None
+    assert fmt.parse_block(first, replace(SB, epoch=4), 10) is None
+    assert fmt.parse_block(first, replace(SB, nonce=78), 10) is None
+    assert fmt.parse_block(bytes(BLOCK), SB, 10) is None
+    assert fmt.parse_block(b"\xff" * BLOCK, SB, 10) is None
     torn = bytearray(first)
     torn[2000] ^= 0xFF
-    assert fmt.parse_block(torn, 3, 10) is None
+    assert fmt.parse_block(torn, SB, 10) is None
+
+
+def test_read_log_stops_at_the_first_invalid_block(tmp_path):
+    """A zero-filled (ftruncated) tail ends the log, also past many blocks."""
+    recs = [fmt.encode_put(KH, ENTRY, "k%d" % i) for i in range(300)]
+    data = fmt.pack_blocks(recs, SB, 0)
+    path = str(tmp_path / "log")
+    with open(path, "wb") as f:
+        f.write(data + bytes(8 * BLOCK))
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        got, nxt = fmt.read_log(fd, SB, 0)
+        assert len(got) == 300 and nxt == len(data) // BLOCK
+        assert fmt.read_log(fd, SB, nxt) == ([], nxt)
+    finally:
+        os.close(fd)
 
 
 def test_unknown_record_type_fails_closed():
-    data = fmt.pack_blocks([b"\x09" + bytes(20)], epoch=1, first_block=0)
+    data = fmt.pack_blocks([b"\x09" + bytes(20)], SB, first_block=0)
     with pytest.raises(ValueError):
-        fmt.parse_block(data, 1, 0)
+        fmt.parse_block(data, SB, 0)
 
 
-def test_unknown_skippable_record_is_skipped():
-    """A reader skips a skippable type it does not know and still applies the
-    PUT and DEL after it, in the same block and in the next one."""
-    skip = struct.pack("<BH", 0xA7, 5) + b"hello"
-    empty = struct.pack("<BH", 0xFF, 0)
-    put = fmt.encode_put(KH, ENTRY, "m@0@0@00")
-    recs = [skip, put, empty, fmt.encode_del(ENTRY.gen, KH)]
-    data = fmt.pack_blocks(recs, epoch=1, first_block=0)
-    assert fmt.parse_block(data, 1, 0) == [
-        fmt.PutRecord(KH, ENTRY, "m@0@0@00"),
-        fmt.DelRecord(KH, ENTRY.gen),
-    ]
-
-
-@pytest.mark.parametrize("kind", [0x04, 0x7F])
-def test_unknown_non_skippable_record_fails_closed(kind):
-    """Below 0x80 an unknown type is not skipped, even when it looks like a
-    skippable record with a valid length."""
-    rec = struct.pack("<BH", kind, 0)
-    data = fmt.pack_blocks([rec, fmt.encode_del(5, KH)], epoch=1, first_block=0)
+def test_record_overrunning_its_block_fails_closed():
+    """A valid block whose PUT claims a key longer than the block is malformed."""
+    put = fmt.encode_put(KH, ENTRY, "k")
+    bad = put[:-3] + struct.pack("<H", 5000) + b"k"  # key length, then the key
+    data = fmt.pack_blocks([bad, fmt.encode_del(KH)], SB, 0)
     with pytest.raises(ValueError):
-        fmt.parse_block(data, 1, 0)
+        fmt.parse_block(data, SB, 0)
 
 
-@pytest.mark.parametrize("follow", [[], [fmt.encode_del(5, KH)]])
-def test_skippable_record_overrunning_its_block_fails_closed(follow):
-    rec = struct.pack("<BH", 0xA7, 4000) + bytes(10)  # claims 4000, has 10
-    data = fmt.pack_blocks([rec, *follow], epoch=1, first_block=0)
+def test_longest_key_fits_one_block_and_longer_records_are_refused():
+    put = fmt.encode_put(KH, ENTRY, "k" * fmt.MAX_KEY_BYTES)
+    data = fmt.pack_blocks([put, put], SB, 0)
+    assert len(data) == 2 * BLOCK  # a record never spans blocks
+    assert _parse_all(data, SB, 0)[1][3] == "k" * fmt.MAX_KEY_BYTES
     with pytest.raises(ValueError):
-        fmt.parse_block(data, 1, 0)
-
-
-def test_snapshot_end_record_is_parsed():
-    """The snapshot-end record is skippable (an older reader ignores it) and
-    parses as ``SnapshotEnd`` between the records around it."""
-    recs = [fmt.encode_put(KH, ENTRY, "k"), fmt.encode_snapshot_end()]
-    recs.append(fmt.encode_del(ENTRY.gen, KH))
-    data = fmt.pack_blocks(recs, epoch=1, first_block=0)
-    assert fmt.encode_snapshot_end()[0] >= fmt.REC_SKIPPABLE
-    assert fmt.parse_block(data, 1, 0) == [
-        fmt.PutRecord(KH, ENTRY, "k"),
-        fmt.SnapshotEnd(),
-        fmt.DelRecord(KH, ENTRY.gen),
-    ]
-
-
-def test_reserved_slab_record_is_skipped():
-    slab = bytes([fmt.REC_SLAB, 0, 0, 0, 0, 0, 1])
-    data = fmt.pack_blocks([slab, fmt.encode_del(5, KH)], epoch=1, first_block=0)
-    assert fmt.parse_block(data, 1, 0) == [fmt.DelRecord(KH, 5)]
+        fmt.pack_blocks(
+            [fmt.encode_put(KH, ENTRY, "k" * (fmt.MAX_KEY_BYTES + 1))], SB, 0
+        )
 
 
 def test_super_newest_valid_copy_wins(tmp_path):
     path = str(tmp_path / "super")
     fd = os.open(path, os.O_RDWR | os.O_CREAT)
     try:
-        sb = fmt.Super(4096, 1 << 20, 2, 5, 77, 10, 0, 1000, False, "log.5.0")
-        fmt.write_super(fd, sb)
-        newer = fmt.Super(4096, 1 << 20, 2, 5, 77, 11, 1, 1000, False, "log.5.1")
+        assert fmt.read_super(fd) is None
+        older = replace(SB, seq=10)
+        fmt.write_super(fd, older)
+        newer = replace(SB, seq=11, log_name="log.3.000000000000004d.2")
         fmt.write_super(fd, newer)
         assert fmt.read_super(fd) == newer
         # Tear the newer copy: the older one, still complete, is used.
         os.pwrite(fd, b"\xff" * 64, (newer.seq % 2) * BLOCK + 100)
-        assert fmt.read_super(fd) == sb
+        assert fmt.read_super(fd) == older
+        os.pwrite(fd, b"\xff" * 64, (older.seq % 2) * BLOCK + 100)
+        assert fmt.read_super(fd) is None
     finally:
         os.close(fd)
 
@@ -192,8 +189,13 @@ def test_fmt_fingerprint_separates_layouts_of_equal_length():
     )
 
 
-def test_log_id_parses_only_log_names():
-    assert fmt.log_id("log.12.3") == (12, 3)
-    for bad in ("log.12", "log.a.3", "log.1.2.tmp", "super"):
-        with pytest.raises(fmt.PoolCorruptError):
-            fmt.log_id(bad)
+def test_file_names_roundtrip_through_their_patterns():
+    seg = fmt.seg_name(SEG)
+    m = fmt.SEG_NAME.fullmatch(seg)
+    assert m and (int(m[1]), int(m[2], 16), int(m[3])) == SEG
+    log = fmt.log_name(3, 77, 2)
+    m = fmt.LOG_NAME.fullmatch(log)
+    assert m and (int(m[1]), int(m[2], 16), int(m[3])) == (3, 77, 2)
+    for bad in ("log.12", "log.1.zz.2", log + ".tmp", "super", seg, "registry"):
+        assert not fmt.LOG_NAME.fullmatch(bad), bad
+    assert not fmt.SEG_NAME.fullmatch(log)

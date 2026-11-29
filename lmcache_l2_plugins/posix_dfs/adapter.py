@@ -4,8 +4,9 @@ LMCache L2 adapter plugin for one shared namespace on a POSIX distributed
 filesystem.
 
 Every LMCache MP server owns one pool under ``root`` and is its only writer
-(``pool.py``). Objects are validated on every load, so a race, torn write or
-zombie write becomes a miss, never wrong bytes (barring a 2^-32 CRC match).
+(``pool.py``): objects go into segment files that are never rewritten, and
+every load is validated (header and payload CRC), so a late, lost or foreign
+byte becomes a miss, never wrong KV (barring a 2^-32 CRC match).
 The design is in
 ``docs/design/posix_dfs/shared-l2.md``.
 """
@@ -19,7 +20,6 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 import logging
 import re
 import threading
-import time
 
 if TYPE_CHECKING:
     from lmcache.v1.distributed.internal_api import (
@@ -59,7 +59,6 @@ except ImportError:
 from lmcache_l2_plugins.posix_dfs import format as fmt
 from lmcache_l2_plugins.posix_dfs.peers import PeerSet, register_pool
 from lmcache_l2_plugins.posix_dfs.pool import OwnerPool
-from lmcache_l2_plugins.posix_dfs.segment import SegmentPeers, SegmentPool
 
 # One handler for the package; pool.py and peers.py log through children.
 init_logger("lmcache_l2_plugins.posix_dfs")
@@ -67,16 +66,17 @@ logger = logging.getLogger(__name__)
 
 _POOL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 _MIN_L1_ALIGN = 4096
+# How long close() waits for running tasks before it gives up on them.
+CLOSE_WAIT_S = 30.0
 
 
 def _hash(key: ObjectKey) -> bytes:
     return fmt.key_hash(encode_storage_key(key))
 
 
-def _layout(value: Any) -> str:
-    if value not in ("extent", "segment"):
-        raise ValueError("layout must be 'extent' or 'segment'")
-    return value
+def _order(e: fmt.Entry) -> tuple[int, int, int]:
+    """Listing order and cursor: segment epoch and number, then offset."""
+    return (e.seg[0], e.seg[2], e.off)
 
 
 def _positive(d: dict, name: str, default: Any, kind: type) -> Any:
@@ -96,27 +96,13 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
         root: str,
         pool_id: str,
         capacity_gb: float,
-        slab_mb: int = 1024,
-        nfiles: int = 8,
-        align_kb: int = 4,
-        grace_s: float = 5.0,
-        lease_s: float = 90.0,
         refresh_ms: int = 200,
         num_workers: int = 4,
-        layout: str = "extent",
-        segment_mb: int = 1024,
     ) -> None:
         super().__init__()
-        self.layout = layout
-        self.segment_mb = segment_mb
         self.root = root
         self.pool_id = pool_id
         self.capacity_gb = capacity_gb
-        self.slab_mb = slab_mb
-        self.nfiles = nfiles
-        self.align_kb = align_kb
-        self.grace_s = grace_s
-        self.lease_s = lease_s
         self.refresh_ms = refresh_ms
         self.num_workers = num_workers
 
@@ -138,25 +124,12 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
             )
         if "capacity_gb" not in d:
             raise ValueError("capacity_gb is required")
-        align_kb = _positive(d, "align_kb", 4, int)
-        slab_mb = _positive(d, "slab_mb", 1024, int)
-        if align_kb % 4 or (slab_mb << 10) % align_kb:
-            raise ValueError(
-                "align_kb must be a multiple of 4 that divides slab_mb x 1024"
-            )
         return cls(
             root=root,
             pool_id=pool_id,
             capacity_gb=_positive(d, "capacity_gb", None, float),
-            slab_mb=slab_mb,
-            nfiles=_positive(d, "nfiles", 8, int),
-            align_kb=align_kb,
-            grace_s=_positive(d, "grace_s", 5.0, float),
-            lease_s=_positive(d, "lease_s", 90.0, float),
             refresh_ms=_positive(d, "refresh_ms", 200, int),
             num_workers=_positive(d, "num_workers", 4, int),
-            layout=_layout(d.get("layout", "extent")),
-            segment_mb=_positive(d, "segment_mb", 1024, int),
         )
 
     @classmethod
@@ -168,13 +141,8 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
             "(required)\n"
             "- pool_id (str): this server's pool name, unique in the "
             "namespace (required)\n"
-            "- capacity_gb (float): pool capacity in GiB (required)\n"
-            "- slab_mb (int): slab size in MiB (default 1024)\n"
-            "- nfiles (int): data files per pool (default 8)\n"
-            "- align_kb (int): extent alignment in KiB, a multiple of 4 that "
-            "divides slab_mb x 1024; fixed when the pool is created (default 4)\n"
-            "- grace_s (float): reuse quarantine in seconds (default 5)\n"
-            "- lease_s (float): owner lease in seconds (default 90)\n"
+            "- capacity_gb (float): pool capacity in GiB; the oldest segments "
+            "are dropped beyond 90 %% of it (required)\n"
             "- refresh_ms (int): peer refresh period (default 200)\n"
             "- num_workers (int): I/O threads for this pool, and as many "
             "again for loads from other pools (default 4)\n"
@@ -210,26 +178,12 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 corrupt, or the mount cannot fence a writer).
             OSError: The filesystem refused O_DIRECT or an I/O failed.
         """
-        segment = config.layout == "segment"
-        if segment:
-            self._pool = SegmentPool(
-                config.root,
-                config.pool_id,
-                capacity_bytes=int(config.capacity_gb * (1 << 30)),
-                segment_bytes=config.segment_mb << 20,
-                streams=config.num_workers,
-            )
-        else:
-            self._pool = OwnerPool(
-                config.root,
-                config.pool_id,
-                capacity_bytes=int(config.capacity_gb * (1 << 30)),
-                slab_bytes=config.slab_mb << 20,
-                nfiles=config.nfiles,
-                align_bytes=config.align_kb << 10,
-                grace_s=config.grace_s,
-                lease_s=config.lease_s,
-            )
+        self._pool = OwnerPool(
+            config.root,
+            config.pool_id,
+            capacity_bytes=int(config.capacity_gb * (1 << 30)),
+            streams=config.num_workers,
+        )
         if l1_memory_desc is not None and l1_memory_desc.align_bytes < _MIN_L1_ALIGN:
             self._pool.close()
             raise ValueError(
@@ -238,29 +192,23 @@ class PosixDfsL2Adapter(L2AdapterInterface):
             )
         try:
             register_pool(config.root, config.pool_id)
-            self._peers = (SegmentPeers if segment else PeerSet)(
+            self._peers = PeerSet(
                 config.root,
                 config.pool_id,
                 config.refresh_ms / 1000,
                 max_reads=config.num_workers,
-                on_violation=self._pool.fence,
             )
         except BaseException:
             self._pool.close()
             raise
-        # A segment pool evicts by itself (whole segments), so LMCache's
-        # controller gets no capacity to drive.
-        super().__init__(max_capacity_bytes=0 if segment else self._pool.capacity_bytes)
-        if segment:
-            self._pool.on_dropped = lambda skeys, sizes: self._notify_keys_deleted(
-                [decode_storage_key(s) for s in skeys], sizes
-            )
-        # Recovered objects are announced once both the identity is set and,
-        # after an unclean takeover's wait, the pool has replayed its log.
+        # The pool evicts by itself (whole segments), so LMCache's eviction
+        # controller is given no capacity to drive; it learns of drops here.
+        super().__init__(max_capacity_bytes=0)
+        self._pool.on_dropped = lambda skeys, sizes: self._notify_keys_deleted(
+            [decode_storage_key(s) for s in skeys], sizes
+        )
         self._announce_lock = threading.Lock()
-        self._identity_set = False
-        self._announced = False
-        self._pool.on_recovered = self._announce_recovered
+        self._announced = False  # recovered objects, once the identity is set
         self._tags = MemoryTags(MemorySegment.STORAGE, MemoryResidency.LOCAL)
         self._store_efd = create_event_notifier()
         self._lookup_efd = create_event_notifier()
@@ -317,7 +265,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         """Store objects; the task fails unless every new object is published.
 
         Keys already in the pool are skipped and count as stored. An object
-        larger than a quarter slab fails the whole task.
+        larger than the pool's ``max_object_bytes`` fails the whole task.
         """
         return self._submit(self._workers, self._run_store, keys, objects)
 
@@ -334,11 +282,11 @@ class PosixDfsL2Adapter(L2AdapterInterface):
     def submit_lookup_and_lock_task(
         self, keys: list[ObjectKey], group_layout_descs: dict[int, MemoryLayoutDesc]
     ) -> L2TaskId:
-        """Look keys up; an own hit is pinned against deletion until unlock.
+        """Look keys up; an own hit is pinned (kept if its segment drops) until unlock.
 
         Lookups touch memory only, so they run inline: a store stuck on a
-        hung mount cannot delay them. A key found only in a fresh peer pool
-        is a hint: nothing is pinned, and the load validates it again.
+        hung mount cannot delay them. A key found only in a peer pool is a
+        hint: nothing is pinned, and the load validates it.
         """
         tid = self._new_task_id()
         self._run_lookup(tid, keys)
@@ -355,10 +303,8 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         Pins are counted per key, not per request. The prefetch controller
         unlocks every key it planned, including peer hits that were never
         pinned; if this server stored the same key meanwhile, that unlock
-        drops another request's pin. Bytes stay safe (own reads have the
-        same G - delta check as peer reads); only the delete protection of
-        the pin is advisory. Exact tracking needs request ids, which the
-        interface does not carry.
+        drops another request's pin. Bytes stay safe (every read is
+        validated); only the keep-on-drop of the pin is advisory.
         """
         for key in keys:
             self._pool.unpin(_hash(key))
@@ -372,9 +318,9 @@ class PosixDfsL2Adapter(L2AdapterInterface):
     ) -> L2TaskId:
         """Load into ``objects``; a key loads only if it validates exactly.
 
-        Own keys are read from this pool; others from a fresh peer that
-        lists them. An own key that fails validation is a miss (and is
-        deleted); there is no fallback to another copy. A task with any key
+        Own keys are read from this pool; others from a peer that lists
+        them. An own key that fails validation is a miss (and is deleted);
+        there is no fallback to another copy. A task with any key
         not in this pool runs on the threads for other pools.
         """
         own = all(self._pool.lookup(_hash(k)) is not None for k in keys)
@@ -397,17 +343,20 @@ class PosixDfsL2Adapter(L2AdapterInterface):
     def set_backend_identity(self, name: str, shared: bool = False) -> None:
         """Record the identity, set the tags, then account recovered objects.
 
-        Recovered objects are counted and announced once, so their events
-        carry the backend identity: here, or after an unclean takeover's wait
-        if that ends later. Listeners registered later get a replay in
-        ``register_listener``.
+        Recovered objects are counted and announced once, here, so their
+        events carry the backend identity. Listeners registered later get a
+        replay in ``register_listener``.
         """
         super().set_backend_identity(name, shared)
         residency = MemoryResidency.REMOTE if shared else MemoryResidency.LOCAL
         self._tags = MemoryTags(MemorySegment.STORAGE, residency)
         with self._announce_lock:
-            self._identity_set = True
-        self._announce_recovered()
+            if self._announced:
+                return
+            self._announced = True
+            keys, sizes = self._live_keys()
+        if keys:
+            self._notify_keys_stored(keys, sizes)
 
     def register_listener(self, listener: L2AdapterListener) -> None:
         """Register ``listener`` and replay the live objects to it, oldest first."""
@@ -421,7 +370,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
     # ------------------------------------------------------------------
 
     def delete(self, keys: list[ObjectKey]) -> None:
-        """Delete own objects; pinned keys and other pools' keys are skipped."""
+        """Delete own objects (space returns when their segment drops)."""
         by_hash = {_hash(k): k for k in keys}
         gone = self._pool.delete(list(by_hash))
         if gone:
@@ -435,7 +384,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         page_size: int = 500,
         cursor: Optional[str] = None,
     ) -> KeyListPage:
-        """List own objects in store order.
+        """List own objects, oldest segment first.
 
         Args:
             model_name: Restrict to keys of this model.
@@ -448,23 +397,26 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         if page_size <= 0:
             raise ValueError("page_size must be positive (got %d)" % page_size)
         try:
-            after = int(cursor) if cursor is not None else -1
+            after = tuple(int(x) for x in cursor.split(".")) if cursor else ()
         except ValueError:
             raise ValueError("malformed cursor %r" % cursor) from None
         entries: list[KeyEntry] = []
         last = None
-        for _, skey, e in self._pool.live():
-            if e.gen <= after:
+        for _, skey, e in sorted(self._pool.live(), key=lambda x: _order(x[2])):
+            if _order(e) <= after:
                 continue
             key = decode_storage_key(skey)
             if model_name is not None and key.model_name != model_name:
                 continue
             if len(entries) == page_size:
-                return KeyListPage(entries=tuple(entries), next_page_token=str(last))
+                return KeyListPage(
+                    entries=tuple(entries),
+                    next_page_token=".".join(map(str, last)),
+                )
             entries.append(
                 KeyEntry(key=key.to_encoded_object_key(), size_bytes=e.alloc)
             )
-            last = e.gen
+            last = _order(e)
         return KeyListPage(entries=tuple(entries), next_page_token=None)
 
     # ------------------------------------------------------------------
@@ -477,27 +429,20 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         with self._lock:
             misses = dict(self._misses)
         return {
-            "is_healthy": status["fenced"] is None
-            and not status["recovering"]
-            and not self._closed
-            and status["heartbeat_age_s"] < self._pool.lease_s / 2,
+            "is_healthy": status["fenced"] is None and not self._closed,
             "type": "posix_dfs",
             **status,
             "misses": misses,
         }
 
     def close(self) -> None:
-        """Cancel queued tasks, close the pool (clean close), release fds.
+        """Cancel queued tasks, close the pool, release fds.
 
-        Running tasks get ``lease_s / 2`` to finish. Close then goes on
-        either way, so a store or load stuck on a hung file cannot block it.
-        If the mount is already hung when close starts, close with the
-        pool's heartbeat join takes at most about ``lease_s``, plus up to
-        about ``3 x refresh_ms`` for the peers. A hang that begins during
-        close is not bounded: the clean-close path can block in
-        ``fdatasync`` or a ``super`` read or write, ``os.close`` can block on
-        FUSE, and closing the peers can wait for a refresh thread that looked
-        idle.
+        Running tasks get ``CLOSE_WAIT_S`` to finish. Close then goes on
+        either way, so a store or load stuck on a hung file cannot block it,
+        plus up to about ``3 x refresh_ms`` for the peers. A hang that begins
+        during close is not bounded: ``os.close`` can block on FUSE, and
+        closing the peers can wait for a refresh thread that looked idle.
 
         The first call does the cleanup; a concurrent call waits for it. A
         later call does not redo the cleanup: it raises again while a task
@@ -521,11 +466,9 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 self._peer_workers.shutdown(wait=False, cancel_futures=True)
                 with self._lock:  # after shutdown: no task can be added any more
                     running = list(self._tasks)
-                deadline = time.monotonic() + self._pool.lease_s / 2
-                self._stuck = wait(running, timeout=self._pool.lease_s / 2).not_done
+                self._stuck = wait(running, timeout=CLOSE_WAIT_S).not_done
                 self._peers.close()
-                # The stores were part of that wait: the pool drains only the rest.
-                self._pool.close(drain_s=max(0.0, deadline - time.monotonic()))
+                self._pool.close()
                 self._store_efd.close()
                 self._lookup_efd.close()
                 self._load_efd.close()
@@ -560,16 +503,6 @@ class PosixDfsL2Adapter(L2AdapterInterface):
     def _task_done(self, fut: Future) -> None:
         with self._lock:
             self._tasks.discard(fut)
-
-    def _announce_recovered(self) -> None:
-        """Announce the recovered objects once, when identity and index exist."""
-        with self._announce_lock:
-            if self._announced or not self._identity_set or self._pool.recovering:
-                return
-            self._announced = True
-            keys, sizes = self._live_keys()
-        if keys:
-            self._notify_keys_stored(keys, sizes)
 
     def _live_keys(self) -> tuple[list[ObjectKey], list[int]]:
         live = self._pool.live()
@@ -631,12 +564,11 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         try:
             for i, (key, obj) in enumerate(zip(keys, objects, strict=True)):
                 khash = _hash(key)
-                t0 = self._pool.clock.monotonic()
                 e = self._pool.lookup(khash)
                 dst = memoryview(obj.byte_array).cast("B")
                 fp = fmt.fmt_fingerprint(obj.metadata)
                 if e is not None:
-                    reason = self._pool.read(khash, e, dst, fp, t0)
+                    reason = self._pool.read(khash, e, dst, fp)
                     if reason is None:
                         loaded.append(key)
                 else:

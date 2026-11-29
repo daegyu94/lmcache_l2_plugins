@@ -28,10 +28,9 @@ import numpy as np
 
 # First Party
 from lmcache_l2_plugins.posix_dfs import format as fmt
+from lmcache_l2_plugins.posix_dfs import pool as pool_mod
 from lmcache_l2_plugins.posix_dfs.peers import PeerSet, register_pool
-from lmcache_l2_plugins.posix_dfs import segment as seg_mod
-from lmcache_l2_plugins.posix_dfs.pool import Clock, OwnerPool
-from lmcache_l2_plugins.posix_dfs.segment import SegmentPeers, SegmentPool
+from lmcache_l2_plugins.posix_dfs.pool import OwnerPool
 
 FP = 7
 PAGE = 4096
@@ -46,17 +45,6 @@ def content(name: str, n: int) -> bytes:
     return np.random.default_rng(seed).bytes(n)
 
 
-class FrozenBoottime(Clock):
-    """Fault injection: BOOTTIME never moves, so the reader's freshness check
-    (I3) never refuses; only header and CRC validation (I1) remain."""
-
-    def __init__(self) -> None:
-        self.t = time.clock_gettime(time.CLOCK_BOOTTIME)
-
-    def boottime(self) -> float:
-        return self.t
-
-
 def reorder_data_writes() -> None:
     """Fault injection: write data-file I/O one 4 KiB block at a time, last
     block first, so a header lands after its payload (as on a client that
@@ -65,7 +53,7 @@ def reorder_data_writes() -> None:
 
     def write(fd, bufs, offset, total):
         path = os.readlink("/proc/self/fd/%d" % fd)
-        if "/data." not in path and "/seg." not in path:
+        if "/seg." not in path:
             return real(fd, bufs, offset, total)
         blocks, off = [], offset
         for b in bufs:
@@ -79,13 +67,13 @@ def reorder_data_writes() -> None:
 
 
 def late_segment_data(delay_s: float = 0.05) -> None:
-    """Fault injection (segment layout): a write returns after its header block;
+    """Fault injection: a write returns after its header block;
     the payload lands ``delay_s`` later, so the PUT is published first (as on a
     client that buffers O_DIRECT writes)."""
 
     def write(fd, khash, e, src):
         hdr = fmt.aligned_buffer(PAGE)
-        hdr[:] = seg_mod.encode_header(khash, e)
+        hdr[:] = fmt.encode_header(khash, e)
         fmt.pwrite_full(fd, [hdr], e.off, PAGE)
         data = bytes(src)
 
@@ -97,7 +85,7 @@ def late_segment_data(delay_s: float = 0.05) -> None:
 
         threading.Thread(target=later, daemon=True).start()
 
-    seg_mod._write_object = write  # noqa: SLF001
+    pool_mod.write_object = write
 
 
 class Buf:
@@ -134,19 +122,13 @@ class Node:
         root,
         pool_id,
         capacity_mb=64,
-        slab_mb=16,
-        nfiles=2,
-        grace_s=2.0,
-        lease_s=30.0,
         refresh_ms=100,
         own=True,
         peers=True,
         retry_s=0.0,
-        heartbeat=True,
         manual_tick=False,
-        freeze_boottime=False,
         reorder_writes=False,
-        layout="extent",
+        streams=1,
         late_data=False,
     ):
         os.makedirs(root, exist_ok=True)
@@ -158,24 +140,9 @@ class Node:
         busy = 0
         while True:
             try:
-                if own and layout == "segment":
-                    self.pool = SegmentPool(
-                        root,
-                        pool_id,
-                        capacity_bytes=capacity_mb << 20,
-                        segment_bytes=slab_mb << 20,
-                    )
-                elif own:
+                if own:
                     self.pool = OwnerPool(
-                        root,
-                        pool_id,
-                        capacity_bytes=capacity_mb << 20,
-                        slab_bytes=slab_mb << 20,
-                        nfiles=nfiles,
-                        align_bytes=4096,
-                        grace_s=grace_s,
-                        lease_s=lease_s,
-                        heartbeat=heartbeat,
+                        root, pool_id, capacity_bytes=capacity_mb << 20, streams=streams
                     )
                 break
             except Exception as err:  # noqa: BLE001 - reported to the driver
@@ -192,12 +159,8 @@ class Node:
         if own:
             register_pool(root, pool_id)
         if peers:
-            self.peers = (SegmentPeers if layout == "segment" else PeerSet)(
-                root,
-                pool_id,
-                refresh_ms / 1000,
-                clock=FrozenBoottime() if freeze_boottime else None,
-                start=not manual_tick,
+            self.peers = PeerSet(
+                root, pool_id, refresh_ms / 1000, start=not manual_tick
             )
         self.pool_id = pool_id
         out = {"ok": True, "busy": busy, "waited_s": time.time() - t0}
@@ -327,7 +290,7 @@ class Node:
         src = "own"
         e = self.pool.lookup(khash) if self.pool else None
         if e is not None:
-            reason = self.pool.read(khash, e, b.view, FP, self.pool.clock.monotonic())
+            reason = self.pool.read(khash, e, b.view, FP)
         else:
             src = "peer"
             reason = self.peers.read(khash, b.view, FP)
@@ -588,10 +551,6 @@ class Node:
 
     def pid(self):
         return {"pid": os.getpid()}
-
-    def hb(self):
-        self.pool.heartbeat()
-        return {"ok": True}
 
     def tick(self, n=1):
         for _ in range(n):

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Crash recovery: kill -9 mid-store, every ordering step, power loss (I4, I7, I8)."""
+"""Crash recovery: kill -9 mid-store, every ordering step, power loss."""
 
 # Standard
 import os
@@ -10,35 +10,34 @@ import sys
 # Third Party
 from posix_dfs_helpers import (
     HERE,
-    FakeClock,
+    QUARTER,
     crash_child,
     item,
+    key_index,
     make_pool,
+    pool_files,
     power_loss,
     power_loss_child,
     read_back,
     read_journal,
+    read_super_of,
     size_of,
 )
 import pytest
 
 
-def _partition_ok(pool) -> None:
-    ex = pool.extents()
-    spans = sorted(s for state in ex.values() for s in state)
-    for (f1, o1, n1), (f2, o2, _) in zip(spans, spans[1:], strict=False):
-        assert f1 != f2 or o1 + n1 <= o2
-    assert sum(n for _, _, n in spans) == pool.capacity_bytes
+def _named_files_only(root, pool):
+    """Right after a start: one log (the super's) and only the segments the
+    replayed log names."""
+    assert pool_files(root, kind="log.") == [read_super_of(root).log_name]
+    assert len(pool_files(root, kind="seg.")) == pool.status()["segments"]
 
 
 CHILD = """
 import os, sys
 sys.path.insert(0, %r)
-from posix_dfs_helpers import FakeClock, item, make_pool
-clock = FakeClock()
-pool = make_pool(%r, clock, capacity_bytes=32 << 20)
-clock.advance(2)  # past the takeover quarantine (G = 1 s)
-pool.heartbeat()
+from posix_dfs_helpers import item, make_pool
+pool = make_pool(%r, capacity_bytes=32 << 20)
 i = 0
 while True:
     if pool.store([item(i, 1000 + (i * 7919) %% 200_000)])[1]:
@@ -50,8 +49,8 @@ while True:
 """
 
 
-def test_kill_9_mid_store_recovers_a_prefix(root, clock):
-    """I8: every acknowledged store survives, every acknowledged delete stays
+def test_kill_9_mid_store_recovers_a_prefix(root):
+    """Every acknowledged store survives, every acknowledged delete stays
     deleted, and everything recovered loads byte-exact."""
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
     proc = subprocess.Popen(
@@ -72,25 +71,17 @@ def test_kill_9_mid_store_recovers_a_prefix(root, clock):
     for line in proc.stdout:  # acknowledged before the kill landed
         op, i = line.split()
         (acked_put if op == "put" else acked_del).add(int(i))
-    pool = make_pool(root, clock, capacity_bytes=32 << 20)
-    recovered = {k for k, _, _ in pool.live()}
+    pool = make_pool(root, capacity_bytes=32 << 20)
+    recovered = {key_index(s) for _, s, _ in pool.live()}
     # A delete issued just before the kill may be durable but unacknowledged.
-    tried_del = {j - 3 for j in range(max(acked_put) + 2) if j % 5 == 4}
-    must = {item(i, 1)[0] for i in acked_put - tried_del}
-    may = {item(i, 1)[0] for i in range(max(acked_put) + 2)} - {
-        item(i, 1)[0] for i in acked_del
-    }
-    names = {item(i, 1)[0]: i for i in range(max(acked_put) + 50)}
-    assert must <= recovered, sorted(names.get(k) for k in must - recovered)
-    assert recovered <= may, (
-        sorted(names.get(k) for k in recovered - may),
-        sorted(acked_del),
-    )
-    for i in range(max(acked_put) + 2):
+    top = max(acked_put) + 2
+    tried_del = {j - 3 for j in range(top) if j % 5 == 4}
+    assert acked_put - tried_del <= recovered, sorted(acked_put - recovered)
+    assert recovered <= set(range(top)) - acked_del
+    for i in recovered:
         it = item(i, 1000 + (i * 7919) % 200_000)
-        if it[0] in recovered:
-            assert read_back(pool, it) == (None, bytes(it[2]))
-    _partition_ok(pool)
+        assert read_back(pool, it) == (None, bytes(it[2]))
+    _named_files_only(root, pool)
     pool.close()
 
 
@@ -99,22 +90,17 @@ def test_kill_9_mid_store_recovers_a_prefix(root, clock):
     [
         ("store.after_data", "store", False),
         ("store.after_put", "store", True),
-        ("rotate.created", "rotate", True),
         ("rotate.log_written", "rotate", True),
-        ("rotate.super_switched", "rotate", True),
-        ("start.epoch_written", "restart", True),
-        ("rotate.created", "restart", True),
         ("rotate.log_written", "restart", True),
-        ("rotate.super_switched", "restart", True),
     ],
 )
-def test_crash_at_each_ordering_step(root, clock, point, action, b_survives):
-    """I4, I8: a crash at any step leaves the old or the new state, never a mix."""
+def test_crash_at_each_ordering_step(root, point, action, b_survives):
+    """A crash at any step leaves the old or the new state, never a mix; the
+    next start removes the files the crash left behind."""
     crash_child(
         root,
         """
-        clock = FakeClock()
-        pool = make_pool(root, clock)
+        pool = make_pool(root)
         pool.store([item(1, 9000)])
         if %(action)r != "store":
             pool.store([item(2, 7000)])
@@ -124,59 +110,81 @@ def test_crash_at_each_ordering_step(root, clock, point, action, b_survives):
         if %(action)r == "restart":
             pool.close()
             pool_mod.fault_hook = die
-            make_pool(root, clock)
+            make_pool(root)
         pool_mod.fault_hook = die
         if %(action)r == "store":
             pool.store([item(2, 7000)])
         else:
-            pool.rotate()
+            pool_mod.LOG_MIN_BLOCKS = 1  # the next appends rotate the log
+            for i in range(10, 20):
+                pool.store([item(i, 100)])
         """
         % {"point": point, "action": action},
     )
-    pool = make_pool(root, clock)
+    pool = make_pool(root)
     a, b = item(1, 9000), item(2, 7000)
     assert read_back(pool, a) == (None, bytes(a[2]))
-    assert (read_back(pool, b)[0] is None) is b_survives
-    _partition_ok(pool)
-    # Orphan logs of the crashed incarnation go away G after the new super.
-    clock.advance(pool.grace_s + 0.01)
-    pool.heartbeat()
-    logs = [n for n in os.listdir(pool.dir) if n.startswith("log.")]
-    assert logs == [pool.status()["log_name"]]
+    if b_survives:
+        assert read_back(pool, b) == (None, bytes(b[2]))
+    else:
+        assert read_back(pool, b)[0] == "absent"
+    _named_files_only(root, pool)
     pool.close()
 
 
-def test_put_whose_data_never_landed_is_dropped_on_first_load(root, clock):
-    """I1, I4: data is not synced before its PUT, so a crash can leave a PUT
-    over an extent that still holds an older object; the recovered entry is a
-    miss and is dropped on its first load, and its neighbours still load."""
-    out = crash_child(
+def test_crash_after_a_drop_record_finishes_the_drop_at_start(root):
+    """The DROP is durable but the segment was not unlinked: the next start
+    unlinks it, its objects stay gone, the copied object and the rest load."""
+    crash_child(
         root,
         """
-        clock = FakeClock()
-        pool = make_pool(root, clock)
-        pool.store([item(1, 9000), item(3, 5000)])
-        pool.delete([item(1, 1)[0]])
-        clock.advance(pool.grace_s + 0.01)
-        pool.heartbeat()  # item 1's extent is free again
+        pool = make_pool(root)
+        for i in range(8):
+            pool.store([item(i, QUARTER)])
+        read_back(pool, item(1, QUARTER))  # a hit: copied forward
+        def die(p):
+            if p == "drop.after_record":
+                os._exit(9)
+        pool_mod.fault_hook = die
+        pool.store([item(8, QUARTER)])
+        """,
+    )
+    assert len(pool_files(root, kind="seg.")) == 3  # the dropped one is still there
+    pool = make_pool(root)
+    assert {key_index(s) for _, s, _ in pool.live()} == {1, *range(4, 9)}
+    for i in (1, *range(4, 9)):
+        assert read_back(pool, item(i, QUARTER)) == (None, bytes(item(i, QUARTER)[2]))
+    assert len(pool_files(root, kind="seg.")) == 2
+    _named_files_only(root, pool)
+    pool.close()
+
+
+def test_put_whose_data_never_landed_is_dropped_on_first_load(root):
+    """Data is not synced before its PUT, so a crash can leave a PUT over a
+    range that holds zeros; the recovered entry is a miss and is deleted on
+    its first load, and its neighbours still load."""
+    crash_child(
+        root,
+        """
+        pool = make_pool(root)
+        pool.store([item(3, 5000)])
         real = fmt.pwrite_full
         def drop_data(fd, bufs, off, n):
-            if "/data." not in os.readlink("/proc/self/fd/%d" % fd):
+            if "/seg." not in os.readlink("/proc/self/fd/%d" % fd):
                 real(fd, bufs, off, n)
         fmt.pwrite_full = drop_data  # the writeback never happens
         assert pool.store([item(2, 9000)])[1]
-        print(pool.lookup(item(1, 1)[0]) is None, flush=True)
         """,
     )
-    assert out.split() == ["True"]
-    pool = make_pool(root, clock)
+    pool = make_pool(root)
     b, c = item(2, 9000), item(3, 5000)
     assert pool.lookup(b[0]) is not None  # the PUT survived
-    reason, got = read_back(pool, b)
-    assert reason == "generation" and got != bytes(b[2])  # item 1's old bytes
-    assert pool.lookup(b[0]) is None  # dropped on the first load
+    assert read_back(pool, b)[0] == "header"
+    assert pool.lookup(b[0]) is None  # deleted on the first load
     assert read_back(pool, c) == (None, bytes(c[2]))
-    _partition_ok(pool)
+    pool.close()
+    pool = make_pool(root)
+    assert pool.lookup(b[0]) is None
     pool.close()
 
 
@@ -190,20 +198,20 @@ def test_put_whose_data_never_landed_is_dropped_on_first_load(root, clock):
     [
         ("store.after_data", 50),
         ("store.after_put", 50),
-        ("rotate.log_written", 2),
-        ("rotate.super_switched", 2),
+        ("rotate.log_written", 12),
+        ("drop.after_record", 2),
         ("never", 0),  # the child runs to the end and exits without close
     ],
 )
 def test_power_loss_may_lose_but_never_returns_wrong_bytes(root, tmp_path, point, nth):
-    """I1, I4, I8: kill -9 at each ordering step, then drop any subset of the
-    unsynced writes (sector granular, any order). Every load that succeeds
-    returns exactly the bytes stored for its key, also after the recovered
-    pool reuses space; with nothing dropped, every acknowledged store is
-    recovered and loads."""
+    """kill -9 at each ordering step, then drop any subset of the unsynced
+    writes (sector granular, any order). Every load that succeeds returns
+    exactly the bytes stored for its key, also after the recovered pool
+    stores and drops more; with nothing dropped, every key the pool had
+    published is recovered and loads."""
     journal = str(tmp_path / "journal")
     nops = 80
-    acked, deleted = power_loss_child(root, journal, point, nth, nops)
+    acked, live = power_loss_child(root, journal, point, nth, nops)
     assert len(acked) > 20
     records = read_journal(journal)
     lost_total = 0
@@ -211,8 +219,7 @@ def test_power_loss_may_lose_but_never_returns_wrong_bytes(root, tmp_path, point
         for seed in range(3 if p_lose else 1):
             dst = str(tmp_path / ("pl_%g_%d" % (p_lose, seed)))
             power_loss(records, root, dst, p_lose, seed)
-            clock = FakeClock()
-            pool = make_pool(dst, clock, capacity_bytes=4 << 20)
+            pool = make_pool(dst)
             ok, missed = set(), set()
             for i in range(nops):
                 reason, got = read_back(pool, item(i, size_of(i)))
@@ -221,23 +228,18 @@ def test_power_loss_may_lose_but_never_returns_wrong_bytes(root, tmp_path, point
                     ok.add(i)
                 elif reason != "absent":
                     missed.add(i)
-            if p_lose == 0.0:  # a plain kill -9 loses nothing that returned
-                assert acked - deleted <= ok
+            if p_lose == 0.0:  # a plain kill -9 loses nothing published
+                assert live <= ok, sorted(live - ok)
                 assert missed == set()
-            lost_total += len((acked - deleted) - ok)
-            # Reuse the recovered space (quarantine over), then reread all.
-            clock.advance(pool.grace_s + 0.1)
-            pool.heartbeat()
-            for i in range(nops, nops + 40):
+            lost_total += len(live - ok)
+            for i in range(nops, nops + 40):  # drops more segments
                 pool.store([item(i, size_of(i))])
                 if i % 2:
                     pool.delete([item(i - 1, 1)[0]])
-                clock.advance(0.5)
-                pool.heartbeat()
+            assert pool.status()["dropped_segments"] > 0
             for i in range(nops + 40):
                 reason, got = read_back(pool, item(i, size_of(i)))
                 if reason is None:
                     assert got == bytes(item(i, size_of(i))[2]), (p_lose, i)
-            _partition_ok(pool)
             pool.close()
     assert lost_total > 0  # the simulation did drop published objects

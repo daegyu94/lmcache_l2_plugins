@@ -99,22 +99,9 @@ def root(node: int, ns: str) -> str:
 
 
 def pool_args(**kw) -> dict:
-    a = dict(
-        capacity_mb=128,
-        slab_mb=16,
-        nfiles=2,
-        grace_s=2.0,
-        lease_s=ARGS.lease,
-        refresh_ms=100,
-        layout=ARGS.layout,
-    )
+    a = dict(capacity_mb=128, refresh_ms=100)
     a.update(kw)
     return a
-
-
-def takeover_wait_s() -> float:
-    """The wait an unclean takeover holds before it replays: lease/2 + 0.1 G + 1 s."""
-    return ARGS.lease / 2 * 1.001 + 0.1 * pool_args()["grace_s"] + 1.0
 
 
 def pct(xs, p):
@@ -209,12 +196,11 @@ def dump_threads(pid: int, path: str) -> None:
 
 
 # Miss reasons of a validated read, reported next to the validated-read count.
-# "freshness" is the plugin's "stale" (I3); the others are validation (I1).
-REJECTS = ("crc", "header", "generation", "short", "freshness")
+REJECTS = ("crc", "header", "short", "errno")
 
 
 def rejects(tot: dict) -> dict:
-    return {r: tot.get("stale" if r == "freshness" else r, 0) for r in REJECTS}
+    return {r: tot.get(r, 0) for r in REJECTS}
 
 
 def wrong(counts: dict) -> int:
@@ -513,19 +499,11 @@ def scen_3() -> dict:
     res = t.call("open", root=root(4, r.ns), pool_id="n3", retry_s=150, **pool_args())
     r.ev("takeover_open", res=res, since_kill_s=round(time.time() - t_kill, 2))
     t_open = time.time()
-    # Unclean takeover: the new owner waits about lease/2 + 0.1 G + 1 s before
-    # it replays; meanwhile its own reads of the published keys must miss.
-    # kill -9 never writes clean_close, so super implies the unclean wait;
-    # a takeover not recovering here skipped it.
-    recovering_at_open = bool(t.call("status").get("recovering"))
+    # No takeover wait: segments are never reused, so the new owner replays
+    # at once; its reads of the published keys must hit right after the open.
     during = t.call("read", names=names, sizes=sizes)["counts"]
-    expect_wait = takeover_wait_s()
-    while t.call("status").get("recovering") and time.time() - t_open < 3 * expect_wait:
-        time.sleep(0.2)
     waited = round(time.time() - t_open, 2)
-    r.ev(
-        "takeover_wait", waited_s=waited, expect_s=round(expect_wait, 2), during=during
-    )
+    r.ev("takeover_reads", after_open_s=waited, during=during)
     t_open = time.time()
     # Readers resync onto the new log name
     t0 = time.time()
@@ -546,7 +524,7 @@ def scen_3() -> dict:
     # First successful store after the wait (free space held G after it)
     t0 = time.time()
     first = None
-    while time.time() - t0 < ARGS.lease + 30:
+    while time.time() - t0 < 30:
         s = t.call(
             "store", names=["n3:t:%d" % int((time.time() - t0) * 10)], sizes=[262144]
         )
@@ -559,21 +537,8 @@ def scen_3() -> dict:
         published_before_kill=len(names),
         orphan_reads=orphan,
         takeover=res,
-        # The open returns at once; the wait runs after it (recovering).
         takeover_open_call_s=res.get("waited_s"),
-        takeover_wait_expected=ARGS.layout == "extent",
-        takeover_wait_expected_why="kill -9: super has clean_close false"
-        if ARGS.layout == "extent"
-        else "segment layout: nothing is reused, so no wait",
-        takeover_recovering_at_open=recovering_at_open,
-        takeover_recover_wait_s=waited,
-        takeover_expected_wait_s=round(expect_wait, 2),
-        takeover_wait_ok=(
-            recovering_at_open and expect_wait - 1 <= waited <= expect_wait + 5
-            if ARGS.layout == "extent"
-            else not recovering_at_open and waited < 1.0
-        ),
-        own_reads_during_wait=during,
+        own_reads_right_after_open=during,
         after_takeover=after,
         owner_reads=own_after,
         first_store_after_open_s=first,
@@ -589,6 +554,8 @@ def scen_3() -> dict:
 
 # ---------------------------------------------------------------- 5
 def scen_5() -> dict:
+    """Capacity: each pool stores 3x its capacity; usage stays under it, the
+    oldest segments go, objects read since they were stored are kept."""
     r = Run("s5_capacity")
     ags = {i: r.agent(i) for i in (1, 2, 3, 4)}
     cap = 64
@@ -596,12 +563,15 @@ def scen_5() -> dict:
         a.call(
             "open", root=root(i, r.ns), pool_id="n%d" % i, **pool_args(capacity_mb=cap)
         )
+    hot = {i: ["n%d:c:%d" % (i, k) for k in range(8)] for i in ags}
     for i, a in ags.items():
+        a.call("store", names=hot[i], sizes=[1 << 20] * 8)
+        a.call("read", names=hot[i], sizes=[1 << 20] * 8)  # hit: copied forward
         a.bg(
             "fill",
             "store",
-            names=["n%d:c:%d" % (i, k) for k in range(80)],
-            sizes=[1 << 20] * 80,
+            names=["n%d:f:%d" % (i, k) for k in range(3 * cap)],
+            sizes=[1 << 20] * (3 * cap),
             batch=1,
         )
     res = {}
@@ -611,45 +581,25 @@ def scen_5() -> dict:
         res[i] = {
             "stored": s["stored"],
             "failed_batches": s["failed_batches"],
-            "usage": st["usage"],
-            "capacity": st["capacity_bytes"],
-            "free": st["free_bytes"],
-            "alloc_fail_other": st["alloc_fail_other"],
+            "used_bytes": st["used_bytes"],
+            "dropped_segments": st["dropped_segments"],
+            "copied_forward": st["copied_forward"],
+            "hot_reads": a.call("read", names=hot[i], sizes=[1 << 20] * 8)["counts"],
         }
-    r.ev("filled", res=res)
-    # delete 16, re-store at once (held for G), then after G
-    q = {}
-    for i, a in ags.items():
-        a.call("delete", names=["n%d:c:%d" % (i, k) for k in range(16)])
-        now = a.call(
-            "store",
-            names=["n%d:d:%d" % (i, k) for k in range(16)],
-            sizes=[1 << 20] * 16,
-        )
-        st = a.call("status")
-        q[i] = {
-            "store_during_grace": now["stored"],
-            "quarantined": st["quarantined_bytes"],
-            "alloc_fail_quarantine": st["alloc_fail_quarantine"],
-        }
-    time.sleep(2.5)
-    for i, a in ags.items():
-        q[i]["store_after_grace"] = a.call(
-            "store",
-            names=["n%d:d:%d" % (i, k) for k in range(16)],
-            sizes=[1 << 20] * 16,
-        )["stored"]
-        st = a.call("status")
-        q[i]["usage_after"] = st["usage"]
-    r.ev("grace", res=q)
-    peers_view = ags[1].call("status")
+    time.sleep(1)
+    peers = {
+        i: ags[1 if i != 1 else 2].call("read", names=hot[i], sizes=[1 << 20] * 8)[
+            "counts"
+        ]
+        for i in ags
+    }
     r.out.update(
         fill=res,
-        grace=q,
-        total_usage=sum(v["usage"] for v in res.values()),
-        total_capacity=sum(v["capacity"] for v in res.values()),
-        peer_entries_seen_by_n1=peers_view.get("peer_entries"),
-        global_cap="not implemented (PR 4: global_capacity_gb)",
+        peer_hot_reads=peers,
+        capacity_bytes=cap << 20,
+        usage_ok=all(v["used_bytes"] <= cap << 20 for v in res.values()),
+        wrong=sum(wrong(v["hot_reads"]) for v in res.values())
+        + sum(wrong(c) for c in peers.values()),
     )
     return r.finish()
 
@@ -667,7 +617,7 @@ def scen_5b() -> dict:
             "open",
             root=root(1, r.ns),
             pool_id="n1",
-            **pool_args(capacity_mb=cap, slab_mb=64, refresh_ms=1000),
+            **pool_args(capacity_mb=cap, refresh_ms=1000),
         ),
         free_mb=free_mb,
     )
@@ -709,50 +659,38 @@ def scen_5b() -> dict:
 
 # ---------------------------------------------------------------- 6
 def scen_6() -> dict:
-    return {g: race("s6_race_g%s" % g, g) for g in ARGS.race_g}
+    return {"s6_race": race("s6_race")}
 
 
 def scen_6l() -> dict:
-    """Segment layout: the owner's payload lands 50 ms after its PUT is
-    published (a client that buffers O_DIRECT writes); readers read at once,
-    so header and CRC checks are all that stand between them and zeros."""
-    return {"s6l_late_data": race("s6l_late_data", 1.0, late=True)}
+    """The owner's payload lands 50 ms after its PUT is published (a client
+    that buffers O_DIRECT writes); readers read at once, so header and CRC
+    checks are all that stand between them and zeros."""
+    return {"s6l_late_data": race("s6l_late_data", late=True)}
 
 
-def scen_6f() -> dict:
-    """Fault-injected race: G undersized and the readers' freshness check
-    bypassed (frozen BOOTTIME), so stale entries reach reused extents and only
-    header and CRC checks stand between them and wrong bytes. Run twice: with
-    the filesystem's own write order, and with data blocks written last first
-    on the owner (forces CRC rejects on a client that lands writes in order)."""
-    out = {}
-    for reorder in (False, True):
-        name = "s6f_fault_g%s%s" % (ARGS.fault_g, "_reorder" if reorder else "")
-        out[name] = race(name, ARGS.fault_g, fault=True, reorder=reorder)
-    return out
+def scen_6r() -> dict:
+    """The owner's data blocks are written last block first, so a header lands
+    after its payload; readers reading early see a valid header over old bytes
+    only through the CRC."""
+    return {"s6r_reordered": race("s6r_reordered", reorder=True)}
 
 
-def race(
-    name: str, g: float, fault: bool = False, reorder: bool = False, late: bool = False
-) -> dict:
+def race(name: str, reorder: bool = False, late: bool = False) -> dict:
     r = Run(name)
-    lease = ARGS.lease
     ags = {i: r.agent(i) for i in (1, 2, 3, 4)}
     opens = {
         i: a.call(
             "open",
             root=root(i, r.ns),
             pool_id="n%d" % i,
-            freeze_boottime=fault and i != 1,
             reorder_writes=reorder and i == 1,
             late_data=late and i == 1,
-            **pool_args(
-                capacity_mb=8, slab_mb=2, grace_s=g, lease_s=lease, refresh_ms=100
-            ),
+            **pool_args(capacity_mb=8, refresh_ms=100),
         )
         for i, a in ags.items()
     }
-    r.out.update(G=g, lease_s=lease, opens=opens)
+    r.out.update(opens=opens)
     if not all(o.get("ok") for o in opens.values()):
         r.out["passed"] = False
         r.ev("open_failed", opens=opens)
@@ -769,9 +707,7 @@ def race(
             tot[k] = tot.get(k, 0) + c
     # 'ok' = validated and byte-equal; others are fail-closed misses
     res = {
-        "G": g,
-        "lease_s": lease,
-        "fault_injected": fault,
+        "late_data": late,
         "reordered_writes": reorder,
         "owner": own,
         "readers": rd,
@@ -783,14 +719,14 @@ def race(
     }
     # A fault run without a single reject did not test what it injected:
     # neither passed nor failed (table.py shows it as not exercised).
-    exercised = not (fault or late) or any(res["rejects"].values())
+    exercised = not (reorder or late) or any(res["rejects"].values())
     res["passed"] = (
         res["wrong"] == 0 and res["validated_reads"] > 0 and own["fenced"] is None
         if exercised
         else None
     )
     r.out.update(res)
-    r.ev("race", G=g, lease_s=lease, total=tot, rejects=res["rejects"], owner=own)
+    r.ev("race", total=tot, rejects=res["rejects"], owner=own)
     r.finish()
     return res
 
@@ -854,9 +790,8 @@ def scen_7() -> dict:
     )
     r.ev("takeover_open", res=res, since_cut_s=round(time.time() - t_cut, 2))
     t_open = time.time()
-    # The new owner (an unclean takeover) stores nothing during its wait and
-    # holds its free space for G after it, then fills the pool.
-    fill_after_s = takeover_wait_s() + pool_args()["grace_s"]
+    # The new owner stores at once (no takeover wait) and fills the pool.
+    fill_after_s = 0.0
     t.call(
         "store_loop",
         tag="f",
@@ -888,21 +823,20 @@ def scen_7() -> dict:
         ["sudo", "bash", os.path.join(HERE, "net.sh"), "heal", "3"], check=True
     )
     r.ev("heal", node=3, cut_s=round(time.time() - t_cut, 2))
-    # let the zombie's client recover and its queued writes complete or fail
-    z = None
-    t0 = time.time()
-    while time.time() - t0 < 180:
-        z = ags[3].call("status", timeout=10)
-        if "exc" not in z and z.get("fenced"):
-            break
-        time.sleep(2)
-    time.sleep(10)
+    # Let the zombie's client recover and its queued writes land: they go to
+    # its own segments and old log, which readers no longer follow.
+    time.sleep(20)
+    z = ags[3].call("status", timeout=60)
     zl = ags[3].call("stop_loop", tag="z", join_s=60, timeout=120)
     r.ev("zombie_after_heal", status=z, loop=zl)
     tside = [
         x for x in t.call("side_names", pool="n3")["value"] if x[0].startswith("T")
     ]
-    tn, ts = [x[0] for x in tside], [x[1] for x in tside]
+    zside = [
+        x for x in t.call("side_names", pool="n3")["value"] if x[0].startswith("n3:z")
+    ]
+    tn = [x[0] for x in tside + zside]
+    ts = [x[1] for x in tside + zside]
     sweep = {
         i: ags[i].call("read", names=tn + pre, sizes=ts + [1 << 20] * 24)["counts"]
         for i in (1, 2)
@@ -921,7 +855,7 @@ def scen_7() -> dict:
     )
     r.out.update(
         takeover=res,
-        takeover_wait_after_cut_s=round(t_open - t_cut, 2),
+        takeover_open_after_cut_s=round(t_open - t_cut, 2),
         zombie_status=z,
         zombie_loop=zl,
         zombie_published=zombie_pub,
@@ -1213,11 +1147,11 @@ def delta(a: dict, b: dict) -> dict:
 
 
 def scen_ops() -> dict:
-    """Metadata/data RPCs per plugin operation (FS-side counters, no heartbeat, manual ticks)."""  # noqa: E501
+    """Metadata/data RPCs per plugin operation (FS-side counters, manual ticks)."""
     r = Run("ops")
     a, b = r.agent(1), r.agent(2)
     ma, mb = MNT % 1, MNT % 2
-    kw = pool_args(heartbeat=False, manual_tick=True)
+    kw = pool_args(manual_tick=True)
     a.call("open", root=root(1, r.ns), pool_id="n1", **kw)
     b.call("open", root=root(2, r.ns), pool_id="n2", **kw)
     res = {}
@@ -1281,7 +1215,6 @@ def scen_ops() -> dict:
         "delete_batch8_x1", a, ma, "delete", 1, names=["s8:%d" % k for k in range(8)]
     )
     measure("peer_tick_after_dels_x1", b, mb, "tick", 1, n=1)
-    measure("heartbeat_x1", a, ma, "hb", 1)
     r.out["ops"] = res
     return r.finish()
 
@@ -1291,15 +1224,9 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--fs", required=True)
     ap.add_argument("--counters", default="none")
-    ap.add_argument("--scen", default="probe,1,2,3,5,6,7,ops")
+    ap.add_argument("--scen", default="probe,1,2,3,5,6,6l,6r,7,ops")
     ap.add_argument("--lease", type=float, default=30.0)
     ap.add_argument("--race-s", type=float, default=60.0)
-    ap.add_argument(
-        "--race-g", type=lambda s: [float(x) for x in s.split(",")], default=[1.0, 0.1]
-    )
-    # 6f: an undersized G (one refresh_ms is 0.1 s) with freshness bypassed.
-    ap.add_argument("--fault-g", type=float, default=0.05)
-    ap.add_argument("--layout", default="extent", choices=["extent", "segment"])
     ARGS = ap.parse_args()
     summary = {}
     for s in ARGS.scen.split(","):

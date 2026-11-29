@@ -10,6 +10,8 @@ Every adapter is built the way ``lmcache server`` builds it: from an
 import argparse
 import json
 import mmap
+import os
+import re
 import select
 import threading
 import time
@@ -39,8 +41,10 @@ import torch
 
 # First Party
 from lmcache_l2_plugins.posix_dfs import PosixDfsL2Adapter, PosixDfsL2AdapterConfig
+from lmcache_l2_plugins.posix_dfs import adapter as adapter_mod
+from lmcache_l2_plugins.posix_dfs import format as fmt
+from lmcache_l2_plugins.posix_dfs import peers as peers_mod
 from lmcache_l2_plugins.posix_dfs import pool as pool_mod
-from lmcache_l2_plugins.posix_dfs.pool import OwnerPool
 
 _EMPTY_LAYOUT = MemoryLayoutDesc(shapes=[], dtypes=[])
 GiB = 1 << 30
@@ -52,6 +56,10 @@ class Arena:
     def __init__(self, size: int = 16 << 20) -> None:
         self._mm = mmap.mmap(-1, size)
         self.tensor = torch.frombuffer(self._mm, dtype=torch.uint8)
+        self._next = 0
+
+    def reset(self) -> None:
+        """Reuse the arena from its start (earlier objects are overwritten)."""
         self._next = 0
 
     def desc(self, align: int = 4096) -> L1MemoryDesc:
@@ -100,15 +108,8 @@ def plugin_json(**fields) -> str:
 
 
 def make_adapter(root, l1=None, **fields) -> PosixDfsL2Adapter:
-    params = dict(
-        root=root,
-        pool_id="a",
-        capacity_gb=8 / 1024,
-        slab_mb=1,
-        nfiles=2,
-        grace_s=0.5,
-        lease_s=20.0,  # lease_s / 60 < 0.9 grace_s
-    )
+    # 6 MiB over 4 streams: 1 MiB segments, objects up to 508 KiB.
+    params = dict(root=root, pool_id="a", capacity_gb=6 / 1024)
     params.update(fields)
     parser = add_l2_adapters_args(argparse.ArgumentParser())
     args = parser.parse_args(["--l2-adapter", plugin_json(**params)])
@@ -148,6 +149,15 @@ def load(adapter, keys, objs) -> list[bool]:
     return [bitmap.test(i) for i in range(len(keys))]
 
 
+def list_all(adapter) -> list:
+    page = adapter.list_l2_keys(page_size=7)
+    out = list(page.entries)
+    while page.next_page_token is not None:
+        page = adapter.list_l2_keys(page_size=7, cursor=page.next_page_token)
+        out += page.entries
+    return out
+
+
 class Recorder:
     def __init__(self) -> None:
         self.stored: list = []
@@ -169,25 +179,33 @@ class Recorder:
 
 
 def test_loader_builds_the_typed_config(root):
-    adapter = make_adapter(root)
+    adapter = make_adapter(root, refresh_ms=50, num_workers=2)
     try:
-        assert adapter.report_status()["type"] == "posix_dfs"
-        assert adapter.report_status()["is_healthy"]
+        status = adapter.report_status()
+        assert status["type"] == "posix_dfs" and status["is_healthy"]
+        assert status["fenced"] is None and status["misses"] == {}
+        assert not adapter.supports_global_eviction  # the pool evicts itself
     finally:
         adapter.close()
+    assert not adapter.report_status()["is_healthy"]  # closed
 
 
 @pytest.mark.parametrize(
     "fields",
     [
         {"pool_id": "a", "capacity_gb": 1},
+        {"root": "", "pool_id": "a", "capacity_gb": 1},
         {"root": "/x", "capacity_gb": 1},
         {"root": "/x", "pool_id": "a/b", "capacity_gb": 1},
+        {"root": "/x", "pool_id": "-a", "capacity_gb": 1},
+        {"root": "/x", "pool_id": "a" * 64, "capacity_gb": 1},
         {"root": "/x", "pool_id": "a"},
-        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "nfiles": 0},
-        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "slab_mb": 1.5},
-        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "align_kb": 0},
-        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "align_kb": 4.5},
+        {"root": "/x", "pool_id": "a", "capacity_gb": 0},
+        {"root": "/x", "pool_id": "a", "capacity_gb": "1"},
+        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "refresh_ms": 1.5},
+        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "refresh_ms": -1},
+        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "num_workers": 0},
+        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "num_workers": True},
     ],
 )
 def test_invalid_config_is_rejected(fields):
@@ -195,18 +213,16 @@ def test_invalid_config_is_rejected(fields):
         PosixDfsL2AdapterConfig.from_dict(fields)
 
 
+def test_config_defaults():
+    cfg = PosixDfsL2AdapterConfig.from_dict(
+        {"root": "/x", "pool_id": "pool.1_a-b", "capacity_gb": 0.5}
+    )
+    assert (cfg.capacity_gb, cfg.refresh_ms, cfg.num_workers) == (0.5, 200, 4)
+
+
 def test_help_names_every_field():
     text = PosixDfsL2AdapterConfig.help()
-    for field in (
-        "root",
-        "pool_id",
-        "capacity_gb",
-        "slab_mb",
-        "nfiles",
-        "align_kb",
-        "grace_s",
-        "lease_s",
-    ):
+    for field in ("root", "pool_id", "capacity_gb", "refresh_ms", "num_workers"):
         assert field in text
 
 
@@ -215,30 +231,6 @@ def test_small_l1_alignment_is_refused_with_o_direct(root):
     with pytest.raises(ValueError, match="align_bytes"):
         make_adapter(root, arena.desc(align=64))
     make_adapter(root, arena.desc(align=4096)).close()  # the pool was released
-
-
-def test_align_kb_is_fixed_when_the_pool_is_created(root):
-    """``align_kb`` sets the extent alignment; reopening with another fails."""
-    arena = Arena()
-    for bad in (6, 3 * 256):  # not a multiple of 4; does not divide 1 MiB slabs
-        with pytest.raises(ValueError, match="align_kb"):
-            make_adapter(root, arena.desc(), align_kb=bad)
-    adapter = make_adapter(root, arena.desc(), align_kb=64)
-    obj = arena.obj((2, 16, 64, 8), fill=2.0)
-    try:
-        assert store(adapter, [key(1)], [obj])
-        assert adapter.get_usage().total_bytes_used == 64 << 10
-    finally:
-        adapter.close()
-    with pytest.raises(RuntimeError, match="align_bytes"):
-        make_adapter(root, arena.desc())
-    adapter = make_adapter(root, arena.desc(), align_kb=64)
-    try:
-        dst = arena.obj((2, 16, 64, 8))
-        assert load(adapter, [key(1)], [dst]) == [True]
-        assert torch.equal(obj.tensor, dst.tensor)
-    finally:
-        adapter.close()
 
 
 # =============================================================================
@@ -255,6 +247,7 @@ def test_mixed_chunk_sizes_roundtrip(root):
     objs = [arena.obj(s, fill=i + 1.5) for i, s in enumerate(shapes)]
     try:
         assert store(adapter, keys, objs)
+        assert store(adapter, keys, objs)  # already stored: skipped, still ok
         assert lookup(adapter, keys + [key(9)]) == [True, True, True, False]
         adapter.submit_unlock(keys)
         dst = [arena.obj(s) for s in shapes]
@@ -276,9 +269,27 @@ def test_wrong_layout_or_larger_buffer_is_a_miss(root):
         assert (
             load(adapter, [key(1)] * 3, [bigger, permuted, other_dtype]) == [False] * 3
         )
+        assert load(adapter, [key(2)], [arena.obj((2, 16, 64, 8))]) == [False]
         misses = adapter.report_status()["misses"]
-        assert misses == {"length": 1, "fmt": 2}
+        assert misses == {"length": 1, "fmt": 2, "absent": 1}
         assert load(adapter, [key(1)], [arena.obj((2, 16, 64, 8))]) == [True]
+    finally:
+        adapter.close()
+
+
+def test_corrupt_own_object_is_a_miss_and_is_deleted(root):
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc())
+    try:
+        assert store(adapter, [key(1)], [arena.obj((2, 16, 64, 8), fill=3.0)])
+        pdir = os.path.join(root, "pools", "a")
+        (seg,) = [n for n in os.listdir(pdir) if fmt.SEG_NAME.fullmatch(n)]
+        with open(os.path.join(pdir, seg), "r+b") as f:
+            f.seek(fmt.BLOCK + 7)  # the only object, at offset 0
+            f.write(b"\x01")
+        assert load(adapter, [key(1)], [arena.obj((2, 16, 64, 8))]) == [False]
+        assert adapter.report_status()["misses"] == {"crc": 1}
+        assert lookup(adapter, [key(1)]) == [False]
     finally:
         adapter.close()
 
@@ -289,11 +300,14 @@ def test_oversized_object_fails_the_task(root):
     try:
         assert not store(adapter, [key(1)], [arena.obj((2, 1024, 64, 2))])  # 512 KiB
         assert lookup(adapter, [key(1)]) == [False]
+        assert store(adapter, [key(2)], [arena.obj((2, 1000, 64, 2))])  # 500 KiB
     finally:
         adapter.close()
 
 
-def test_delete_notifies_and_skips_pinned(root):
+def test_delete_notifies_each_deleted_key_once(root):
+    """Delete forgets own keys, also pinned ones (their bytes stay until the
+    segment drops, so a load already in flight still validates)."""
     arena = Arena()
     adapter = make_adapter(root, arena.desc())
     rec = Recorder()
@@ -302,20 +316,47 @@ def test_delete_notifies_and_skips_pinned(root):
     try:
         keys = [key(1), key(2)]
         assert store(adapter, keys, [arena.obj((4, 1024)), arena.obj((4, 1024))])
+        assert adapter.get_usage().total_bytes_used == 2 * 3 * 4096
         assert lookup(adapter, [key(1)]) == [True]  # pins key 1
+        adapter.delete(keys + [key(3)])
+        assert rec.deleted == keys
         adapter.delete(keys)
-        assert rec.deleted == [key(2)]
+        assert rec.deleted == keys
         adapter.submit_unlock([key(1)])
-        adapter.delete([key(1)])
-        assert rec.deleted == [key(2), key(1)]
         assert adapter.get_usage().total_bytes_used == 0
+        assert lookup(adapter, keys) == [False, False]
+    finally:
+        adapter.close()
+
+
+def test_dropped_segments_are_reported_and_usage_follows_the_pool(root):
+    """The pool drops whole segments by itself; the adapter reports each
+    dropped key, so LMCache's usage always equals the listed objects."""
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc())
+    rec = Recorder()
+    adapter.set_backend_identity("plugin")
+    adapter.register_listener(rec)
+    keys = [key(i) for i in range(60)]
+    try:
+        for k in keys:
+            assert store(adapter, [k], [arena.obj((2, 32, 128, 8))])
+            arena.reset()
+        status = adapter.report_status()
+        assert status["dropped_segments"] > 0 and rec.deleted
+        assert set(rec.deleted) < set(keys)
+        listed = list_all(adapter)
+        assert len(listed) == status["objects"] == len(keys) - len(rec.deleted)
+        assert adapter.get_usage().total_bytes_used == sum(e.size_bytes for e in listed)
+        assert status["used_bytes"] <= 0.9 * 6 * 1024 * 1024
+        assert lookup(adapter, rec.deleted[:1]) == [False]
     finally:
         adapter.close()
 
 
 def test_list_l2_keys_pages_in_store_order(root):
     arena = Arena()
-    adapter = make_adapter(root, arena.desc())
+    adapter = make_adapter(root, arena.desc(), num_workers=1)
     try:
         keys = [key(i) for i in range(5)] + [key(9, model="other")]
         for k in keys:
@@ -323,19 +364,24 @@ def test_list_l2_keys_pages_in_store_order(root):
         page = adapter.list_l2_keys(model_name="org/model", page_size=2)
         seen = list(page.entries)
         while page.next_page_token is not None:
+            assert re.fullmatch(r"\d+\.\d+\.\d+", page.next_page_token)
             page = adapter.list_l2_keys(
                 model_name="org/model", page_size=2, cursor=page.next_page_token
             )
             seen += page.entries
         assert [e.key for e in seen] == [k.to_encoded_object_key() for k in keys[:5]]
+        assert {e.size_bytes for e in seen} == {2 * 4096}
+        assert len(list_all(adapter)) == 6
         with pytest.raises(ValueError):
             adapter.list_l2_keys(cursor="bogus")
+        with pytest.raises(ValueError):
+            adapter.list_l2_keys(page_size=0)
     finally:
         adapter.close()
 
 
 # =============================================================================
-# Identity, tags, usage (I10)
+# Identity, tags, usage
 # =============================================================================
 
 
@@ -354,7 +400,7 @@ def test_memory_tags_follow_shared(root, shared, residency):
 
 
 def test_recovered_usage_is_counted_once_with_identity(root, monkeypatch):
-    """I10: warm restart counts recovered bytes exactly once, events carry the
+    """Warm restart counts recovered bytes exactly once, events carry the
     backend name, and a listener registered later gets a replay."""
     arena = Arena()
     adapter = make_adapter(root, arena.desc())
@@ -372,6 +418,7 @@ def test_recovered_usage_is_counted_once_with_identity(root, monkeypatch):
         # The adapter publishes on the process-wide bus.
         monkeypatch.setattr(get_event_bus(), "publish", events.append)
         adapter.set_backend_identity("plugin", shared=True)
+        adapter.set_backend_identity("plugin", shared=True)  # announced once
         assert adapter.get_usage().total_bytes_used == expected
         assert [e.metadata["backend"] for e in events] == ["plugin"]
         assert events[0].metadata["shared"] is True
@@ -386,16 +433,32 @@ def test_recovered_usage_is_counted_once_with_identity(root, monkeypatch):
         adapter.close()
 
 
-def test_stale_heartbeat_reports_unhealthy(root, monkeypatch):
-    """M3: a pool that cannot heartbeat refuses writes and says so."""
-    monkeypatch.setattr(OwnerPool, "heartbeat", lambda self: None)
-    adapter = make_adapter(root, lease_s=0.4)
+def test_fenced_pool_reports_unhealthy(root, monkeypatch):
+    """A pool whose manifest log cannot be written any more stops storing
+    and says so."""
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc(), num_workers=1)
+
+    def broken(fd, sb):
+        raise OSError(5, "super not writable")
+
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)
+    monkeypatch.setattr(fmt, "write_super", broken)
     try:
         assert adapter.report_status()["is_healthy"]
-        time.sleep(0.25)
-        assert not adapter.report_status()["is_healthy"]
+        for i in range(10):
+            store(adapter, [key(i)], [arena.obj((4, 256))])
+        status = adapter.report_status()
+        assert not status["is_healthy"] and status["fenced"]
+        assert not store(adapter, [key(99)], [arena.obj((4, 256))])
     finally:
+        monkeypatch.undo()
         adapter.close()
+
+
+# =============================================================================
+# Hung tasks and close
+# =============================================================================
 
 
 def _close_within(adapter, timeout_s: float) -> list:
@@ -415,19 +478,26 @@ def _close_within(adapter, timeout_s: float) -> list:
     return raised
 
 
-def test_close_raises_again_until_the_stuck_store_returns(root, monkeypatch):
-    """LMCache retries a close that raised: a concurrent or repeat close
-    raises while the stuck store still runs and returns once it finished."""
-    arena = Arena()
-    adapter = make_adapter(root, arena.desc(), lease_s=1.0)
+def _hang_at(monkeypatch, point):
+    """Block the first store at fault ``point`` until the returned event is set."""
     entered, release = threading.Event(), threading.Event()
 
-    def hang(point):
-        if point == "store.after_data":
+    def hang(p):
+        if p == point:
             entered.set()
             release.wait(30)
 
     monkeypatch.setattr(pool_mod, "fault_hook", hang)
+    return entered, release
+
+
+def test_close_raises_again_until_the_stuck_store_returns(root, monkeypatch):
+    """LMCache retries a close that raised: a concurrent or repeat close
+    raises while the stuck store still runs and returns once it finished."""
+    monkeypatch.setattr(adapter_mod, "CLOSE_WAIT_S", 0.5)
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc())
+    entered, release = _hang_at(monkeypatch, "store.after_data")
     adapter.submit_store_task([key(1)], [arena.obj((2, 8, 256, 8))])
     assert entered.wait(10)
     raised: list = []
@@ -441,6 +511,8 @@ def test_close_raises_again_until_the_stuck_store_returns(root, monkeypatch):
         t.join(15)
     raised += _close_within(adapter, 10)
     assert len(raised) == 3 and all(isinstance(e, RuntimeError) for e in raised)
+    with pytest.raises(RuntimeError):
+        adapter.submit_store_task([key(2)], [arena.obj((2, 8, 256, 8))])
     monkeypatch.setattr(pool_mod, "fault_hook", None)
     release.set()
     deadline = time.monotonic() + 10
@@ -450,38 +522,50 @@ def test_close_raises_again_until_the_stuck_store_returns(root, monkeypatch):
 
 
 def test_close_returns_while_a_store_hangs(root, monkeypatch):
-    """A store stuck in the filesystem delays close by about lease_s; close
+    """A store stuck in the filesystem delays close by CLOSE_WAIT_S; close
     then raises, so the caller keeps L1, and the store publishes nothing."""
+    monkeypatch.setattr(adapter_mod, "CLOSE_WAIT_S", 0.5)
     arena = Arena()
-    adapter = make_adapter(root, arena.desc(), lease_s=1.0)
-    entered, release, finished = (threading.Event() for _ in range(3))
-
-    def hang(point):
-        if point == "store.after_data":
-            entered.set()
-            release.wait(30)
-            finished.set()
-
-    monkeypatch.setattr(pool_mod, "fault_hook", hang)
+    adapter = make_adapter(root, arena.desc())
+    entered, release = _hang_at(monkeypatch, "store.after_data")
     adapter.submit_store_task([key(1)], [arena.obj((2, 8, 256, 8))])
     assert entered.wait(10)
     t0 = time.monotonic()
     raised = _close_within(adapter, 10)
-    assert time.monotonic() - t0 < 3.0  # task wait + pool drain, lease_s / 2 each
+    assert time.monotonic() - t0 < 5.0
     assert len(raised) == 1 and isinstance(raised[0], RuntimeError)
     monkeypatch.setattr(pool_mod, "fault_hook", None)
     release.set()
-    assert finished.wait(10)
-    time.sleep(0.2)  # the store's commit, refused by the fenced pool
-    adapter = make_adapter(root, arena.desc(), lease_s=1.0)
+    deadline = time.monotonic() + 10
+    while _close_within(adapter, 10):  # until the stuck store has returned
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    adapter = make_adapter(root, arena.desc())
     try:
-        deadline = time.monotonic() + 10
-        while adapter.report_status()["recovering"]:  # unclean: takeover wait
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
         assert lookup(adapter, [key(1)]) == [False]
     finally:
         adapter.close()
+
+
+def _hang_peer_reads(monkeypatch):
+    """Block every peer read until the returned event is set."""
+    entered, release = threading.Semaphore(0), threading.Event()
+    real = peers_mod.read_object
+
+    def hang(*args):
+        entered.release()
+        release.wait(30)
+        return real(*args)
+
+    monkeypatch.setattr(peers_mod, "read_object", hang)
+    return entered, release
+
+
+def _wait_peer_lookup(adapter, keys):
+    deadline = time.monotonic() + 10
+    while lookup(adapter, keys) != [True] * len(keys):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
 
 
 def test_hung_peer_loads_leave_own_stores_and_loads_running(root, monkeypatch):
@@ -491,25 +575,13 @@ def test_hung_peer_loads_leave_own_stores_and_loads_running(root, monkeypatch):
     a = make_adapter(root, arena.desc(), pool_id="a", refresh_ms=50)
     # refresh_ms far above the gap between the two loads below: neither may
     # count as stuck (and be refused as busy) before both are in the hook.
-    b = make_adapter(
-        root, arena.desc(), pool_id="b", refresh_ms=1000, lease_s=1.0, num_workers=2
-    )
-    release = threading.Event()
+    b = make_adapter(root, arena.desc(), pool_id="b", refresh_ms=1000, num_workers=2)
+    release = None
     try:
         peer_keys = [key(1)]
         assert store(a, peer_keys, [arena.obj((2, 8, 256, 8), fill=1.0)])
-        deadline = time.monotonic() + 10
-        while lookup(b, peer_keys) != [True]:
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
-        entered = threading.Semaphore(0)
-
-        def hang(point):
-            if point == "peer.resolved":
-                entered.release()
-                release.wait(30)
-
-        monkeypatch.setattr(pool_mod, "fault_hook", hang)
+        _wait_peer_lookup(b, peer_keys)
+        entered, release = _hang_peer_reads(monkeypatch)
         for _ in range(2):  # both load threads, inside the uncapped window
             b.submit_load_task(peer_keys, [arena.obj((2, 8, 256, 8))])
         assert entered.acquire(timeout=10) and entered.acquire(timeout=10)
@@ -517,7 +589,8 @@ def test_hung_peer_loads_leave_own_stores_and_loads_running(root, monkeypatch):
         assert store(b, own, [arena.obj((2, 8, 256, 8), fill=2.0)])
         assert load(b, own, [arena.obj((2, 8, 256, 8))]) == [True]
     finally:
-        release.set()
+        if release is not None:
+            release.set()
         b.close()
         a.close()
 
@@ -525,29 +598,21 @@ def test_hung_peer_loads_leave_own_stores_and_loads_running(root, monkeypatch):
 def test_close_returns_while_a_peer_load_hangs(root, monkeypatch):
     """A load stuck on a peer's file does not block close; close raises, as
     the load may still write its L1 buffer."""
+    monkeypatch.setattr(adapter_mod, "CLOSE_WAIT_S", 0.5)
     arena = Arena()
     a = make_adapter(root, arena.desc(), pool_id="a", refresh_ms=50)
-    b = make_adapter(root, arena.desc(), pool_id="b", refresh_ms=50, lease_s=1.0)
-    release = threading.Event()
+    b = make_adapter(root, arena.desc(), pool_id="b", refresh_ms=50)
+    release = None
     try:
         keys = [key(1)]
         assert store(a, keys, [arena.obj((2, 8, 256, 8), fill=1.0)])
-        deadline = time.monotonic() + 10
-        while lookup(b, keys) != [True]:
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
-        entered = threading.Event()
-
-        def hang(point):
-            if point == "peer.resolved":
-                entered.set()
-                release.wait(30)
-
-        monkeypatch.setattr(pool_mod, "fault_hook", hang)
+        _wait_peer_lookup(b, keys)
+        entered, release = _hang_peer_reads(monkeypatch)
         b.submit_load_task(keys, [arena.obj((2, 8, 256, 8))])
-        assert entered.wait(10)
+        assert entered.acquire(timeout=10)
         raised = _close_within(b, 5)
         assert len(raised) == 1 and isinstance(raised[0], RuntimeError)
     finally:
-        release.set()
+        if release is not None:
+            release.set()
         a.close()

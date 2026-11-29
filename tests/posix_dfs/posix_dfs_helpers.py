@@ -18,10 +18,14 @@ from lmcache_l2_plugins.posix_dfs.pool import OwnerPool
 
 MiB = 1 << 20
 HERE = os.path.dirname(os.path.abspath(__file__))
+# make_pool's default geometry: capacity / (streams + 2) gives 2 MiB segments,
+# and the oldest segment drops once a third one is placed (6 MiB > 90 %).
+SEG = 2 * MiB
+QUARTER = SEG // 4 - fmt.BLOCK  # four objects of this size fill a segment
 
 
 class FakeClock:
-    """Monotonic and boottime clocks that move only when told to."""
+    """A monotonic clock that moves only when told to."""
 
     def __init__(self) -> None:
         self.t = 1000.0
@@ -29,38 +33,15 @@ class FakeClock:
     def monotonic(self) -> float:
         return self.t
 
-    def boottime(self) -> float:
-        return self.t
-
     def advance(self, seconds: float) -> None:
         self.t += seconds
 
 
-def make_pool(
-    root: str, clock=None, pool_id: str = "a", wait: bool = True, **kw
-) -> OwnerPool:
-    """Open a small pool: 8 slabs of 1 MiB in 2 files, G = 1 s, lease 6 s.
-
-    After an unclean close the pool waits out the old owner's lease before it
-    replays; with ``wait`` (and a fake clock) that wait is skipped through by
-    advancing the clock and running one heartbeat.
-    """
-    args = dict(
-        capacity_bytes=8 * MiB,
-        slab_bytes=MiB,
-        nfiles=2,
-        align_bytes=4096,
-        grace_s=1.0,
-        lease_s=6.0,
-        heartbeat=False,
-    )
+def make_pool(root: str, clock=None, pool_id: str = "a", **kw) -> OwnerPool:
+    """Open a small pool: one stream, 6 MiB in 2 MiB segments (see ``SEG``)."""
+    args = dict(capacity_bytes=3 * SEG, streams=1)
     args.update(kw)
-    clock = clock or FakeClock()
-    pool = OwnerPool(root, pool_id, clock=clock, **args)
-    if wait and pool.recovering and isinstance(clock, FakeClock):
-        clock.advance(pool.takeover_wait_s())
-        pool.heartbeat()
-    return pool
+    return OwnerPool(root, pool_id, clock=clock or FakeClock(), **args)
 
 
 def payload(n: int, seed: int, aligned: bool = True) -> memoryview:
@@ -73,9 +54,18 @@ def payload(n: int, seed: int, aligned: bool = True) -> memoryview:
     return memoryview(mm)[:n]
 
 
+def skey_of(i: int) -> str:
+    return "m@0@0@%064x" % i
+
+
+def key_index(skey: str) -> int:
+    """Inverse of ``skey_of``."""
+    return int(skey.rsplit("@", 1)[1], 16)
+
+
 def item(i: int, n: int, fp: int = 7, aligned: bool = True):
     """A store item ``(key_hash, storage_key, payload, fmt_fp)`` for key ``i``."""
-    skey = "m@0@0@%064x" % i
+    skey = skey_of(i)
     return fmt.key_hash(skey), skey, payload(n, i, aligned), fp
 
 
@@ -86,10 +76,31 @@ def read_back(pool: OwnerPool, it, fp=None) -> tuple:
     if e is None:
         return "absent", None
     dst = payload(src.nbytes, 0)
-    reason = pool.read(
-        khash, e, dst, item_fp if fp is None else fp, pool.clock.monotonic()
-    )
+    reason = pool.read(khash, e, dst, item_fp if fp is None else fp)
     return reason, bytes(dst)
+
+
+def seg_path(pool: OwnerPool, e: fmt.Entry) -> str:
+    return os.path.join(pool.dir, fmt.seg_name(e.seg))
+
+
+def read_super_of(root: str, pool_id: str = "a") -> fmt.Super:
+    fd = os.open(os.path.join(root, "pools", pool_id, "super"), os.O_RDONLY)
+    try:
+        return fmt.read_super(fd)
+    finally:
+        os.close(fd)
+
+
+def pool_files(root: str, pool_id: str = "a", kind: str = "") -> list:
+    """Sorted names of a pool's ``seg.`` and ``log.`` files (or one ``kind``)."""
+    names = os.listdir(os.path.join(root, "pools", pool_id))
+    return sorted(
+        n
+        for n in names
+        if (fmt.SEG_NAME.fullmatch(n) or fmt.LOG_NAME.fullmatch(n))
+        and n.startswith(kind)
+    )
 
 
 def crash_child(root: str, body: str, timeout: float = 120) -> str:
@@ -149,33 +160,35 @@ def journaled_sync(fd):
 
 fmt.pwrite_full = journaled_write
 os.fdatasync = journaled_sync
+pool_mod.LOG_MIN_BLOCKS = 4  # rotate every few appends
 hits = {}
+
+
+def live():
+    print("live", *[key_index(s) for _, s, _ in pool.live()], flush=True)
 
 
 def die(point):
     hits[point] = hits.get(point, 0) + 1
     if (point, hits[point]) == (%(point)r, %(nth)d):
+        live()
         os._exit(9)
 
 
-clock = FakeClock()
-pool = make_pool(root, clock, capacity_bytes=4 << 20)
+pool = make_pool(root)
 pool_mod.fault_hook = die
 rng = random.Random(1)
-live = []
+alive = []
 for i in range(%(nops)d):
     if pool.store([item(i, size_of(i))])[1]:
         print("put", i, flush=True)
-    live.append(i)
-    if len(live) > 6:
-        j = live.pop(rng.randrange(len(live)))
-        if pool.delete([item(j, 1)[0]]):
-            print("del", j, flush=True)
-    clock.advance(0.3)  # G = 1 s: freed extents are reused a few stores later
-    if i %% 7 == 0:
-        pool.heartbeat()
-    if i %% 23 == 22:
-        pool.rotate()
+    alive.append(i)
+    if i %% 3 == 2:
+        read_back(pool, item(i - 1, size_of(i - 1)))  # a hit: copied forward
+    if len(alive) > 6:
+        j = alive.pop(rng.randrange(len(alive)))
+        pool.delete([item(j, 1)[0]])
+live()
 """
 
 
@@ -220,9 +233,10 @@ def power_loss(
         if r[0] != "w" or last_sync.get(r[1], -1) > n:
             continue
         _, path, off, pre = r
-        if not os.path.exists(path):  # an old log the child already unlinked
+        dst = dst_root + path[len(src_root) :]
+        if not os.path.exists(dst):  # a file the child already unlinked
             continue
-        fd = os.open(dst_root + path[len(src_root) :], os.O_RDWR)
+        fd = os.open(dst, os.O_RDWR)
         try:
             for s in range(0, len(pre), 512):
                 if rng.random() < p_lose:
@@ -239,19 +253,21 @@ def size_of(i: int) -> int:
 def power_loss_child(root: str, journal: str, point: str, nth: int, nops: int):
     """Run the power-loss workload in a child that journals every write.
 
-    The child stores ``nops`` keys (sizes ``size_of``), deletes so that freed
-    extents are reused, heartbeats and rotates; before each ``pwrite_full`` it
-    appends the pre-image to ``journal``, after each returned ``fdatasync`` a
-    sync record. It dies at the ``nth`` hit of fault ``point`` (or at the end).
+    The child stores ``nops`` keys (sizes ``size_of``) in a ``make_pool``
+    pool, so old segments drop (hit keys are copied forward), deletes, and
+    rotates its log every few appends; before each ``pwrite_full`` it appends
+    the pre-image to ``journal``, after each returned ``fdatasync`` a sync
+    record. It dies at the ``nth`` hit of fault ``point`` (or at the end).
 
     Returns:
-        ``(acked puts, acked deletes)`` as sets of key indexes.
+        ``(acked, live)``: key indexes whose store returned ok, and the keys
+        the pool indexed when it died (each one published and synced).
     """
     out = crash_child(
         root,
         POWER_CHILD % {"journal": journal, "point": point, "nth": nth, "nops": nops},
     )
-    ops = [ln.split() for ln in out.splitlines() if ln]
-    return {int(i) for op, i in ops if op == "put"}, {
-        int(i) for op, i in ops if op == "del"
-    }
+    lines = [ln.split() for ln in out.splitlines() if ln]
+    acked = {int(ln[1]) for ln in lines if ln[0] == "put"}
+    (live,) = [{int(i) for i in ln[1:]} for ln in lines if ln[0] == "live"]
+    return acked, live

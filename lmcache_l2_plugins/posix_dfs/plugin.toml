@@ -1,6 +1,6 @@
 # Packaging and CPU verification requirements for this plugin only.
 # isal is the hardware crc32; without it the plugin uses zlib.crc32 (same values).
-dependencies = ["lmcache>=0.5.7", "numpy", "isal>=1.6"]
+dependencies = ["lmcache>=0.5.7", "isal>=1.6"]
 
 [verification]
 imports = ["lmcache_l2_plugins.posix_dfs"]

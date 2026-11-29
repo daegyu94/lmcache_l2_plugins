@@ -2,14 +2,13 @@
 """Print the FS x scenario table of wrong-byte counts (matrix_logs/<fs>/*.json)."""
 
 # Standard
-import glob
 import json
 import os
 
 # Third Party
 from settings import LOGS
 
-FS = ["nfs42", "nfs42_nconnect4", "nfs41", "pnfs_ff", "gluster", "cephfs"]
+FS = ["nfs42", "gluster", "cephfs", "lustre"]
 SCEN = [
     ("probe", "probe"),
     ("s1_cross", "1"),
@@ -17,8 +16,9 @@ SCEN = [
     ("s3_kill9", "3"),
     ("s5_capacity", "5"),
     ("s5b_enospc", "5b"),
-    ("s6_race_g*", "6"),
-    ("s6f_fault_g*", "6f fault"),
+    ("s6_race", "6"),
+    ("s6l_late_data", "6l late data"),
+    ("s6r_reordered", "6r reordered"),
     ("s7_partition", "7"),
     ("s7b_partition_bystander", "7b"),
     ("s7c_blocked_peer_path", "7c"),
@@ -36,31 +36,18 @@ def cell(path: str) -> str:
         return "harness error"
     w = d.get("wrong")
     c = "ok" if w is None else str(w)
-    if d.get("passed") is False or d.get("takeover_wait_ok") is False:
+    if d.get("passed") is False:
         c = "FAIL (wrong %s)" % c
-    elif d.get("fault_injected") and not any(d.get("rejects", {}).values()):
+    elif (d.get("late_data") or d.get("reordered_writes")) and not any(
+        d.get("rejects", {}).values()
+    ):
         c = "not exercised (wrong %s)" % c
-    if "lease_s" in d:  # races: the lease each ran with
-        c += " (lease %g s)" % d["lease_s"]
     return c
 
 
 def rows() -> list[tuple[str, str]]:
-    """SCEN with each race pattern expanded to the G values found on disk."""
-    out = []
-    for name, label in SCEN:
-        if not name.endswith("*"):
-            out.append((name, label))
-            continue
-        found = {
-            os.path.basename(p)[: -len(".json")]
-            for p in glob.glob(os.path.join(LOGS, "*", name + ".json"))
-        }
-        for n in sorted(found):
-            g = n[len(name) - 1 :]
-            more = " reordered" if g.endswith("_reorder") else ""
-            out.append((n, "%s G=%s%s" % (label, g.removesuffix("_reorder"), more)))
-    return out
+    """The scenarios in table order."""
+    return list(SCEN)
 
 
 def main() -> None:
