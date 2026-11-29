@@ -21,6 +21,7 @@ SEG = MiB
 
 
 def _pool(root, clock, pool_id="a", segments=4, **kw):
+    kw.setdefault("streams", 1)
     pool = SegmentPool(
         root,
         pool_id,
@@ -129,7 +130,7 @@ def test_a_live_owner_refuses_a_second_one(root, clock, monkeypatch):
 
     monkeypatch.setattr("lmcache_l2_plugins.posix_dfs.segment.fcntl.lockf", busy)
     with pytest.raises(PoolBusyError):
-        SegmentPool(root, "a", 4 * SEG, SEG, clock=clock)
+        SegmentPool(root, "a", 4 * SEG, SEG, streams=1, clock=clock)
     monkeypatch.setattr("lmcache_l2_plugins.posix_dfs.segment.fcntl.lockf", real)
     a.close()
 
@@ -279,3 +280,12 @@ def test_store_drop_race_never_returns_wrong_bytes(root):
     a.close()
     assert wrong == [] and ok[0] > 0
     assert a.counts["dropped_segments"] > 0
+
+
+def test_concurrent_stores_spread_over_the_open_segments(root, clock):
+    a = _pool(root, clock, segments=6, streams=3)
+    entries = [a.store([item(i, 9000)])[0][0][1] for i in range(6)]
+    assert len({e.seg for e in entries}) == 3
+    for i in range(6):
+        assert _own(a, item(i, 9000)) == (None, bytes(item(i, 9000)[2]))
+    a.close()

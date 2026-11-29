@@ -82,6 +82,7 @@ def late_segment_data(delay_s: float = 0.05) -> None:
     """Fault injection (segment layout): a write returns after its header block;
     the payload lands ``delay_s`` later, so the PUT is published first (as on a
     client that buffers O_DIRECT writes)."""
+
     def write(fd, khash, e, src):
         hdr = fmt.aligned_buffer(PAGE)
         hdr[:] = seg_mod.encode_header(khash, e)

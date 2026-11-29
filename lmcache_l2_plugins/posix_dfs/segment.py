@@ -319,6 +319,7 @@ class SegmentPool:
         pool_id: str,
         capacity_bytes: int,
         segment_bytes: int = 1 << 30,
+        streams: int = 4,
         watermark: float = 0.9,
         clock: Optional[Clock] = None,
     ) -> None:
@@ -329,6 +330,9 @@ class SegmentPool:
             pool_id: This server's pool.
             capacity_bytes: Bytes of segments kept; the oldest go beyond it.
             segment_bytes: Size of one segment file.
+            streams: Segments open for appends at once; objects go round-robin,
+                so concurrent stores write different files (a server may
+                serialize writes to one file).
             watermark: Drop segments once used bytes exceed this fraction.
             clock: Clock source; tests pass a fake.
 
@@ -337,8 +341,8 @@ class SegmentPool:
             PoolBusyError: Another live owner holds the pool's lock.
             OSError: O_DIRECT does not work or an I/O failed.
         """
-        if segment_bytes % BLOCK or capacity_bytes < 2 * segment_bytes:
-            raise ValueError("capacity must hold at least two segments")
+        if segment_bytes % BLOCK or capacity_bytes < (streams + 1) * segment_bytes:
+            raise ValueError("capacity must hold at least streams + 1 segments")
         self.root, self.pool_id = root, pool_id
         self.dir = os.path.join(root, "pools", pool_id)
         self.capacity_bytes = capacity_bytes
@@ -363,8 +367,9 @@ class SegmentPool:
         self._seg_fds: dict[SegId, int] = {}
         self._hot: set[bytes] = set()
         self._pins: dict[bytes, int] = {}
-        self._cur: Optional[SegId] = None
-        self._cur_off = 0
+        # Open segments for appends: slot -> [segment, next offset] or None.
+        self._open_segs: list[Optional[list]] = [None] * streams
+        self._rr = 0
         self._seg_n = 0
         self._closed = False
         self.counts = {"dropped_segments": 0, "copied_forward": 0, "sealed": 0}
@@ -567,21 +572,26 @@ class SegmentPool:
 
     def _place(self, length: int, fp: int) -> SegEntry:
         size = BLOCK + fmt.round_up(length, BLOCK)
-        cur = self._cur
-        if cur is None or self._cur_off + size > self.segment_bytes:
+        slot = self._rr % len(self._open_segs)
+        self._rr += 1
+        cur = self._open_segs[slot]
+        if cur is None or cur[1] + size > self.segment_bytes:
             self._seg_n += 1
-            cur = self._cur = (self._sb.epoch, self._sb.nonce, self._seg_n)
-            self._cur_off = 0
-            self._segs[cur] = []
-        e = SegEntry(cur, self._cur_off, length, fp, 0)
-        self._cur_off += size
+            cur = self._open_segs[slot] = [
+                (self._sb.epoch, self._sb.nonce, self._seg_n),
+                0,
+            ]
+            self._segs[cur[0]] = []
+        e = SegEntry(cur[0], cur[1], length, fp, 0)
+        cur[1] += size
         return e
 
     def _seal(self, seg: SegId) -> None:
         with self._lock:
-            if self._cur == seg:
-                self._cur = None
-                self.counts["sealed"] += 1
+            for i, cur in enumerate(self._open_segs):
+                if cur is not None and cur[0] == seg:
+                    self._open_segs[i] = None
+                    self.counts["sealed"] += 1
 
     def _seg_fd(self, seg: SegId) -> int:
         with self._lock:
@@ -684,7 +694,7 @@ class SegmentPool:
                     if used <= self.watermark * self.capacity_bytes:
                         return
                     victim = next(iter(self._segs))
-                    if victim == self._cur:
+                    if any(c is not None and c[0] == victim for c in self._open_segs):
                         return
                     keys = [
                         k

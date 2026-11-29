@@ -217,6 +217,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 config.pool_id,
                 capacity_bytes=int(config.capacity_gb * (1 << 30)),
                 segment_bytes=config.segment_mb << 20,
+                streams=config.num_workers,
             )
         else:
             self._pool = OwnerPool(
