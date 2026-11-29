@@ -59,6 +59,7 @@ except ImportError:
 from lmcache_l2_plugins.posix_dfs import format as fmt
 from lmcache_l2_plugins.posix_dfs.peers import PeerSet, register_pool
 from lmcache_l2_plugins.posix_dfs.pool import OwnerPool
+from lmcache_l2_plugins.posix_dfs.segment import SegmentPeers, SegmentPool
 
 # One handler for the package; pool.py and peers.py log through children.
 init_logger("lmcache_l2_plugins.posix_dfs")
@@ -70,6 +71,12 @@ _MIN_L1_ALIGN = 4096
 
 def _hash(key: ObjectKey) -> bytes:
     return fmt.key_hash(encode_storage_key(key))
+
+
+def _layout(value: Any) -> str:
+    if value not in ("extent", "segment"):
+        raise ValueError("layout must be 'extent' or 'segment'")
+    return value
 
 
 def _positive(d: dict, name: str, default: Any, kind: type) -> Any:
@@ -96,8 +103,16 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
         lease_s: float = 90.0,
         refresh_ms: int = 200,
         num_workers: int = 4,
+        layout: str = "extent",
+        segment_mb: int = 1024,
+        visibility_ms: int = 500,
+        verify: bool = False,
     ) -> None:
         super().__init__()
+        self.layout = layout
+        self.segment_mb = segment_mb
+        self.visibility_ms = visibility_ms
+        self.verify = verify
         self.root = root
         self.pool_id = pool_id
         self.capacity_gb = capacity_gb
@@ -144,6 +159,10 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
             lease_s=_positive(d, "lease_s", 90.0, float),
             refresh_ms=_positive(d, "refresh_ms", 200, int),
             num_workers=_positive(d, "num_workers", 4, int),
+            layout=_layout(d.get("layout", "extent")),
+            segment_mb=_positive(d, "segment_mb", 1024, int),
+            visibility_ms=_positive(d, "visibility_ms", 500, int),
+            verify=bool(d.get("verify", False)),
         )
 
     @classmethod
@@ -197,16 +216,27 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 corrupt, or the mount cannot fence a writer).
             OSError: The filesystem refused O_DIRECT or an I/O failed.
         """
-        self._pool = OwnerPool(
-            config.root,
-            config.pool_id,
-            capacity_bytes=int(config.capacity_gb * (1 << 30)),
-            slab_bytes=config.slab_mb << 20,
-            nfiles=config.nfiles,
-            align_bytes=config.align_kb << 10,
-            grace_s=config.grace_s,
-            lease_s=config.lease_s,
-        )
+        segment = config.layout == "segment"
+        if segment:
+            self._pool = SegmentPool(
+                config.root,
+                config.pool_id,
+                capacity_bytes=int(config.capacity_gb * (1 << 30)),
+                segment_bytes=config.segment_mb << 20,
+                visibility_s=config.visibility_ms / 1000,
+                verify=config.verify,
+            )
+        else:
+            self._pool = OwnerPool(
+                config.root,
+                config.pool_id,
+                capacity_bytes=int(config.capacity_gb * (1 << 30)),
+                slab_bytes=config.slab_mb << 20,
+                nfiles=config.nfiles,
+                align_bytes=config.align_kb << 10,
+                grace_s=config.grace_s,
+                lease_s=config.lease_s,
+            )
         if l1_memory_desc is not None and l1_memory_desc.align_bytes < _MIN_L1_ALIGN:
             self._pool.close()
             raise ValueError(
@@ -215,7 +245,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
             )
         try:
             register_pool(config.root, config.pool_id)
-            self._peers = PeerSet(
+            self._peers = (SegmentPeers if segment else PeerSet)(
                 config.root,
                 config.pool_id,
                 config.refresh_ms / 1000,
@@ -225,7 +255,13 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         except BaseException:
             self._pool.close()
             raise
-        super().__init__(max_capacity_bytes=self._pool.capacity_bytes)
+        # A segment pool evicts by itself (whole segments), so LMCache's
+        # controller gets no capacity to drive.
+        super().__init__(max_capacity_bytes=0 if segment else self._pool.capacity_bytes)
+        if segment:
+            self._pool.on_dropped = lambda skeys, sizes: self._notify_keys_deleted(
+                [decode_storage_key(s) for s in skeys], sizes
+            )
         # Recovered objects are announced once both the identity is set and,
         # after an unclean takeover's wait, the pool has replayed its log.
         self._announce_lock = threading.Lock()
