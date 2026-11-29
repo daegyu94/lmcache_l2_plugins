@@ -665,18 +665,23 @@ def scen_5b() -> dict:
         reads=rd,
         wrong=wrong(rd),
         free_after_mb=free_after_mb,
-        # The filesystem filled up (writes sealed segments, no space left)
-        # and every published object still reads back.
+        # The filesystem filled up (a segment write or the log hit ENOSPC)
+        # and every published object still indexed reads back; the others
+        # were dropped by eviction (capacity is above the free space).
         passed=len(published) > 0
-        and st["sealed"] > 0
+        and (st["sealed"] > 0 or "No space" in (st["log_error"] or ""))
         and free_after_mb < 64
-        and rd.get("own_ok", 0) == len(published)
+        and rd.get("own_ok", 0) == st["objects"]
         and wrong(rd) == 0,
     )
     out = r.finish()
-    shutil.rmtree(
-        root(1, r.ns), ignore_errors=True
-    )  # give the space back to later runs
+    shutil.rmtree(root(1, r.ns), ignore_errors=True)  # give the space back
+    deadline = time.time() + 120
+    while time.time() < deadline:  # GlusterFS frees unlinked space lazily
+        vfs = os.statvfs(MNT % 1)
+        if (vfs.f_bavail * vfs.f_frsize >> 20) >= free_mb * 0.9:
+            break
+        time.sleep(2)
     return out
 
 
