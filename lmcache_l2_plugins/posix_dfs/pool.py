@@ -54,10 +54,9 @@ LOG_NAME = re.compile(r"log\.(\d+)\.(\d+)")
 # A log is preallocated (written) to this many blocks, or 8x the live set.
 LOG_BLOCKS = 16384
 LOG_FILL_CHUNK = 4 << 20
-# Rotate when the log exceeds max(MIN_ROTATE_BLOCKS, 4 x live blocks) ...
+# Rotate when the log exceeds max(MIN_ROTATE_BLOCKS, 4 x live blocks), which
+# bounds cold replay.
 MIN_ROTATE_BLOCKS = 1024
-# ... or is older than this, which bounds cold replay of a long-lived log.
-ROTATE_AGE_S = 3600.0
 # After a failed online rotation (e.g. a full filesystem), commits and deletes
 # do not retry it for this long; a log that fills meanwhile still rotates.
 ROTATE_RETRY_S = 60.0
@@ -909,7 +908,6 @@ class OwnerPool:
                 "%s: log %s holds gens of epoch %d >= %d"
                 % (self.dir, log_name, max_gen >> 32, self._sb.epoch)
             )
-        self._log_born = self.clock.monotonic()
         with self._lock:
             for khash, (e, skey) in live.items():
                 rec = len(fmt.encode_put(khash, e, skey))
@@ -1300,9 +1298,7 @@ class OwnerPool:
         if now < self._rotate_retry_at:
             return
         live_blocks = -(-self._live_rec_bytes // (BLOCK - 64))
-        too_long = self._log_next > max(MIN_ROTATE_BLOCKS, 4 * live_blocks)
-        too_old = now - self._log_born > ROTATE_AGE_S
-        if too_long or too_old:
+        if self._log_next > max(MIN_ROTATE_BLOCKS, 4 * live_blocks):
             try:
                 self._rotate()
             except PoolFencedError:
@@ -1386,7 +1382,6 @@ class OwnerPool:
         self._log_fd, self._log_path_name = fd, name
         self._log_next = len(data) // BLOCK
         self._log_cap = cap
-        self._log_born = self.clock.monotonic()
         if old >= 0:
             self.counters["rotations"] += 1
             self._unlinks.append(

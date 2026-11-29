@@ -501,14 +501,14 @@ A brand-new pool needs no quarantine: no reader can hold an entry for it.
 
 ### 6.2 Online rotation
 
-When `log_blocks > max(1024, 4 × live_blocks)`, the log is older than 1 h or the
-preallocated log is full, under the log lock and after the triggering batch is
+When `log_blocks > max(1024, 4 × live_blocks)` or the preallocated log is
+full, under the log lock and after the triggering batch is
 published: write `log.<epoch>.<n+1>` (one PUT per live key, then
 SNAPSHOT_END), `fdatasync`, fence-check and write `super` naming it, unlink the
 old log G later. A failure before the `super` write (ENOSPC while filling,
 a failed sync) unlinks the new log, fencing the owner if even that fails, so
 no complete log newer than the current one is left behind while appends go
-on (§6.1 step 5); the name is not reused. A size or age rotation that failed
+on (§6.1 step 5); the name is not reused. A size rotation that failed
 is retried only 60 s later, as each attempt writes a whole log. The owner
 adopts the new `super` only after its write succeeds; a failed `super` write
 self-fences, because the owner no longer knows which log readers follow. No append
