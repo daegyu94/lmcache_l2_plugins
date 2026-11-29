@@ -24,9 +24,8 @@ performance is not measured.
 | Maintainer | daegyu94 (GitHub) |
 | LMCache | >= 0.5.7 |
 
-On a node-local disk use LMCache's `fs_native` adapter instead: there every
-synced manifest append pays a journal commit (34 to 54 % of store throughput
-on NVMe ext4).
+It is meant for a filesystem that several servers mount; on a node-local disk
+use LMCache's `fs_native` adapter.
 
 The design (format, ordering, fencing, invariants) is in
 [docs/design/posix_dfs/shared-l2.md](https://github.com/LMCache/lmcache_l2_plugins/blob/main/docs/design/posix_dfs/shared-l2.md).
@@ -97,12 +96,27 @@ tests them against the live pools it reads:
 
 - A pool whose owner's lock this server cannot see fails closed (listed in
   `peers_failed`): its keys miss until that owner restarts.
-- If an open fd here does not see another server's `super` write within
-  `0.1 x grace_s`, this server stops reading other pools and stops storing
-  and serving its own (`contract_violation` in its status) until it restarts.
+- If an open fd here does not see a `super` or manifest write of another
+  server within `0.1 x grace_s` of a fresh open seeing it, this server stops
+  reading other pools and stops storing and serving its own
+  (`contract_violation` in its status) until it restarts.
 
-The lock lease, buffered access, the manifest part of 3 and requirement 4 are
-not checked; meeting them is up to the operator:
+These checks do not see staleness that a fresh open shares. Before using a
+mount, run the qualification check on two or more clients at the same time
+(no root needed; each prints a JSON report and exits 0 on PASS):
+
+```bash
+python -m lmcache_l2_plugins.posix_dfs.qualify \
+    --dir /mnt/dfs/lmcache-l2-qualify --node "$(hostname)" --nodes 2
+```
+
+It checks O_DIRECT, that each client sees the others' fcntl locks, and that
+overwrites and appends shaped like a pool's become visible through held fds
+within `0.1 x grace_s` (pass `--grace-s` if yours differs), measured by round
+trips on one clock. A pass covers those clients under that load only.
+
+The lock lease, buffered access and requirement 4 are not checked; meeting
+them is up to the operator:
 
 - **NFS**: 4.x and a `sync` export. NFSv3 locks have no lease: the lock of
   a lost client can block the next owner of its pool with `PoolBusyError`

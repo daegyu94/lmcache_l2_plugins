@@ -74,10 +74,10 @@ far are single-host (§11).
 | cost | when | size |
 |---|---|---|
 | Manifest polling | every `refresh_ms`, whether or not keys change | about `N x (2 x min(N, 16) + 1)` small reads per `refresh_ms` over a fleet of N servers (§8) |
-| CRC | every store and load, whole object | `isal` crc32 about 26 to 36 GiB/s per core (aarch64); with the rest of the Python path, client CPU per GiB was 1.3 to 2.0 times `fs_native`'s on NFS 4.2 and 1.4 to 2.9 times on GlusterFS (one host, LMCache/lmcache_l2_plugins#9) |
+| CRC | every store and load, whole object | client CPU per GiB was 1.3 to 2.0 times `fs_native`'s on NFS 4.2 and 1.4 to 2.9 times on GlusterFS (one host, LMCache/lmcache_l2_plugins#9). On NFS 4.2 the CRC (`isal`, about 36 GiB/s per core on aarch64) is 83 to 90 % of the difference at 16 MiB objects and 64 to 73 % at 4 MiB; with it removed for the measurement, the rest of the Python path is within 0.002 to 0.017 s/GiB of `fs_native` |
 | Grace period | a freed extent waits `grace_s`; after a restart all free space does | headroom `(1 - watermark) x capacity >= bandwidth x (grace_s + 1 s)`; stores fail for `grace_s` after a restart |
 | Takeover wait | after an unclean stop | about `lease_s / 2 + 1.5 s` with lookups missing (46.5 s by default, §7.3) |
-| Synced manifest | one `fdatasync` per group commit | within noise on NFS 4.2 and GlusterFS (one host); 34 to 54 % of store throughput on a local NVMe |
+| Synced manifest | one `fdatasync` per group commit | within noise on NFS 4.2 and GlusterFS (one host) |
 | Freshness | a peer hit needs a refresh within `0.9 x grace_s` | a stalled reader misses |
 | Copies | one per owner, no dedup | §8.2 |
 
@@ -344,8 +344,7 @@ append is synced.
   stores in flight, 4 and 16 MiB objects, medians of 5): NFS 4.2 at RTT 0
   and 1 ms and GlusterFS within ±2 %, inside the run-to-run range (an
   O_DIRECT write there is already stable when it returns, so the sync sends
-  no extra RPC); local ext4 on NVMe 34 % (16 MiB) to 54 % (4 MiB) lower, as
-  each sync commits the journal. Syncing data too would only reduce misses, at a cost: on GlusterFS
+  no extra RPC). Syncing data too would only reduce misses, at a cost: on GlusterFS
   (README volume options, one host, 1 MiB objects, 8 data files) it took 4
   concurrent single-object stores from about 720 to 510 MiB/s, and with
   the README options a returned write is visible at once anyway.
@@ -355,9 +354,13 @@ append is synced.
   I/O: on the reader side `quick-read`, `io-cache` and `read-ahead` may
   serve a stale `super` or log block, which breaks the δ rule above (I3),
   and on the writer side write-behind may land a header before its payload,
-  which makes early reads bare CRC trials. Neither was reproduced (the
-  scenario runs with default options gave 0 wrong bytes); the reader-side caching was not
-  checked against the GlusterFS source. Start cannot check them, because a
+  which makes early reads bare CRC trials. Neither was reproduced: runs
+  with the default options gave 0 wrong bytes, the contract checks (§7.1)
+  never fired and the qualification check (§10) passed with a 0.10 s worst
+  round trip, while an unsynced O_DIRECT overwrite was invisible to another
+  client in 20 of 20 probes (the plugin syncs every manifest and super
+  write). The reader-side caching was not checked against the GlusterFS
+  source. Start cannot check them, because a
   client cannot read the volume options.
 - **What a crash can lose.** `kill -9` loses nothing that returned: the
   kernel, FUSE daemon, server or device already holds it. A power loss of the owner's host
@@ -561,9 +564,11 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
      same way. Probing once per epoch misses a lock lost later in the epoch,
      and in exchange does not fail a pool whose late write follows an
      expired lease.
-  2. *Held-fd visibility.* Read the peer's `super` through a newly opened fd.
-     If that copy is newer than the one the held fd returned, the held fd
-     must return it by the first refresh that starts `δ = 0.1 x G` later
+  2. *Held-fd visibility.* Read the peer's `super`, and the log block after
+     the held fd's tail, through newly opened fds. If the fresh `super` is
+     newer than the one the held fd returned, or the fresh fd reads a valid
+     block there, the held fd must return it by the first refresh that
+     starts `δ = 0.1 x G` later
      (measured from the fresh read, not from the writer's `fdatasync`, so it
      is a little stricter than the contract). If not, this client's reads
      are stale: it stops reading every peer (misses as `contract`), its owner
@@ -576,7 +581,22 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
   validation of §5 bounds what a reader accepts.
 - What the checks cannot see: a cluster-wide lock without a lease (see
   above), staleness that a fresh open shares, and data visibility, which may
-  be late anyway (§4.1).
+  be late anyway (§4.1). The qualification check
+  (`python -m lmcache_l2_plugins.posix_dfs.qualify`, run on two or more
+  clients before use) also sees staleness that a fresh open shares: each
+  client echoes the other clients' `super`-sized overwrites and log-sized
+  appends through held fds, so a round trip bounds visibility in both
+  directions on one clock. It tests the clients and load it runs on only.
+- **Known techniques.** The epoch in every header and `gen` is a fencing
+  token: a zombie's late write is rejected by readers, not prevented. The
+  wait of `lease_s / 2` after taking the lock before replay plays the role
+  of Chubby's lock-delay. A commit watermark (the owner writing its last
+  synced log block into `super`) was considered for the log check: log
+  blocks are write-once and sealed, so a reader never applies a partial
+  commit and a watermark would add only a lag detector, at heartbeat
+  granularity (`lease_s / 6`, 15 s by default, more than `grace_s`) unless
+  `super` were rewritten on every commit; the fresh-open check above needs
+  no format change.
 
 ### 7.2 O_DIRECT
 
@@ -935,8 +955,9 @@ on one workload, with and without both.
   those blocks (on GlusterFS: the README volume options, §4.1); (3) a
   returned `fdatasync` reaches stable storage (NFS `sync` exports); (4) nobody accesses pool files with buffered I/O (a
   page-cache copy on one client is not invalidated by another client's
-  O_DIRECT write). Precondition (2) through held fds of `super`, and the
-  lock requirement, are checked against live peers (§7.1); the rest are
+  O_DIRECT write). Precondition (2) through held fds of `super` and the
+  log, and the lock requirement, are checked against live peers (§7.1),
+  and between chosen clients by the qualification check; the rest are
   assumed.
 - **Follow-up: contract hardening** (not implemented). Three steps would
   turn more of the contract from assumed into checked or tolerated: (1) a
