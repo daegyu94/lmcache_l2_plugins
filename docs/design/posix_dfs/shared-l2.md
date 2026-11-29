@@ -241,25 +241,13 @@ log block = magic DFSL, epoch u32, block_no u64, nrec u16, nbytes u16, records..
    batch has returned. Data is never synced, on any filesystem: a reader
    that sees the PUT before the data gets a validation miss, not wrong bytes
    (§4.1).
-4. **Re-read `super`** through the locked fd, unless a check (commit or
-   heartbeat) passed less than `super_recheck_s` = `lease_s / 60` (a tenth of
-   the heartbeat period, 1.5 s by default) ago on `CLOCK_BOOTTIME`, timestamp
-   taken before that read; a higher epoch self-fences. Start refuses
-   `lease_s / 60 ≥ 0.9 G`, so the interval stays inside the G − δ freshness
-   window (§5.3). What this guarantees: an owner superseded while its lease
-   still runs publishes no PUT more than `lease_s / 60` after the epoch bump
-   became visible to it. It does not stop data writes: those precede the
-   check, and between commits only the heartbeat (every `lease_s / 6`) reads
-   `super`. Start refuses rather than warns, so no pool runs with a bound
-   it cannot meet; at the defaults (90 s, G = 5 s) it is 1.5 s. This is cheap
-   insurance, not the fence in the proof: epoch-named logs already make a
-   zombie's appends invisible, and the lease check (step 1) still runs on
-   every commit. Bounding it to one read per interval removes a serial round
-   trip from most stores on any filesystem. An unclean takeover replays only
-   after waiting out the old owner's lease (§7.3), so PUTs a stale owner
-   publishes inside the interval are replayed, not lost or overlapped. Heartbeat,
-   rotation and clean close always read `super`, because each precedes a
-   `super` write.
+4. **No `super` re-read.** Epoch-named logs make a superseded owner's
+   appends invisible to readers that follow the new `super`, the lease check
+   (step 1) runs on every commit, and an unclean takeover replays only after
+   waiting out the old owner's lease (§7.3), so PUTs a superseded owner
+   publishes before its next heartbeat (at most `lease_s / 6`) are replayed,
+   not lost or overlapped. Heartbeat, rotation and clean close read `super`,
+   because each precedes a `super` write.
 5. **Append** the batch's PUT blocks (an append never shares a block with an
    earlier one), then `fdatasync` it (§4.1). **Any** append failure (EIO, ENOSPC,
    EDQUOT, ETIMEDOUT on a soft mount) fails the batch and self-fences: the
@@ -269,8 +257,7 @@ log block = magic DFSL, epoch u32, block_no u64, nrec u16, nbytes u16, records..
 
 **Group commit.** Steps 4 to 6 run under the log lock for every batch whose
 writes have returned by the time the lock is free: the first such store takes
-them all, re-checks the lease (step 1) and, at most once per
-`super_recheck_s`, `super` (step 4), appends once for the
+them all, re-checks the lease (step 1), appends once for the
 group, publishes each batch and marks it done; the others find their batch
 done and return. Each batch joins a group only after its own `pwritev`s
 returned, so the lease check follows them and precedes the append that
@@ -278,9 +265,8 @@ publishes them. If a check fails, every batch of the group fails and its extents
 quarantined like a failed data write (no PUT names them). Any failure once the
 append has started fences the owner first (the PUTs may have landed, step 5),
 then fails the whole group. On a sync-exported NFS a 4 KiB append is a
-`FILE_SYNC` WRITE, a server-side sync, and a `super` re-read is a READ;
-grouping divides the appends by the group size, and the reads are at most
-one per `super_recheck_s`.
+`FILE_SYNC` WRITE and a server-side sync; grouping divides the appends by
+the group size.
 
 **Delete:** remove unpinned keys from the index, append DEL (synced as in step 5), then push
 `(t_mono_after_append + G, extent)` onto the quarantine FIFO. Only after the
@@ -664,8 +650,7 @@ themselves do.
 - **Sequential starts** (B starts after A's epoch bump is durable). B reads
   `super`, takes epoch `e + 1` over A's `e` and, as A's close was not clean,
   waits out A's lease before it replays (§6.1, §7.3). A fences at its next
-  `super` check: the first group commit `super_recheck_s` or more after its
-  last check, or the next heartbeat (at most `lease_s / 6`), and at the
+  heartbeat (at most `lease_s / 6`), and at the
   latest at heartbeat age `lease_s / 2`. Everything A appends until then is
   in A's log when B replays it, so B indexes A's final state; A's reuse of an
   extent after its own DEL is replayed as such instead of overlapping an

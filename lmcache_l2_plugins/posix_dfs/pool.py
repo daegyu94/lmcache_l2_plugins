@@ -352,14 +352,12 @@ class OwnerPool:
             grace_s: Quarantine before a freed extent is reused (G).
             lease_s: Owner lease; batches stop at lease/2 without a heartbeat,
                 and an unclean takeover waits ``takeover_wait_s()`` (about
-                lease/2) before it replays. ``lease_s / 60`` must be below
-                ``0.9 * grace_s``.
+                lease/2) before it replays.
             clock: Clock source; tests pass a fake.
             heartbeat: Start the heartbeat thread (tests drive it by hand).
 
         Raises:
-            ValueError: The geometry is invalid, or ``lease_s / 60`` is not
-                below ``0.9 * grace_s``.
+            ValueError: The geometry is invalid.
             MountRefusedError: The filesystem has no O_DIRECT or no fcntl locks.
             PoolBusyError: Another owner holds the pool.
             PoolMismatchError: The pool on disk has another geometry.
@@ -369,16 +367,6 @@ class OwnerPool:
         """
         if align_bytes % BLOCK or slab_bytes % align_bytes or nfiles < 1:
             raise ValueError("align_bytes, slab_bytes or nfiles is invalid")
-        # Commits re-read super at most every lease_s / 60, so a superseded
-        # owner publishes no PUT more than lease_s / 60 after the epoch bump
-        # became visible to it; below 0.9 G that bound stays inside the
-        # freshness window (design §5.3). Insurance, not part of the proof:
-        # refused rather than warned, so no pool runs with a bound it misses.
-        if lease_s / 60 >= 0.9 * grace_s:
-            raise ValueError(
-                "lease_s / 60 (%.3f s) must be below 0.9 x grace_s (%.3f s): "
-                "lower lease_s or raise grace_s" % (lease_s / 60, 0.9 * grace_s)
-            )
         self.nslabs = capacity_bytes // slab_bytes
         if self.nslabs < 1:
             raise ValueError("capacity must hold at least one slab")
@@ -391,8 +379,6 @@ class OwnerPool:
         self.max_object_bytes = slab_bytes // 4
         self.grace_s = grace_s
         self.lease_s = lease_s
-        # Store commits re-read super at most this often (design §4 step 4).
-        self.super_recheck_s = lease_s / 60
         self.capacity_bytes = self.nslabs * slab_bytes
         self.clock = clock or Clock()
 
@@ -433,7 +419,6 @@ class OwnerPool:
         # Called (heartbeat thread) when a deferred recovery has indexed the pool.
         self.on_recovered: Optional[Callable[[], None]] = None
         # BOOTTIME start of the last super check that passed (see _commit).
-        self._super_ok_at = float("-inf")
         # Monotonic time before which _maybe_rotate does not retry a failure.
         self._rotate_retry_at = float("-inf")
 
@@ -472,8 +457,7 @@ class OwnerPool:
 
         Batches whose writes return while another append runs are published
         together by the next append (group commit): one log write for the
-        group, and a ``super`` check unless one passed less than
-        ``super_recheck_s`` ago.
+        group.
 
         Args:
             items: ``(key_hash, storage_key, payload, fmt_fp)`` per object.
@@ -1217,7 +1201,6 @@ class OwnerPool:
         """Fence on a newer incarnation; return the copy that was read."""
         if self.fenced is not None:
             raise PoolFencedError(self.fenced)
-        t0 = self.clock.boottime()
         try:
             seen = fmt.read_super(self._super_fd)
         except OSError as err:
@@ -1226,9 +1209,8 @@ class OwnerPool:
         if seen is None:  # both copies torn: a newer owner cannot be ruled out
             self._fence("no valid super copy")
             raise PoolFencedError(self.fenced)
-        if (
-            seen.epoch > self._sb.epoch
-            or (seen.epoch == self._sb.epoch and seen.boot_nonce != self._sb.boot_nonce)
+        if seen.epoch > self._sb.epoch or (
+            seen.epoch == self._sb.epoch and seen.boot_nonce != self._sb.boot_nonce
         ):
             self._fence("superseded by epoch %d" % seen.epoch)
             raise PoolFencedError(self.fenced)
@@ -1238,7 +1220,6 @@ class OwnerPool:
                 self.pool_id,
                 seen.epoch,
             )
-        self._super_ok_at = t0
         return seen
 
     def _write_super(self, sb: Super) -> None:
@@ -1291,10 +1272,6 @@ class OwnerPool:
                 [fmt.encode_put(k, e, s) for _, k, s, e in b.written] for b in group
             ]
             self._check_writable()
-            # Insurance, not the fence (design §4 step 4); heartbeat, rotation
-            # and close always read super.
-            if self.clock.boottime() - self._super_ok_at >= self.super_recheck_s:
-                self._check_super()
             appended = True  # from here the PUTs may have landed
             self._append([r for rs in recs for r in rs])
             fault("store.after_put")

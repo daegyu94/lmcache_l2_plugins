@@ -721,8 +721,7 @@ def scen_6f() -> dict:
 
 def race(name: str, g: float, fault: bool = False, reorder: bool = False) -> dict:
     r = Run(name)
-    # The pool refuses lease_s / 60 >= 0.9 G; 50 G keeps a margin below that.
-    lease = min(ARGS.lease, 50 * g)
+    lease = ARGS.lease
     ags = {i: r.agent(i) for i in (1, 2, 3, 4)}
     opens = {
         i: a.call(
@@ -1283,8 +1282,6 @@ def main() -> None:
         "--race-g", type=lambda s: [float(x) for x in s.split(",")], default=[1.0, 0.1]
     )
     # 6f: an undersized G (one refresh_ms is 0.1 s) with freshness bypassed.
-    # Not 0.01: its lease (50 G = 0.5 s) fenced the owner before its first
-    # store on NFS 4.2 and GlusterFS here; 0.05 gives a 2.5 s lease.
     ap.add_argument("--fault-g", type=float, default=0.05)
     ARGS = ap.parse_args()
     summary = {}

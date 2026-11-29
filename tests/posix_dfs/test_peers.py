@@ -206,23 +206,23 @@ def test_put_visible_before_its_data_is_a_miss_then_a_hit(
     a.close()
 
 
-def test_put_inside_the_super_recheck_window_during_takeover_is_kept(
+def test_put_before_the_next_heartbeat_during_takeover_is_kept(
     root, clock, monkeypatch
 ):
-    """§7.4 sequential start: owner A publishes inside its no-recheck window
+    """§7.4 sequential start: owner A publishes before its next heartbeat
     after B bumped the epoch. B replays only after waiting out A's lease, so
     B and a reader that follows B's super index that PUT, and A, whose lease
     has lapsed by then, is fenced for good."""
     a = _owner(root, clock, "a")
     x1, x2, x3 = item(1, 9000), item(2, 9000), item(3, 9000)
-    assert a.store([x1])[1]  # A's super check passes now
+    assert a.store([x1])[1]
     # A second owner of the same pool in this process (a node-local lock).
     monkeypatch.setattr(pool_mod, "_owned", set())
     b = make_pool(
         root, clock, pool_id="a", wait=False, lease_s=a.lease_s, grace_s=a.grace_s
     )
     assert b.recovering and b.lookup(x1[0]) is None
-    assert a.store([x2])[1]  # inside A's window: published to A's own log
+    assert a.store([x2])[1]  # before A's heartbeat: published to its own log
     clock.advance(b.takeover_wait_s())
     b.heartbeat()
     assert not b.recovering

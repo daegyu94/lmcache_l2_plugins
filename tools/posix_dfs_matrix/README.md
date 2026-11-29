@@ -44,10 +44,9 @@ objects); `2` join and leave; `3` kill -9 mid-store and takeover
 (`takeover_wait_ok` needs the new owner recovering right after its open and
 waiting lease/2 + 0.1 G + 1 s); `5` capacity;
 `5b` ENOSPC; `6` reuse race (small owner pool, readers read live and deleted
-names; `--race-g`, `--race-s`; each race runs with `lease_s` =
-min(`--lease`, 50 G), as the pool refuses `lease_s / 60 >= 0.9 G`, and fails
-unless every open succeeded, some read validated and the owner never fenced); `6f` fault-injected reuse race: G undersized
-(`--fault-g`, default 0.05 s; at 0.01 s the 0.5 s lease fenced the owner) and the readers' freshness check bypassed with a
+names; `--race-g`, `--race-s`; each race fails unless every open succeeded,
+some read validated and the owner never fenced); `6f` fault-injected reuse race: G undersized
+(`--fault-g`, default 0.05 s) and the readers' freshness check bypassed with a
 frozen BOOTTIME clock, run once with the filesystem's write order and once with
 the owner's data blocks written last first, so only header and CRC checks
 remain (results list `rejects` by reason: crc, header, generation, short,

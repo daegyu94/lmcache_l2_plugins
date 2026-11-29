@@ -631,33 +631,28 @@ def test_second_owner_in_one_process_is_busy(root):
 def _grouped_stores(pool, monkeypatch, batches, during_check=None):
     """Store ``batches`` from one thread each, all but the first in one group.
 
-    The first store's ``super`` re-read blocks until every other store has
-    returned from its data writes (and waits a little more, so they queue for
-    the log); ``during_check`` runs at that point. Returns the ``store`` result
-    per batch and how many super re-reads and PUT appends the stores made.
+    The first store's PUT append blocks, holding the log lock, until every
+    other store has returned from its data writes (and waits a little more,
+    so they queue for the log); ``during_check`` runs at that point, before
+    that append. Returns the ``store`` result per batch and how many log
+    writes and PUT appends the stores made.
     """
-    pool.clock.advance(pool.super_recheck_s)  # the first commit re-reads super
     arrived = threading.Semaphore(0)
     gate = {"first": True}
-    counts = {"super": 0, "put": 0, "log": 0}
-    real_read_super = fmt.read_super
+    counts = {"put": 0, "log": 0}
     real_pwrite = fmt.pwrite_full
 
     def pwrite_full(fd, *args):
         if _is_log(fd):
             counts["log"] += 1
+            if gate["first"]:
+                gate["first"] = False
+                for _ in batches[1:]:
+                    arrived.acquire()
+                time.sleep(0.2)  # let them reach the log lock
+                if during_check is not None:
+                    during_check()
         return real_pwrite(fd, *args)
-
-    def read_super(fd):
-        counts["super"] += 1
-        if gate["first"]:
-            gate["first"] = False
-            for _ in batches[1:]:
-                arrived.acquire()
-            time.sleep(0.2)  # let them reach the log lock
-            if during_check is not None:
-                during_check()
-        return real_read_super(fd)
 
     def hook(point):
         if point == "store.after_data" and threading.current_thread().name != "s0":
@@ -665,7 +660,6 @@ def _grouped_stores(pool, monkeypatch, batches, during_check=None):
         if point == "store.after_put":
             counts["put"] += 1
 
-    monkeypatch.setattr(fmt, "read_super", read_super)
     monkeypatch.setattr(fmt, "pwrite_full", pwrite_full)
     monkeypatch.setattr(pool_mod, "fault_hook", hook)
     results: list = [None] * len(batches)
@@ -676,7 +670,7 @@ def _grouped_stores(pool, monkeypatch, batches, during_check=None):
     first = threading.Thread(target=run, args=(0,), name="s0")
     first.start()
     deadline = time.monotonic() + 5
-    while counts["super"] == 0 and time.monotonic() < deadline:
+    while counts["log"] == 0 and time.monotonic() < deadline:
         time.sleep(0.001)  # s0 is the leader of the first group
     rest = [
         threading.Thread(target=run, args=(i,), name="s%d" % i)
@@ -687,18 +681,16 @@ def _grouped_stores(pool, monkeypatch, batches, during_check=None):
     for t in [first] + rest:
         t.join(30)
     monkeypatch.setattr(pool_mod, "fault_hook", None)
-    monkeypatch.setattr(fmt, "read_super", real_read_super)
     monkeypatch.setattr(fmt, "pwrite_full", real_pwrite)
     return results, counts
 
 
-def test_concurrent_stores_share_one_super_check_and_one_append(root, monkeypatch):
+def test_concurrent_stores_share_one_append(root, monkeypatch):
     """Group commit: stores waiting for the log are published by one append."""
     pool = make_pool(root, capacity_bytes=16 * MiB)
     batches = [[item(10 * i + j, 3000 + i) for j in range(1 + i % 3)] for i in range(8)]
     results, counts = _grouped_stores(pool, monkeypatch, batches)
-    # The second group commits within super_recheck_s of the first check.
-    assert counts == {"super": 1, "put": 2, "log": 2}
+    assert counts == {"put": 2, "log": 2}
     for b, (stored, ok) in zip(batches, results, strict=True):
         assert ok and [i for i, _ in stored] == list(range(len(b)))
     every = [it for b in batches for it in b]
@@ -723,8 +715,8 @@ def test_failed_group_append_fails_every_batch_of_the_group(root, monkeypatch):
         def wrapper(fd, bufs, offset, total):
             real(fd, bufs, offset, total)
             if _is_log(fd):
-                log_writes.append(offset)
-                if len(log_writes) == 2:
+                log_writes.append(offset)  # from the second group's append on
+                if len(log_writes) == 1:
                     raise OSError(errno.ENOSPC, "x")
 
         monkeypatch.setattr(fmt, "pwrite_full", wrapper)
@@ -770,28 +762,6 @@ def test_data_write_failure_fails_only_its_batch_in_a_group(root, monkeypatch):
     assert pool.fenced is None
     assert {k for k, _, _ in pool.live()} == {b[0][0] for b in batches}
     assert pool.extents()["inflight"] == []
-    _check_partition(pool)
-    pool.close()
-
-
-def test_fence_during_a_group_publishes_none_of_it(root, monkeypatch):
-    """I5: the group's super re-read sees a newer owner; nothing is appended."""
-    pool = make_pool(root, capacity_bytes=16 * MiB)
-    batches = [[item(i, 3000)] for i in range(5)]
-
-    def takeover():
-        sb = _super(root)
-        fd = os.open(os.path.join(root, "pools", "a", "super"), os.O_RDWR)
-        newer = replace(sb, epoch=sb.epoch + 1, seq=sb.seq + 1)
-        os.pwrite(fd, newer.encode(), (newer.seq % 2) * BLOCK)
-        os.close(fd)
-
-    results, counts = _grouped_stores(pool, monkeypatch, batches, during_check=takeover)
-    # The first group's own check already read the newer super.
-    assert counts["put"] == 0 and counts["log"] == 0
-    assert all(r == ([], False) for r in results)
-    assert pool.fenced is not None
-    assert pool.live() == [] and pool.extents()["inflight"] == []
     _check_partition(pool)
     pool.close()
 
@@ -943,39 +913,6 @@ def test_higher_epoch_in_super_fences_the_owner(root):
     with pytest.raises(PoolFencedError):
         pool.store([item(2, 100)])
     assert pool.lookup(item(1, 100)[0]) is None
-    pool.close()
-
-
-def test_commit_rereads_super_at_most_once_per_recheck_interval(
-    root, clock, monkeypatch
-):
-    """A newer owner is caught by the first commit super_recheck_s after the
-    last check."""
-    pool = make_pool(root, clock)
-    clock.advance(pool.super_recheck_s)  # past the check at start
-    reads = []
-    real = fmt.read_super
-
-    def counted(fd):
-        reads.append(fd)
-        return real(fd)
-
-    monkeypatch.setattr(fmt, "read_super", counted)
-    assert pool.store([item(1, 100)])[1]
-    assert pool.store([item(2, 100)])[1]  # same instant: no re-read
-    assert len(reads) == 1
-    sb = _super(root)
-    fd = os.open(os.path.join(root, "pools", "a", "super"), os.O_RDWR)
-    newer = replace(sb, epoch=sb.epoch + 1, seq=sb.seq + 1)
-    os.pwrite(fd, newer.encode(), (newer.seq % 2) * BLOCK)
-    os.close(fd)
-    clock.advance(pool.super_recheck_s * 0.99)
-    assert pool.store([item(3, 100)])[1]  # within the interval: published
-    clock.advance(pool.super_recheck_s * 0.02)
-    assert pool.store([item(4, 100)]) == ([], False)
-    own = [r for r in reads if r == reads[0]]  # _super() reads through its own fd
-    assert len(own) == 2 and pool.fenced is not None
-    monkeypatch.undo()
     pool.close()
 
 
@@ -1333,13 +1270,6 @@ def test_writes_past_half_lease_are_refused_everywhere(root, clock):
     pool.close()
     sb = _super(root)
     assert sb.seq == seq and not sb.clean_close and sb.log_name == name
-
-
-def test_lease_that_outlasts_the_freshness_window_is_refused(root):
-    """Commits re-read super every lease_s / 60, which must stay below G - delta."""
-    with pytest.raises(ValueError, match="lease_s / 60"):
-        make_pool(root, grace_s=1.0, lease_s=54.0)  # 0.9 s, not below 0.9 G
-    make_pool(root, grace_s=1.0, lease_s=53.0).close()
 
 
 def _fail_new_log_writes(monkeypatch, pool, err):
