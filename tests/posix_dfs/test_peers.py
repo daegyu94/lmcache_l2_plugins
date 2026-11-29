@@ -3,6 +3,7 @@
 
 # Standard
 from dataclasses import replace
+import errno
 import fcntl
 import os
 import random
@@ -1031,6 +1032,85 @@ def test_replaced_pool_is_reopened_by_inode_check(root, clock):
     assert _read(peers, y) == (None, bytes(y[2]))
     assert _read(peers, x)[0] == "absent"
     peers.close()
+
+
+def test_recreated_pool_is_read_after_an_estale_reopen(root, clock, monkeypatch):
+    """A recreated pool restarts at epoch 1, seq 0: a reopen after ESTALE (an
+    NFS client's view of the replaced files) must not compare it with the old
+    pool's epoch and seq."""
+    a = _owner(root, clock, "a")
+    for _ in range(5):
+        a.heartbeat()  # the old pool's seq is ahead of a new pool's
+    peers = _reader(root, clock, a)
+    x, y = item(1, 9000), item(2, 9000)
+    a.store([x])
+    _settle(peers)
+    assert _read(peers, x)[0] is None
+    a.close()
+    shutil.rmtree(os.path.join(root, "pools", "a"))
+    crash_child(
+        root,
+        """
+        pool = make_pool(root)
+        pool.store([item(2, 9000)])
+        pool.close()
+        """,
+    )
+    real, raised = fmt.read_super, []
+
+    def estale_once(fd):
+        if not raised:
+            raised.append(fd)
+            raise OSError(errno.ESTALE, "stale file handle")
+        return real(fd)
+
+    monkeypatch.setattr(fmt, "read_super", estale_once)
+    for _ in range(5):  # far fewer than INODE_CHECK_TICKS
+        _settle(peers)
+    assert raised and _read(peers, y) == (None, bytes(y[2]))
+    peers.close()
+
+
+def test_fresh_log_has_block_reads_one_block(tmp_path):
+    path = str(tmp_path / "log")
+    good = fmt.pack_blocks([fmt.encode_del(1, b"k" * 16)], 3, 0)
+    bad = fmt.pack_blocks([bytes([5]) + bytes(15)], 3, 1)  # unknown type 5
+    with open(path, "wb") as f:
+        f.write(good + bad + b"\xff" * fmt.BLOCK)
+    assert peers_mod.fresh_log_has_block(path, 3, 0)
+    assert not peers_mod.fresh_log_has_block(path, 4, 0)  # another epoch
+    assert peers_mod.fresh_log_has_block(path, 3, 1)  # valid but malformed
+    assert not peers_mod.fresh_log_has_block(path, 3, 2)  # the end
+    assert not peers_mod.fresh_log_has_block(path, 3, 3)  # past the file
+
+
+def test_log_rotation_clears_a_pending_log_check(root, clock, monkeypatch):
+    a = _owner(root, clock, "a")
+    a.store([item(1, 9000)])
+    monkeypatch.setattr(pool_mod, "owned_in_process", lambda d: False)
+    monkeypatch.setattr(peers_mod, "lock_visible", lambda fd: True)
+    calls = []
+
+    def ahead_once(*args):  # the held fd never sees it: only a new log ends it
+        calls.append(args)
+        return len(calls) == 1
+
+    monkeypatch.setattr(peers_mod, "fresh_log_has_block", ahead_once)
+    mine = _owner(root, clock, "r")
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False, on_violation=mine.fence)
+    try:
+        for _ in range(peers_mod.CONTRACT_CHECK_TICKS // 2 + 1):
+            _settle(peers)
+        assert calls
+        a.rotate()
+        _settle(peers)
+        clock.advance(10.0)
+        _settle(peers)
+        assert peers.status()["contract_violation"] is None and mine.fenced is None
+    finally:
+        peers.close()
+        mine.close()
+        a.close()
 
 
 def test_older_super_copy_does_not_move_a_reader_back(root, clock):

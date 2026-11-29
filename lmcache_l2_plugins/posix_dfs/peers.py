@@ -715,9 +715,6 @@ class PeerSet:
             if peer.refreshes % INODE_CHECK_TICKS == 0 and peer.log_fd >= 0:
                 path = os.path.join(peer.dir, "super")
                 if os.fstat(peer.super_fd).st_ino != os.stat(path).st_ino:
-                    # A recreated pool restarts at epoch 1 and seq 0.
-                    peer.epoch_seen = peer.seq_seen = 0
-                    peer.log_seen = (0, -1)
                     raise OSError(errno.ESTALE, "super was replaced")
             sb = fmt.read_super(peer.super_fd)
             if sb is not None and sb != peer.super_seen:
@@ -956,7 +953,14 @@ class PeerSet:
             logger.error("posix_dfs: peer %s fails closed: %s", peer.pool_id, why)
 
     def _close_peer(self, peer: _Peer) -> None:
-        """Drop a peer's fds; its entries go stale until it is reopened."""
+        """Drop a peer's fds; its entries go stale until it is reopened.
+
+        The files may be another pool's after reopening: a recreated pool
+        restarts at epoch 1 and seq 0 and may reuse log names.
+        """
+        peer.epoch_seen = peer.seq_seen = 0
+        peer.log_seen = (0, -1)
+        peer.fresh_ahead = peer.log_ahead = None
         with peer.lock:
             fds, peer.data_fds = list(peer.data_fds.values()), {}
             peer.log_name = ""  # forces a rebuild after reopening

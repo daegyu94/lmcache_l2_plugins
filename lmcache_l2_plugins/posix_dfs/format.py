@@ -126,8 +126,11 @@ def fmt_fingerprint(metadata: Any) -> int:
 
 
 def aligned_buffer(size: int) -> mmap.mmap:
-    """Return a zeroed, page-aligned buffer of ``size`` bytes for O_DIRECT."""
-    return mmap.mmap(-1, max(size, BLOCK))
+    """Return a zeroed, page-aligned buffer of ``size`` bytes for O_DIRECT.
+
+    Private, so a forked child never shares a buffer (pool.py reuses them).
+    """
+    return mmap.mmap(-1, max(size, BLOCK), flags=mmap.MAP_PRIVATE)
 
 
 def round_up(n: int, unit: int) -> int:

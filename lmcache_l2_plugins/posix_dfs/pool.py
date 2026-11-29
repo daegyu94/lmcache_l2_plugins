@@ -26,6 +26,7 @@ import errno
 import fcntl
 import heapq
 import logging
+import mmap
 import os
 import re
 import secrets
@@ -193,11 +194,11 @@ _tls = threading.local()
 _ZERO_BLOCK = memoryview(bytes(BLOCK))
 
 
-def _block_buffers() -> tuple[Any, Any]:
+def _block_buffers() -> tuple[mmap.mmap, mmap.mmap]:
     """This thread's two reusable 4 KiB O_DIRECT buffers: header, last block."""
     bufs = getattr(_tls, "blocks", None)
     if bufs is None:
-        # A fresh mmap per object cost ~5 % of store CPU (mmap, fault, munmap).
+        # A fresh mmap per object cost about 6 % of CPU in 4 MiB stores.
         bufs = _tls.blocks = (fmt.aligned_buffer(BLOCK), fmt.aligned_buffer(BLOCK))
     return bufs
 
