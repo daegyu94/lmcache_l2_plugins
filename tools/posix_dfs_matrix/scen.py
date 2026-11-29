@@ -106,6 +106,7 @@ def pool_args(**kw) -> dict:
         grace_s=2.0,
         lease_s=ARGS.lease,
         refresh_ms=100,
+        layout=ARGS.layout,
     )
     a.update(kw)
     return a
@@ -706,6 +707,13 @@ def scen_6() -> dict:
     return {g: race("s6_race_g%s" % g, g) for g in ARGS.race_g}
 
 
+def scen_6l() -> dict:
+    """Segment layout: the owner's payload lands 50 ms after its PUT is
+    published (a client that buffers O_DIRECT writes); readers read at once,
+    so header and CRC checks are all that stand between them and zeros."""
+    return {"s6l_late_data": race("s6l_late_data", 1.0, late=True)}
+
+
 def scen_6f() -> dict:
     """Fault-injected race: G undersized and the readers' freshness check
     bypassed (frozen BOOTTIME), so stale entries reach reused extents and only
@@ -719,7 +727,9 @@ def scen_6f() -> dict:
     return out
 
 
-def race(name: str, g: float, fault: bool = False, reorder: bool = False) -> dict:
+def race(
+    name: str, g: float, fault: bool = False, reorder: bool = False, late: bool = False
+) -> dict:
     r = Run(name)
     lease = ARGS.lease
     ags = {i: r.agent(i) for i in (1, 2, 3, 4)}
@@ -730,6 +740,7 @@ def race(name: str, g: float, fault: bool = False, reorder: bool = False) -> dic
             pool_id="n%d" % i,
             freeze_boottime=fault and i != 1,
             reorder_writes=reorder and i == 1,
+            late_data=late and i == 1,
             **pool_args(
                 capacity_mb=8, slab_mb=2, grace_s=g, lease_s=lease, refresh_ms=100
             ),
@@ -1283,6 +1294,7 @@ def main() -> None:
     )
     # 6f: an undersized G (one refresh_ms is 0.1 s) with freshness bypassed.
     ap.add_argument("--fault-g", type=float, default=0.05)
+    ap.add_argument("--layout", default="extent", choices=["extent", "segment"])
     ARGS = ap.parse_args()
     summary = {}
     for s in ARGS.scen.split(","):

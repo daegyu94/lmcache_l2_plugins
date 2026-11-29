@@ -29,7 +29,9 @@ import numpy as np
 # First Party
 from lmcache_l2_plugins.posix_dfs import format as fmt
 from lmcache_l2_plugins.posix_dfs.peers import PeerSet, register_pool
+from lmcache_l2_plugins.posix_dfs import segment as seg_mod
 from lmcache_l2_plugins.posix_dfs.pool import Clock, OwnerPool
+from lmcache_l2_plugins.posix_dfs.segment import SegmentPeers, SegmentPool
 
 FP = 7
 PAGE = 4096
@@ -62,7 +64,8 @@ def reorder_data_writes() -> None:
     real = fmt.pwrite_full
 
     def write(fd, bufs, offset, total):
-        if "/data." not in os.readlink("/proc/self/fd/%d" % fd):
+        path = os.readlink("/proc/self/fd/%d" % fd)
+        if "/data." not in path and "/seg." not in path:
             return real(fd, bufs, offset, total)
         blocks, off = [], offset
         for b in bufs:
@@ -73,6 +76,27 @@ def reorder_data_writes() -> None:
             real(fd, [mv], o, len(mv))
 
     fmt.pwrite_full = write
+
+
+def late_segment_data(delay_s: float = 0.05) -> None:
+    """Fault injection (segment layout): a write returns after its header block;
+    the payload lands ``delay_s`` later, so the PUT is published first (as on a
+    client that buffers O_DIRECT writes)."""
+    def write(fd, khash, e, src):
+        hdr = fmt.aligned_buffer(PAGE)
+        hdr[:] = seg_mod.encode_header(khash, e)
+        fmt.pwrite_full(fd, [hdr], e.off, PAGE)
+        data = bytes(src)
+
+        def later():
+            time.sleep(delay_s)
+            buf = fmt.aligned_buffer(e.alloc - PAGE)
+            buf[: len(data)] = data
+            fmt.pwrite_full(fd, [buf], e.off + PAGE, e.alloc - PAGE)
+
+        threading.Thread(target=later, daemon=True).start()
+
+    seg_mod._write_object = write  # noqa: SLF001
 
 
 class Buf:
@@ -121,15 +145,26 @@ class Node:
         manual_tick=False,
         freeze_boottime=False,
         reorder_writes=False,
+        layout="extent",
+        late_data=False,
     ):
         os.makedirs(root, exist_ok=True)
         if reorder_writes:
             reorder_data_writes()
+        if late_data:
+            late_segment_data()
         t0 = time.time()
         busy = 0
         while True:
             try:
-                if own:
+                if own and layout == "segment":
+                    self.pool = SegmentPool(
+                        root,
+                        pool_id,
+                        capacity_bytes=capacity_mb << 20,
+                        segment_bytes=slab_mb << 20,
+                    )
+                elif own:
                     self.pool = OwnerPool(
                         root,
                         pool_id,
@@ -156,7 +191,7 @@ class Node:
         if own:
             register_pool(root, pool_id)
         if peers:
-            self.peers = PeerSet(
+            self.peers = (SegmentPeers if layout == "segment" else PeerSet)(
                 root,
                 pool_id,
                 refresh_ms / 1000,
@@ -381,12 +416,14 @@ class Node:
         st = self.pool.status()
         stats.update(
             {
-                k: st[k]
+                k: st.get(k)
                 for k in (
                     "alloc_fail_quarantine",
                     "alloc_fail_other",
                     "store_errors",
                     "rotations",
+                    "dropped_segments",
+                    "copied_forward",
                 )
             }
         )
