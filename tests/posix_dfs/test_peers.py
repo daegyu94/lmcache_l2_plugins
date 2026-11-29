@@ -1113,6 +1113,59 @@ def test_log_rotation_clears_a_pending_log_check(root, clock, monkeypatch):
         a.close()
 
 
+def test_a_larger_grace_is_adopted_only_with_a_new_r(root, clock, monkeypatch):
+    """§5.3: a G read from a newer super must not stretch the window of an r
+    from before it (here the rebuild of the restarted pool's log fails)."""
+    a = _owner(root, clock, "a")  # G = 80 s
+    x = item(1, 9000)
+    a.store([x])
+    peers = _reader(root, clock, a)
+    _settle(peers)
+    assert peers.lookup(x[0])
+    a.close()
+    a = make_pool(root, clock, pool_id="a", lease_s=4000.0, grace_s=800.0)
+    real = fmt.open_file
+
+    def no_new_log(path, flags):
+        if os.path.basename(path).startswith("log.") and flags == os.O_RDONLY:
+            raise OSError(errno.EIO, "injected")
+        return real(path, flags)
+
+    monkeypatch.setattr(fmt, "open_file", no_new_log)
+    _settle(peers)
+    clock.advance(0.9 * 80 + 1)  # past the old window, inside 0.9 x 800
+    assert not peers.lookup(x[0])
+    peers.close()
+    a.close()
+
+
+@pytest.mark.parametrize("broken", ["a", "b"])
+def test_a_peer_whose_file_cannot_open_falls_back_to_another(
+    root, clock, monkeypatch, broken
+):
+    a, b = _owner(root, clock, "a"), _owner(root, clock, "b")
+    x = item(1, 9000)
+    a.store([x])
+    b.store([x])
+    peers = _reader(root, clock, a)
+    try:
+        _settle(peers)
+        real = fmt.open_file
+        bad = os.path.join(root, "pools", broken, "data.")
+
+        def fail_one(path, flags):
+            if path.startswith(bad):
+                raise OSError(errno.EIO, "injected")
+            return real(path, flags)
+
+        monkeypatch.setattr(fmt, "open_file", fail_one)
+        assert _read(peers, x) == (None, bytes(x[2]))
+    finally:
+        peers.close()
+        a.close()
+        b.close()
+
+
 def test_older_super_copy_does_not_move_a_reader_back(root, clock):
     """A late write of an older super copy over the newest slot (a zombie's
     delayed I/O after a rotation) makes the reader keep r, not rebuild from

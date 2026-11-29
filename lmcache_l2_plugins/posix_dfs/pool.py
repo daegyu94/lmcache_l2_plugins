@@ -647,7 +647,7 @@ class OwnerPool:
                 # Maybe landed: the extents stay allocated until a restart.
                 logger.exception("posix_dfs: DEL append failed")
                 return gone
-            deadline = self.clock.monotonic() + self.grace_s
+            deadline = self.clock.monotonic() + self._quarantine_s
             with self._lock:
                 for _, e, _ in gone:
                     self._quarantine_push(deadline, e.file, e.off, e.alloc)
@@ -857,7 +857,12 @@ class OwnerPool:
             grace_ms=int(self.grace_s * 1000),
             clean_close=False,
             log_name=prev.log_name if prev else "",
+            lease_ms=int(self.lease_s * 1000),
         )
+        # A reader may still apply the old owner's G, and the old owner may
+        # still write until its own lease / 2: honour the larger of each.
+        self._quarantine_s = max(self.grace_s, prev.grace_ms / 1000 if prev else 0)
+        self._old_lease_s = max(self.lease_s, prev.lease_ms / 1000 if prev else 0)
         # The new epoch is durable before any data write of this incarnation.
         self._last_hb = self.clock.boottime()
         self._write_both_supers()
@@ -893,11 +898,11 @@ class OwnerPool:
     def takeover_wait_s(self) -> float:
         """Seconds an unclean takeover waits before it replays (design §7.3).
 
-        It assumes the old owner used the same or a smaller ``lease_s``.
+        It uses the larger of this and the old owner's ``lease_s``.
         """
         # lease_s / 2 with a clock-rate allowance, plus delta (0.1 G) for the
         # visibility of the epoch bump and 1 s of slack (design §7.3).
-        return self.lease_s / 2 * 1.001 + 0.1 * self.grace_s + 1.0
+        return self._old_lease_s / 2 * 1.001 + 0.1 * self._quarantine_s + 1.0
 
     def _write_both_supers(self) -> None:
         """Write ``_sb`` into both slots, so no single late write hides it."""
@@ -932,10 +937,10 @@ class OwnerPool:
         # Readers can see silently dropped entries are gone only from here on;
         # an unclean takeover has already waited out the old owner.
         t0 = self.clock.monotonic()
-        self._build_allocators(self._prev is not None, t0 + self.grace_s)
+        self._build_allocators(self._prev is not None, t0 + self._quarantine_s)
         current = self._sb.log_name
         self._unlinks = [
-            (t0 + self.grace_s, os.path.join(self.dir, n))
+            (t0 + self._quarantine_s, os.path.join(self.dir, n))
             for n in os.listdir(self.dir)
             if LOG_NAME.fullmatch(n) and n != current
         ]
@@ -1184,7 +1189,7 @@ class OwnerPool:
 
     def _abandon(self, items: list[tuple[bytes, Entry]]) -> None:
         """Quarantine extents whose write may have partly landed."""
-        deadline = self.clock.monotonic() + self.grace_s
+        deadline = self.clock.monotonic() + self._quarantine_s
         with self._lock:
             for khash, e in items:
                 self._inflight.pop(khash, None)
@@ -1218,7 +1223,10 @@ class OwnerPool:
         except OSError as err:
             self._fence("super read failed: %s" % err)
             raise PoolFencedError(self.fenced) from err
-        if seen is not None and (
+        if seen is None:  # both copies torn: a newer owner cannot be ruled out
+            self._fence("no valid super copy")
+            raise PoolFencedError(self.fenced)
+        if (
             seen.epoch > self._sb.epoch
             or (seen.epoch == self._sb.epoch and seen.boot_nonce != self._sb.boot_nonce)
         ):
@@ -1406,7 +1414,7 @@ class OwnerPool:
             self.counters["rotations"] += 1
             self._unlinks.append(
                 (
-                    self.clock.monotonic() + self.grace_s,
+                    self.clock.monotonic() + self._quarantine_s,
                     os.path.join(self.dir, old_name),
                 )
             )

@@ -1500,3 +1500,52 @@ def test_last_block_padding_is_zero_after_a_longer_tail(tmp_path):
             assert read_back(pool, it) == (None, bytes(it[2]))
     finally:
         pool.close()
+
+
+def test_a_lowered_grace_keeps_the_old_quarantine(root, clock):
+    """I2 across a restart: readers may still apply the old G, so free space
+    and new deletes wait the larger of the old and the new G."""
+    crash_child(root, "pool = make_pool(root, grace_s=3.0)\npool.close()\n")
+    pool = make_pool(root, clock, grace_s=1.0)
+    x = item(1, 5000)
+    clock.advance(1.5)  # past the new G, not the old one
+    pool.heartbeat()  # the lease (6 s) is renewed only by hand here
+    assert pool.store([x])[1] is False
+    clock.advance(1.6)
+    pool.heartbeat()
+    assert pool.store([x])[1] is True
+    pool.delete([x[0]])
+    clock.advance(1.5)
+    pool.heartbeat()
+    assert pool.quarantined_bytes > 0
+    clock.advance(1.6)
+    pool.heartbeat()
+    _check_partition(pool)
+    assert pool.quarantined_bytes == 0
+    pool.close()
+
+
+def test_a_lowered_lease_waits_out_the_old_owners_lease(root, clock):
+    """I5 across a restart: the old owner wrote until its own lease / 2."""
+    crash_child(
+        root, "pool = make_pool(root, lease_s=12.0)\npool.store([item(1, 5000)])\n"
+    )
+    pool = make_pool(root, clock, wait=False, lease_s=6.0)
+    assert pool.takeover_wait_s() > 6.0
+    clock.advance(3.5)  # past the new lease / 2
+    pool.heartbeat()
+    assert pool.recovering
+    clock.advance(pool.takeover_wait_s() - 3.5)
+    pool.heartbeat()
+    assert not pool.recovering and pool.lookup(item(1, 5000)[0]) is not None
+    pool.close()
+
+
+def test_two_torn_super_copies_fence_the_owner(root, clock):
+    pool = make_pool(root, clock)
+    path = os.path.join(root, "pools", "a", "super")
+    with open(path, "r+b") as f:
+        f.write(b"\x00" * (2 * BLOCK))
+    pool.heartbeat()
+    assert pool.fenced and "no valid super copy" in pool.fenced
+    pool.close()

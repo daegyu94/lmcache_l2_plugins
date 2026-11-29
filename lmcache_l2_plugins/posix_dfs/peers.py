@@ -392,7 +392,7 @@ class PeerSet:
         """
         if self.violation is not None:
             return "contract"
-        stale = busy = False
+        stale = busy = failed = False
         for peer in self._snapshot():
             with peer.lock:  # r first, then the entry (R1)
                 r = peer.r
@@ -412,7 +412,8 @@ class PeerSet:
                 try:
                     fd = self._data_fd(peer, e.file)
                 except OSError:
-                    return "errno"
+                    failed = True  # another peer may hold a copy
+                    continue
                 reason = read_object(fd, khash, e, dst, fmt_fp)
             finally:
                 self._exit_read(peer, t_read)
@@ -420,7 +421,9 @@ class PeerSet:
             if reason is None and self.clock.boottime() - r >= 0.9 * grace:
                 return "stale"
             return reason
-        return "busy" if busy else "stale" if stale else "absent"
+        if busy or failed:
+            return "busy" if busy else "errno"
+        return "stale" if stale else "absent"
 
     def tick(self) -> None:
         """Discover new pools, then refresh up to 16 peers round-robin.
@@ -732,17 +735,18 @@ class PeerSet:
                 self._fail(peer, "unknown format version %d" % sb.version)
                 return
             peer.epoch_seen, peer.seq_seen = sb.epoch, sb.seq
-            peer.grace_s = sb.grace_ms / 1000
+            # Adopted with r only: a G read now must not stretch an older r.
+            grace = sb.grace_ms / 1000
             if not self._check_contract(peer, sb, t_start):
                 return
             need = 2 * (self._period_s + self._last_tick_s)
-            if peer.grace_s < need and not peer.warned_grace:
+            if grace < need and not peer.warned_grace:
                 peer.warned_grace = True
                 logger.warning(
                     "posix_dfs: peer %s has grace_s %.3f s but this reader needs "
                     ">= %.3f s; its hits will often fail closed",
                     peer.pool_id,
-                    peer.grace_s,
+                    grace,
                     need,
                 )
             log_id = _log_id(sb.log_name)
@@ -752,7 +756,7 @@ class PeerSet:
                 return
             peer.log_seen = log_id
             if sb.log_name != peer.log_name:
-                self._rebuild(peer, sb.log_name, t_start)
+                self._rebuild(peer, sb.log_name, t_start, grace)
                 return
             recs, nxt, end = fmt.read_log(
                 peer.log_fd,
@@ -764,14 +768,14 @@ class PeerSet:
             with peer.lock:
                 peer.table.apply(recs)
                 if end:  # r advances only when the tail was reached (R2)
-                    peer.r = t_start
+                    peer.r, peer.grace_s = t_start, grace
             peer.next_block = nxt
             peer.last_error = ""
             if peer.log_ahead is not None:
                 name, block, t_fresh = peer.log_ahead
                 if name != peer.log_name or nxt > block:
                     peer.log_ahead = None
-                elif t_start - t_fresh > 0.1 * peer.grace_s:
+                elif t_start - t_fresh > 0.1 * grace:
                     self._violate(
                         "an open fd on the log of %s does not see block %d a "
                         "fresh open saw %.3f s earlier"
@@ -786,7 +790,9 @@ class PeerSet:
         except ValueError as err:
             self._fail(peer, str(err))
 
-    def _rebuild(self, peer: _Peer, log_name: str, t_start: float) -> None:
+    def _rebuild(
+        self, peer: _Peer, log_name: str, t_start: float, grace: float
+    ) -> None:
         """Read a peer's new log from its start into a fresh table, then swap."""
         try:
             fd = fmt.open_file(os.path.join(peer.dir, log_name), os.O_RDONLY)
@@ -815,7 +821,7 @@ class PeerSet:
         old = peer.log_fd
         with peer.lock:
             peer.table = table
-            peer.r = t_start
+            peer.r, peer.grace_s = t_start, grace
         peer.log_fd, peer.log_name, peer.next_block = fd, log_name, block
         if old >= 0:
             os.close(old)
@@ -881,7 +887,7 @@ class PeerSet:
             ahead, t_fresh = peer.fresh_ahead
             if at >= ahead:
                 peer.fresh_ahead = None
-            elif t_start - t_fresh > 0.1 * peer.grace_s:
+            elif t_start - t_fresh > 0.1 * sb.grace_ms / 1000:
                 self._violate(
                     "an open fd on the super of %s does not see a write a "
                     "fresh open saw %.3f s earlier" % (peer.pool_id, t_start - t_fresh)

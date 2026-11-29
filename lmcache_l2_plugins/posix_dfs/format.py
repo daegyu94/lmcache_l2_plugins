@@ -55,7 +55,7 @@ REC_SKIPPABLE = 0x80
 REC_SNAPSHOT_END = 0x80
 
 
-_SUPER = struct.Struct("<8sIIQIIQQQIB64s")
+_SUPER = struct.Struct("<8sIIQIIQQQIIB64s")
 _HDR = struct.Struct("<8sI16sQQQQIB")
 _EXT = struct.Struct("<BII")
 _PUT = struct.Struct("<B16sQQQQIB")
@@ -188,6 +188,7 @@ class Super:
     grace_ms: int
     clean_close: bool
     log_name: str
+    lease_ms: int = 0  # the owner's lease_s: a successor waits for the larger
     version: int = FORMAT_VERSION
 
     def encode(self) -> bytes:
@@ -204,6 +205,7 @@ class Super:
                 self.seq,
                 self.heartbeat_ctr,
                 self.grace_ms,
+                self.lease_ms,
                 int(self.clean_close),
                 self.log_name.encode(),
             )
@@ -228,8 +230,9 @@ class Super:
             seq=f[7],
             heartbeat_ctr=f[8],
             grace_ms=f[9],
-            clean_close=bool(f[10]),
-            log_name=f[11].rstrip(b"\0").decode(),
+            lease_ms=f[10],
+            clean_close=bool(f[11]),
+            log_name=f[12].rstrip(b"\0").decode(),
         )
 
 
