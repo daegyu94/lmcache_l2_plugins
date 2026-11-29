@@ -12,6 +12,7 @@ from posix_dfs_helpers import MiB, item, payload
 import pytest
 
 # First Party
+from lmcache_l2_plugins.posix_dfs import format as fmt
 from lmcache_l2_plugins.posix_dfs.format import BLOCK, PoolBusyError
 from lmcache_l2_plugins.posix_dfs.peers import register_pool
 from lmcache_l2_plugins.posix_dfs.segment import SegmentPeers, SegmentPool, seg_name
@@ -68,36 +69,52 @@ def test_own_roundtrip(root, clock, n):
     pool.close()
 
 
-def test_peer_serves_an_entry_only_after_the_visibility_delay(root, clock):
-    a = _pool(root, clock, visibility_s=0.5)
+def test_peer_serves_an_entry_once_it_sees_it(root, clock):
+    a = _pool(root, clock)
     peers = _reader(root, clock)
     x = item(1, 9000)
+    assert _peer(peers, x)[0] == "absent"
     a.store([x])
     _settle(peers)
-    assert not peers.lookup(x[0]) and _peer(peers, x)[0] == "absent"
-    clock.advance(0.5)
     assert peers.lookup(x[0]) and _peer(peers, x) == (None, bytes(x[2]))
     peers.close()
     a.close()
 
 
+def test_deleted_key_is_gone_for_owner_and_readers(root, clock):
+    a = _pool(root, clock)
+    peers = _reader(root, clock)
+    x, y = item(1, 9000), item(2, 9000)
+    a.store([x, y])
+    _settle(peers)
+    gone = a.delete([x[0], item(3, 1)[0]])
+    assert [k for k, _, _ in gone] == [x[0]]
+    _settle(peers)
+    assert a.lookup(x[0]) is None and _peer(peers, x)[0] == "absent"
+    assert _peer(peers, y) == (None, bytes(y[2]))
+    a.close()
+    a = _pool(root, clock)  # the DEL is replayed
+    assert a.lookup(x[0]) is None and a.lookup(y[0]) is not None
+    peers.close()
+    a.close()
+
+
 def test_restart_replays_and_readers_follow_the_new_log(root, clock):
-    a = _pool(root, clock, visibility_s=0.0)
+    a = _pool(root, clock)
     peers = _reader(root, clock)
     x, y = item(1, 9000), item(2, 9000)
     a.store([x])
     _settle(peers)
     epoch = a.epoch
     a.close()
-    a = _pool(root, clock, visibility_s=0.0)
+    a = _pool(root, clock)
     assert a.epoch == epoch + 1 and _own(a, x) == (None, bytes(x[2]))
     a.store([y])
     _settle(peers)
     assert _peer(peers, x) == (None, bytes(x[2]))
     assert _peer(peers, y) == (None, bytes(y[2]))
-    assert sorted(n for n in os.listdir(a.dir) if n.startswith("log.")) == [
-        "log.%d.0" % a.epoch
-    ]
+    logs = [n for n in os.listdir(a.dir) if n.startswith("slog.")]
+    assert len(logs) == 1 and logs[0].startswith("slog.%d." % a.epoch)
     peers.close()
     a.close()
 
@@ -119,7 +136,7 @@ def test_a_live_owner_refuses_a_second_one(root, clock, monkeypatch):
 
 def test_oldest_segment_drops_and_hit_objects_are_copied_forward(root, clock):
     dropped = []
-    a = _pool(root, clock, segments=3, watermark=0.7, visibility_s=0.0)
+    a = _pool(root, clock, segments=3, watermark=0.7)
     a.on_dropped = lambda skeys, sizes: dropped.extend(skeys)
     big = SEG // 4 - 2 * BLOCK  # 4 objects per segment
     first = [item(i, big) for i in range(4)]
@@ -136,7 +153,7 @@ def test_oldest_segment_drops_and_hit_objects_are_copied_forward(root, clock):
 
 
 def test_a_stale_peer_entry_after_a_drop_misses_or_reads_the_right_bytes(root, clock):
-    a = _pool(root, clock, segments=3, watermark=0.7, visibility_s=0.0)
+    a = _pool(root, clock, segments=3, watermark=0.7)
     peers = _reader(root, clock)
     big = SEG // 4 - 2 * BLOCK
     first = [item(i, big) for i in range(4)]
@@ -168,23 +185,44 @@ def test_a_header_that_does_not_match_is_a_miss(root, clock):
     a.close()
 
 
-def test_verify_catches_a_payload_the_header_does_not(root, clock):
-    a = _pool(root, clock, verify=True)
+def test_a_payload_the_filesystem_did_not_deliver_is_a_crc_miss(root, clock):
+    """Zeros where the data never landed, under a valid header and PUT."""
+    a = _pool(root, clock)
     x = item(1, 9000)
     stored, _ = a.store([x])
     e = stored[0][1]
     with open(os.path.join(a.dir, seg_name(e.seg)), "r+b") as f:
-        f.seek(e.off + BLOCK + 10)
-        f.write(b"\xff")
+        f.seek(e.off + BLOCK + 4096)
+        f.write(bytes(4096))
     assert _own(a, x)[0] == "crc"
+    a.close()
+
+
+def test_failed_write_seals_its_segment(root, clock, monkeypatch):
+    a = _pool(root, clock)
+    a.store([item(1, 9000)])
+    first = a.lookup(item(1, 9000)[0]).seg
+    real = fmt.pwrite_full
+    calls = []
+
+    def fail_once(fd, bufs, off, total):
+        if not calls:
+            calls.append(off)
+            raise OSError(5, "injected")
+        return real(fd, bufs, off, total)
+
+    monkeypatch.setattr(fmt, "pwrite_full", fail_once)
+    assert a.store([item(2, 9000)]) == ([], False)
+    stored, ok = a.store([item(3, 9000)])
+    assert ok and stored[0][1].seg != first  # never written into the sealed one
     a.close()
 
 
 def test_two_owners_of_one_pool_never_mix_bytes(root, clock):
     """Locks that do not reach: each owner writes its own segments; readers
     get the right bytes or misses."""
-    a = _pool(root, clock, visibility_s=0.0)
-    b = _pool(root, clock, visibility_s=0.0)  # same process: the lock does not conflict
+    a = _pool(root, clock)
+    b = _pool(root, clock)  # same process: the lock does not conflict
     peers = _reader(root, clock)
     items = [item(i, 6000 + i) for i in range(40)]
     for i, it in enumerate(items):
@@ -205,7 +243,7 @@ def test_two_owners_of_one_pool_never_mix_bytes(root, clock):
 def test_store_drop_race_never_returns_wrong_bytes(root):
     """Real threads: an owner storing and dropping segments, a reader reading
     every key it ever saw; every accepted read must be byte-exact."""
-    a = _pool(root, None, segments=3, watermark=0.7, visibility_s=0.0)
+    a = _pool(root, None, segments=3, watermark=0.7)
     peers = SegmentPeers(root, "r", 0.01, start=True)
     stop = threading.Event()
     wrong, ok = [], [0]

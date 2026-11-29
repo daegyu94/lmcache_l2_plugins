@@ -105,14 +105,10 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
         num_workers: int = 4,
         layout: str = "extent",
         segment_mb: int = 1024,
-        visibility_ms: int = 500,
-        verify: bool = False,
     ) -> None:
         super().__init__()
         self.layout = layout
         self.segment_mb = segment_mb
-        self.visibility_ms = visibility_ms
-        self.verify = verify
         self.root = root
         self.pool_id = pool_id
         self.capacity_gb = capacity_gb
@@ -161,8 +157,6 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
             num_workers=_positive(d, "num_workers", 4, int),
             layout=_layout(d.get("layout", "extent")),
             segment_mb=_positive(d, "segment_mb", 1024, int),
-            visibility_ms=_positive(d, "visibility_ms", 500, int),
-            verify=bool(d.get("verify", False)),
         )
 
     @classmethod
@@ -223,8 +217,6 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 config.pool_id,
                 capacity_bytes=int(config.capacity_gb * (1 << 30)),
                 segment_bytes=config.segment_mb << 20,
-                visibility_s=config.visibility_ms / 1000,
-                verify=config.verify,
             )
         else:
             self._pool = OwnerPool(
