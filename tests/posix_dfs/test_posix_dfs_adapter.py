@@ -183,7 +183,7 @@ def test_loader_builds_the_typed_config(root):
     try:
         status = adapter.report_status()
         assert status["type"] == "posix_dfs" and status["is_healthy"]
-        assert status["fenced"] is None and status["misses"] == {}
+        assert status["log_error"] is None and status["misses"] == {}
         assert not adapter.supports_global_eviction  # the pool evicts itself
     finally:
         adapter.close()
@@ -278,8 +278,13 @@ def test_wrong_layout_or_larger_buffer_is_a_miss(root):
 
 
 def test_corrupt_own_object_is_a_miss_and_is_deleted(root):
+    """Self-heal: the load deletes the own object that failed validation and
+    tells LMCache, so its usage and listeners follow."""
     arena = Arena()
     adapter = make_adapter(root, arena.desc())
+    rec = Recorder()
+    adapter.set_backend_identity("plugin")
+    adapter.register_listener(rec)
     try:
         assert store(adapter, [key(1)], [arena.obj((2, 16, 64, 8), fill=3.0)])
         pdir = os.path.join(root, "pools", "a")
@@ -289,7 +294,11 @@ def test_corrupt_own_object_is_a_miss_and_is_deleted(root):
             f.write(b"\x01")
         assert load(adapter, [key(1)], [arena.obj((2, 16, 64, 8))]) == [False]
         assert adapter.report_status()["misses"] == {"crc": 1}
+        assert rec.deleted == [key(1)]
+        assert adapter.get_usage().total_bytes_used == 0
         assert lookup(adapter, [key(1)]) == [False]
+        assert load(adapter, [key(1)], [arena.obj((2, 16, 64, 8))]) == [False]
+        assert rec.deleted == [key(1)]  # reported once
     finally:
         adapter.close()
 
@@ -364,7 +373,7 @@ def test_list_l2_keys_pages_in_store_order(root):
         page = adapter.list_l2_keys(model_name="org/model", page_size=2)
         seen = list(page.entries)
         while page.next_page_token is not None:
-            assert re.fullmatch(r"\d+\.\d+\.\d+", page.next_page_token)
+            assert re.fullmatch(r"\d+\.\d+\.\d+\.\d+", page.next_page_token)
             page = adapter.list_l2_keys(
                 model_name="org/model", page_size=2, cursor=page.next_page_token
             )
@@ -433,24 +442,29 @@ def test_recovered_usage_is_counted_once_with_identity(root, monkeypatch):
         adapter.close()
 
 
-def test_fenced_pool_reports_unhealthy(root, monkeypatch):
-    """A pool whose manifest log cannot be written any more stops storing
-    and says so."""
+def test_log_error_reports_unhealthy_until_a_new_log_works(root, monkeypatch):
+    """A pool whose manifest log cannot be written stops storing and says
+    so; once a new log can be started, it stores and is healthy again."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # 4-block logs
     arena = Arena()
     adapter = make_adapter(root, arena.desc(), num_workers=1)
+
+    real_super = fmt.write_super
 
     def broken(fd, sb):
         raise OSError(5, "super not writable")
 
-    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)
     monkeypatch.setattr(fmt, "write_super", broken)
     try:
         assert adapter.report_status()["is_healthy"]
         for i in range(10):
             store(adapter, [key(i)], [arena.obj((4, 256))])
         status = adapter.report_status()
-        assert not status["is_healthy"] and status["fenced"]
+        assert not status["is_healthy"] and status["log_error"]
         assert not store(adapter, [key(99)], [arena.obj((4, 256))])
+        monkeypatch.setattr(fmt, "write_super", real_super)
+        assert store(adapter, [key(100)], [arena.obj((4, 256))])
+        assert adapter.report_status()["is_healthy"]
     finally:
         monkeypatch.undo()
         adapter.close()

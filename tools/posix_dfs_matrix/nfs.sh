@@ -2,7 +2,7 @@
 # knfsd export of a loop-backed XFS for the four netns clients.
 # usage: nfs.sh up | mount <vers> [extra opts] | umount | down
 # Lease and grace are shortened to 30 s / 15 s (set before nfsd starts) to keep
-# lease-expiry scenarios short; the plugin runs with lease_s=30 to match.
+# lease-expiry scenarios short (a cut client's lock goes after the lease).
 set -u
 source "$(dirname "$0")/env.sh"
 IMG=$LMC_IMG_DIR/nfs.img

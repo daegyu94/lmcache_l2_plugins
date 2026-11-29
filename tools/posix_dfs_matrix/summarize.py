@@ -40,14 +40,13 @@ def main(fs):
             (
                 "2 join/leave",
                 "joiner sees %s; others see joiner %s; left pool %s; rejoin %s; "
-                "store right after clean restart %s, after G %s; wrong %d"
+                "store right after restart %s; wrong %d"
                 % (
                     d["join_sees_existing"]["counts"],
                     {k: v["counts"] for k, v in d["others_see_joiner"].items()},
                     d["read_left_pool"],
                     d["rejoin"].get("recovered"),
-                    d.get("store_right_after_clean_restart"),
-                    d.get("store_after_G"),
+                    d.get("store_right_after_restart"),
                     d["wrong"],
                 ),
             )
@@ -100,12 +99,12 @@ def main(fs):
         rows.append(
             (
                 "5b ENOSPC",
-                "stored %d, failed %d, errors %s, fenced %s, reads %s"
+                "stored %d, failed %d, errors %s, log error %s, reads %s"
                 % (
                     d["stored"],
                     d["failed_batches"],
                     d["errors"][:2],
-                    d["status"].get("fenced"),
+                    d["status"].get("log_error"),
                     d["reads"],
                 ),
             )

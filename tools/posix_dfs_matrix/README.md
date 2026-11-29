@@ -51,8 +51,7 @@ reported as `not exercised`, not as passed. `7` owner partition, open on
 another client, heal (the old owner's late writes must not be served); `7b`
 bystander reads while an owner is partitioned; `7c` (NFS only) a second NFS
 mount over one peer's pool directory is cut, so only that peer's files hang;
-`7d` (NFS only) n1's registry file is bind-mounted from a second NFS mount
-that is then cut, so only its registry calls hang; `ops` filesystem RPCs per
+`ops` filesystem RPCs per
 plugin operation (`--counters nfs|gluster|ceph`).
 Results go to `$LMC_LOGS/<fs>/<scenario>.json`, agent logs next to them.
 

@@ -161,8 +161,8 @@ def test_crash_after_a_drop_record_finishes_the_drop_at_start(root):
 
 def test_put_whose_data_never_landed_is_dropped_on_first_load(root):
     """Data is not synced before its PUT, so a crash can leave a PUT over a
-    range that holds zeros; the recovered entry is a miss and is deleted on
-    its first load, and its neighbours still load."""
+    range that holds zeros; the recovered entry is a miss, its self-heal
+    deletes it for good, and its neighbours still load."""
     crash_child(
         root,
         """
@@ -178,9 +178,10 @@ def test_put_whose_data_never_landed_is_dropped_on_first_load(root):
     )
     pool = make_pool(root)
     b, c = item(2, 9000), item(3, 5000)
-    assert pool.lookup(b[0]) is not None  # the PUT survived
+    e = pool.lookup(b[0])
+    assert e is not None  # the PUT survived
     assert read_back(pool, b)[0] == "header"
-    assert pool.lookup(b[0]) is None  # deleted on the first load
+    assert pool.discard(b[0], e) == b[1]  # the self-heal of a load
     assert read_back(pool, c) == (None, bytes(c[2]))
     pool.close()
     pool = make_pool(root)

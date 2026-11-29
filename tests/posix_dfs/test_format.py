@@ -86,13 +86,14 @@ def _parse_all(data, sb, first):
 
 def test_log_blocks_roundtrip_and_stop_at_first_invalid_block():
     recs = [fmt.encode_put(KH, ENTRY, "m@0@0@%02x" % i) for i in range(200)]
-    recs += [fmt.encode_drop(SEG), fmt.encode_del(KH)]
+    recs += [fmt.encode_drop(SEG), fmt.encode_del(KH, ENTRY)]
     data = fmt.pack_blocks(recs, SB, first_block=10)
     assert len(data) > BLOCK and len(data) % BLOCK == 0
     parsed = _parse_all(data, SB, 10)
     assert len(parsed) == 202
     assert parsed[0] == (fmt.REC_PUT, KH, ENTRY, "m@0@0@00")
-    assert parsed[-2:] == [(fmt.REC_DROP, SEG), (fmt.REC_DEL, KH)]
+    del_rec = (fmt.REC_DEL, KH, SEG, ENTRY.off)  # names the entry it deletes
+    assert parsed[-2:] == [(fmt.REC_DROP, SEG), del_rec]
     first = data[:BLOCK]
     assert fmt.parse_block(first, SB, 10, keys=False)[0] == (fmt.REC_PUT, KH, ENTRY, "")
     # Wrong position, epoch or nonce, torn and zero blocks are all "end of log".
@@ -132,7 +133,7 @@ def test_record_overrunning_its_block_fails_closed():
     """A valid block whose PUT claims a key longer than the block is malformed."""
     put = fmt.encode_put(KH, ENTRY, "k")
     bad = put[:-3] + struct.pack("<H", 5000) + b"k"  # key length, then the key
-    data = fmt.pack_blocks([bad, fmt.encode_del(KH)], SB, 0)
+    data = fmt.pack_blocks([bad, fmt.encode_del(KH, ENTRY)], SB, 0)
     with pytest.raises(ValueError):
         fmt.parse_block(data, SB, 0)
 
@@ -163,6 +164,12 @@ def test_super_newest_valid_copy_wins(tmp_path):
         assert fmt.read_super(fd) == older
         os.pwrite(fd, b"\xff" * 64, (older.seq % 2) * BLOCK + 100)
         assert fmt.read_super(fd) is None
+        # A higher epoch wins over a higher seq: a stopped owner's late write
+        # of an older start must not hide a later start.
+        later = replace(SB, epoch=4, seq=2)
+        fmt.write_super(fd, later)
+        fmt.write_super(fd, replace(SB, epoch=3, seq=9))
+        assert fmt.read_super(fd) == later
     finally:
         os.close(fd)
 
@@ -196,6 +203,6 @@ def test_file_names_roundtrip_through_their_patterns():
     log = fmt.log_name(3, 77, 2)
     m = fmt.LOG_NAME.fullmatch(log)
     assert m and (int(m[1]), int(m[2], 16), int(m[3])) == (3, 77, 2)
-    for bad in ("log.12", "log.1.zz.2", log + ".tmp", "super", seg, "registry"):
+    for bad in ("log.12", "log.1.zz.2", log + ".tmp", "super", seg):
         assert not fmt.LOG_NAME.fullmatch(bad), bad
     assert not fmt.SEG_NAME.fullmatch(log)

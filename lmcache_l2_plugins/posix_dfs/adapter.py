@@ -57,7 +57,7 @@ except ImportError:
 
 # First Party
 from lmcache_l2_plugins.posix_dfs import format as fmt
-from lmcache_l2_plugins.posix_dfs.peers import PeerSet, register_pool
+from lmcache_l2_plugins.posix_dfs.peers import PeerSet
 from lmcache_l2_plugins.posix_dfs.pool import OwnerPool
 
 # One handler for the package; pool.py and peers.py log through children.
@@ -74,9 +74,9 @@ def _hash(key: ObjectKey) -> bytes:
     return fmt.key_hash(encode_storage_key(key))
 
 
-def _order(e: fmt.Entry) -> tuple[int, int, int]:
-    """Listing order and cursor: segment epoch and number, then offset."""
-    return (e.seg[0], e.seg[2], e.off)
+def _order(e: fmt.Entry) -> tuple[int, int, int, int]:
+    """Listing order and cursor: segment (epoch, number, nonce), then offset."""
+    return (e.seg[0], e.seg[2], e.seg[1], e.off)
 
 
 def _positive(d: dict, name: str, default: Any, kind: type) -> Any:
@@ -174,8 +174,10 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         Raises:
             ValueError: The L1 alignment is too small for O_DIRECT, or the
                 geometry is invalid.
-            RuntimeError: The pool cannot be opened (busy, mismatched,
-                corrupt, or the mount cannot fence a writer).
+            RuntimeError: The pool cannot be opened: another live server
+                owns it (``PoolBusyError``; after a crash, until the
+                filesystem releases the dead client's lock), it is corrupt,
+                or the mount has no O_DIRECT.
             OSError: The filesystem refused O_DIRECT or an I/O failed.
         """
         self._pool = OwnerPool(
@@ -191,7 +193,6 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 % (_MIN_L1_ALIGN, l1_memory_desc.align_bytes)
             )
         try:
-            register_pool(config.root, config.pool_id)
             self._peers = PeerSet(
                 config.root,
                 config.pool_id,
@@ -429,7 +430,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         with self._lock:
             misses = dict(self._misses)
         return {
-            "is_healthy": status["fenced"] is None and not self._closed,
+            "is_healthy": status["log_error"] is None and not self._closed,
             "type": "posix_dfs",
             **status,
             "misses": misses,
@@ -571,6 +572,10 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                     reason = self._pool.read(khash, e, dst, fp)
                     if reason is None:
                         loaded.append(key)
+                    elif reason in ("short", "header", "crc"):
+                        # Self-heal: the stored bytes are not this object.
+                        if self._pool.discard(khash, e) is not None:
+                            self._notify_keys_deleted([key], [e.alloc])
                 else:
                     reason = self._peers.read(khash, dst, fp)
                 if reason is None:

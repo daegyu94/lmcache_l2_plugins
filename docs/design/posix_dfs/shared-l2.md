@@ -66,7 +66,6 @@ single-process tier, and sharing it would tie a POSIX DFS tier to NIXL.
 ## 3. Layout
 
 ```
-<root>/registry                         4 KiB sealed blocks, one per pool id
 <root>/pools/<id>/super                 two 4 KiB copies: version, seq, epoch, nonce, log name
 <root>/pools/<id>/seg.<e>.<nonce>.<n>   segment files, preallocated, each byte range written once
 <root>/pools/<id>/log.<e>.<nonce>.<n>   manifest: sealed 4 KiB blocks of PUT, DEL, DROP records
@@ -133,20 +132,23 @@ Own reads are validated the same way; an own object that fails with `short`,
 
 ## 6. Readers
 
-- **Registry:** a pool registers under an fcntl lock on `registry` (append a
-  block, or overwrite a torn last one). Readers read it from their last index
-  on a separate thread and reopen it on ESTALE, ENOENT, EBADF or an inode
-  change (checked every 50 ticks).
-- **At most 32 indexed pools:** the first 32 registered other than the
-  reader's own; later ones are counted (`peers_not_indexed`). A stopped pool
-  keeps its slot and its objects stay readable until its segments go.
+- **Discovery:** readers list `<root>/pools` on a separate thread every 10
+  ticks; a pool is its directory. A pool directory an operator removes stays
+  indexed until the reader restarts (its reads then miss).
+- **At most 32 indexed pools:** the first 32 found other than the reader's
+  own (by name at the first listing, then in the order they appear); later
+  ones are counted (`peers_not_indexed`). A stopped pool keeps its slot and
+  its objects stay readable until its segments go.
 - **Refresh** (every `refresh_ms`, at most 16 peers per tick, round-robin):
   read `super`; if its `(epoch, seq)` is older than the newest followed (a late
   write of an older start), ignore it; if the log name changed, read the new
   log from block 0 into a fresh table and swap; else read the new blocks to the
-  first invalid one and apply them (PUT adds, DEL removes, DROP removes the
-  segment's keys and closes its fd, since an unlinked file holds space while
-  open). A malformed valid block fails that peer closed.
+  first invalid one and apply them (PUT adds; DEL removes the entry it names,
+  so it cannot remove a later copy of the key; DROP removes the segment's keys
+  and closes its fd, since an unlinked file holds space while open). A
+  malformed valid block fails that peer closed. Every 50 refreshes the reader
+  compares the inode of `super` with the path's, so a pool directory that was
+  removed and recreated is reopened (ESTALE does that on NFS).
 - **One refresh thread per peer.** The tick kicks up to 16 idle peers, waits
   for them at most `refresh_ms` and skips a peer whose last refresh has not
   returned, so a peer whose files block (a partitioned owner's caps, a hung
@@ -167,8 +169,9 @@ Own reads are validated the same way; an own object that fails with `short`,
   dropped keys are reported to LMCache.
 - This is FIFO with reinsertion at segment granularity (as CLOCK, or the
   region eviction of flash caches). In a trace simulation of 4 servers with
-  random routing, owners seeing only their own hits (`immutable/multisim.py`,
-  Mooncake toolagent and conversation, Bailian traceA and coder; L2 capacity 5
+  random routing, owners seeing only their own hits (simulation script and
+  results in the PR; Mooncake toolagent and conversation, Bailian traceA and
+  coder; L2 capacity 5
   to 40 % of the unique chunks), its L2 token hit rate was within -0.28 to
   +0.15 points of per-object LRU when a pool had 60 or more segments, at write
   amplification 1.03 to 1.12. With fewer than about 20 segments per pool it
@@ -184,12 +187,17 @@ Own reads are validated the same way; an own object that fails with `short`,
 - **Start:** take the fcntl lock on `super` without waiting (another live
   owner: `PoolBusyError`; no locks on the mount: a warning, as the lock is only
   for liveness), probe O_DIRECT (`MountRefusedError` if EINVAL), new epoch and
-  nonce, replay the newest log (PUT, DEL, DROP), keep entries whose segment
-  file exists, write a compacted log and a `super` naming it, unlink older
-  logs and segments the log does not name. No wait of any kind.
-- **kill -9 or node loss:** acknowledged stores are in the synced log; the
-  next start (on any node) replays it at once. Writes that never got a PUT
-  are lost.
+  nonce (above every epoch named on disk, also when both `super` copies are
+  torn), replay the newest log by `(epoch, seq)` (PUT, DEL, DROP), keep
+  entries whose segment file exists, write a compacted log and a `super`
+  naming it, unlink older logs and segments the log does not name. The
+  plugin itself never waits.
+- **kill -9:** the dead process's lock goes with it; the next start replays
+  the synced log at once. Writes that never got a PUT are lost.
+- **Node loss:** the dead client's lock stays until the filesystem expires it
+  (the NFSv4 lease, a CephFS session timeout, a Lustre client eviction: tens
+  of seconds to minutes); until then a start elsewhere fails with
+  `PoolBusyError` and is retried by whatever restarts the server.
 - **Power loss:** synced log records survive; unsynced data may not. A
   surviving PUT over lost data fails validation on its first load and is
   deleted.
@@ -201,7 +209,13 @@ Own reads are validated the same way; an own object that fails with `short`,
   appends to its own segments and old log, which readers no longer follow;
   its new objects are lost, not mixed.
 - **Hung pool or mount:** only the reads of that pool fail (§6). Adapter
-  `close()` waits `CLOSE_WAIT_S` for stuck tasks, then raises.
+  `close()` waits `CLOSE_WAIT_S` for stuck tasks, then raises; a store still
+  writing keeps its segment's fd open until it returns, and publishes
+  nothing.
+- **Log errors:** after a failed append the log is never appended to again
+  (its next block may have landed); each commit first tries to start a new
+  log, and stores fail until one does (`log_error` in the status). A segment
+  is never dropped while a store between placement and publish uses it.
 
 ## 9. Filesystem requirements
 
@@ -240,16 +254,15 @@ disable client caching, Lustre `flock`).
 
 ## 11. Alternatives considered
 
-- **Best-fit extents reused in place** (the first design of this plugin, kept
-  on a backup branch of the fork). Reusing a byte range made every read a race
-  with its reuse, so it needed a grace period before reuse, a reader freshness
-  rule (`r + 0.9 G`), held-fd visibility bounds for the manifest, writer
-  fencing by lock, lease and epoch, a takeover wait of `lease_s / 2` (46.5 s at
-  the defaults) after an unclean stop, and runtime contract checks. Measured on
-  the same host and bench, its throughput and CPU equal this design's (§12),
-  and its object LRU equals segment FIFO with copy-forward within 0.3 points
-  at 60+ segments per pool (§7). It was replaced for its protocol: about twice
-  the code and every mechanism above.
+- **Best-fit extents reused in place** (an earlier design of this plugin).
+  Reusing a byte range makes every read a race with its reuse, so it needs a
+  grace period before reuse, a reader freshness rule, held-fd visibility
+  bounds for the manifest, writer fencing by lock, lease and epoch, a wait of
+  half a lease before replaying after an unclean stop, and runtime checks of
+  those filesystem properties. On the same host and bench its throughput and
+  CPU were equal to this design's, and object LRU was within 0.3 points of
+  segment FIFO with copy-forward at 60+ segments per pool (§7); it was
+  dropped for its protocol, about 1.7x the code.
 - **Drop the CRC, sync data before the PUT and delay first use by δ:**
   rejected, as S would then rest on filesystem behaviour that is commonly
   violated (§5).
@@ -272,5 +285,6 @@ disable client caching, Lustre `flock`).
   (4 MiB) and 4.44 vs 4.50 (16 MiB) at RTT 0; 2.14 vs 2.15 and 2.79 vs 2.82 at
   RTT 1 ms; loads and CPU per GiB equal within noise.
 - Multi-client correctness on one host (four clients in network namespaces,
-  `tools/posix_dfs_matrix/`): see the PR for the per-filesystem table.
+  `tools/posix_dfs_matrix/`; Lustre with one server and four client VMs,
+  set up outside the repo): see the PR for the per-filesystem table.
 - Everything was measured on one host; multi-node behaviour is not measured.

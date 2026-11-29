@@ -437,10 +437,7 @@ def scen_2() -> dict:
     res = ags[2].call("open", root=root(2, r.ns), pool_id="n2", **pool_args())
     r.ev("rejoin", node=2, res=res)
     r.out["rejoin"] = res
-    early = ags[2].call("store", names=["n2:early:0"], sizes=[262144])
-    r.out["store_right_after_clean_restart"] = early["stored"]  # free space held for G
-    time.sleep(2.5)
-    r.out["store_after_G"] = ags[2].call(
+    r.out["store_right_after_restart"] = ags[2].call(
         "store", names=["n2:new:%d" % k for k in range(8)], sizes=[262144] * 8
     )["stored"]
     time.sleep(1.0)
@@ -713,7 +710,7 @@ def race(name: str, late: bool = False) -> dict:
     # neither passed nor failed (table.py shows it as not exercised).
     exercised = not late or any(res["rejects"].values())
     res["passed"] = (
-        res["wrong"] == 0 and res["validated_reads"] > 0 and own["fenced"] is None
+        res["wrong"] == 0 and res["validated_reads"] > 0 and own["log_error"] is None
         if exercised
         else None
     )
@@ -754,7 +751,8 @@ def scen_7() -> dict:
     )
     t_cut = time.time()
     r.ev("cut", node=3)
-    # Writes issued after the partition: these may land after a takeover (R7)
+    # Writes issued after the partition: these may land after another client
+    # has opened the pool; they go to the old owner's own segments and log.
     ags[3].call(
         "store_loop",
         tag="z",
@@ -887,7 +885,6 @@ def scen_7b() -> dict:
     r.ev(
         "before_cut",
         reads=probe(),
-        age=ags[1].call("status").get("oldest_refresh_age_s"),
     )
     subprocess.run(
         ["sudo", "bash", os.path.join(HERE, "net.sh"), "cut", "3"], check=True
@@ -905,7 +902,7 @@ def scen_7b() -> dict:
             {
                 "t": round(time.time() - t_cut, 1),
                 "reads": probe(),
-                "oldest_refresh_age_s": st.get("oldest_refresh_age_s"),
+                "peers_refreshing": st.get("peers_refreshing"),
             }
         )
         r.ev("sample", **samples[-1])
@@ -1010,97 +1007,6 @@ def scen_7c() -> dict:
     return r.finish()
 
 
-def scen_7d() -> dict:
-    """NFS emulation of a blocked registry: only n1's path to the registry hangs.
-
-    n1's registry file is bind-mounted from a second NFS mount made from netns
-    lmcn4; cutting lmcn4 then hangs n1's registry fstat (hard mount) while
-    every pool's files stay reachable. Same probe as 7b: n1 reads n2's and
-    n3's objects every 3 s; both must stay readable.
-    """
-    r = Run("s7d_blocked_registry")
-    ags = {3: r.agent(3)}
-    ags[3].call("open", root=root(3, r.ns), pool_id="n3", **pool_args(capacity_mb=64))
-    side = os.path.join(_MNT, "n4reg")
-    subprocess.run(["sudo", "mkdir", "-p", side], check=True)
-    src = "10.77.0.254:%s/nfs/%s" % (SRV, r.ns)
-    reg = os.path.join(root(1, r.ns), "registry")
-    subprocess.run(
-        [
-            "sudo",
-            "nsenter",
-            "--net=/run/netns/lmcn4",
-            "mount",
-            "-t",
-            "nfs",
-            "-o",
-            "vers=4.2,proto=tcp,hard,rsize=1048576,wsize=1048576",
-            src,
-            side,
-        ],
-        check=True,
-    )
-    subprocess.run(
-        ["sudo", "mount", "--bind", os.path.join(side, "registry"), reg], check=True
-    )
-    for i in (1, 2):
-        ags[i] = r.agent(i)
-        ags[i].call(
-            "open", root=root(i, r.ns), pool_id="n%d" % i, **pool_args(capacity_mb=64)
-        )
-    names = {i: ["n%d:b:%d" % (i, k) for k in range(8)] for i in (2, 3)}
-    for i in (2, 3):
-        ags[i].call("store", names=names[i], sizes=[262144] * 8)
-    time.sleep(1)
-
-    def probe() -> dict:
-        out = {}
-        for i in (2, 3):
-            t = time.time()
-            res = ags[1].call("read", names=names[i], sizes=[262144] * 8, timeout=90)
-            out[i] = res.get("counts") or {
-                "call_%s" % (res.get("exc") or res.get("error")): 8
-            }
-            out["%d_s" % i] = round(time.time() - t, 3)
-        return out
-
-    r.ev("before_cut", reads=probe(), status=ags[1].call("status"))
-    subprocess.run(
-        ["sudo", "bash", os.path.join(HERE, "net.sh"), "cut", "4"], check=True
-    )
-    t_cut = time.time()
-    samples = []
-    while time.time() - t_cut < 21:
-        time.sleep(3)
-        if len(samples) == 1:
-            dump_threads(ags[1].pid, os.path.join(r.dir, r.name + "_n1_threads.txt"))
-        samples.append({"t": round(time.time() - t_cut, 1), "reads": probe()})
-        r.ev("sample", **samples[-1])
-    st = ags[1].call("status", timeout=60)
-    r.ev("status_while_cut", status=st)
-    subprocess.run(
-        ["sudo", "bash", os.path.join(HERE, "net.sh"), "heal", "4"], check=True
-    )
-    time.sleep(5)
-    r.ev("after_heal", reads=probe())
-    for a in ags.values():
-        a.stop()
-    subprocess.run(["sudo", "umount", reg], check=False)
-    subprocess.run(["sudo", "umount", "-f", "-l", side], check=False)
-    r.out.update(
-        samples=samples,
-        status_while_cut=st,
-        wrong=sum(
-            wrong(c)
-            for s_ in samples
-            for c in s_["reads"].values()
-            if isinstance(c, dict)
-        ),
-    )
-    return r.finish()
-
-
-# ---------------------------------------------------------------- ops
 def counters(a: Agent, mnt: str) -> dict:
     if ARGS.counters == "nfs":
         return a.call("mountstats", mnt=mnt)["ops"]

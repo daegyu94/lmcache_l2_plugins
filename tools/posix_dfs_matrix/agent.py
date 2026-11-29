@@ -3,7 +3,7 @@
 
 Runs inside a node's network namespace (see nx.sh) and executes JSON commands
 read from stdin, one JSON reply per line on stdout. It composes the plugin the
-way PosixDfsL2Adapter does (OwnerPool + register_pool + PeerSet), so every
+way PosixDfsL2Adapter does (OwnerPool + PeerSet), so every
 read goes through the plugin's validated paths. Payload bytes are a pure
 function of the object name, so any accepted read can be checked byte-exactly.
 
@@ -29,7 +29,7 @@ import numpy as np
 # First Party
 from lmcache_l2_plugins.posix_dfs import format as fmt
 from lmcache_l2_plugins.posix_dfs import pool as pool_mod
-from lmcache_l2_plugins.posix_dfs.peers import PeerSet, register_pool
+from lmcache_l2_plugins.posix_dfs.peers import PeerSet
 from lmcache_l2_plugins.posix_dfs.pool import OwnerPool
 
 FP = 7
@@ -132,8 +132,6 @@ class Node:
                     "busy": busy,
                     "waited_s": time.time() - t0,
                 }
-        if own:
-            register_pool(root, pool_id)
         if peers:
             self.peers = PeerSet(
                 root, pool_id, refresh_ms / 1000, start=not manual_tick
@@ -329,7 +327,7 @@ class Node:
         }
 
     def race_owner(self, duration_s, live=24, size=262144, batch=2):
-        """Store and delete in a tight loop so extents are reused right after G."""
+        """Store and delete in a tight loop so segments drop every few stores."""
         v = 0
         order = []
         t_end = time.time() + duration_s
@@ -358,17 +356,13 @@ class Node:
             {
                 k: st.get(k)
                 for k in (
-                    "alloc_fail_quarantine",
-                    "alloc_fail_other",
-                    "store_errors",
-                    "rotations",
                     "dropped_segments",
                     "copied_forward",
                 )
             }
         )
         stats["final_v"] = v
-        stats["fenced"] = st["fenced"]
+        stats["log_error"] = st["log_error"]
         return stats
 
     def race_reader(self, owner, duration_s, window=48, size=262144):

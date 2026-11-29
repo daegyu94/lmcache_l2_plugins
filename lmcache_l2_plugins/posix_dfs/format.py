@@ -51,7 +51,7 @@ _SEED = struct.Struct("<IQIQ16s")  # segment, offset, key hash
 _BLK = struct.Struct("<4sIQQH")  # magic, epoch, nonce, block number, records
 _PUT = struct.Struct("<B16sIQIQQQIH")  # type, key hash, entry, key length
 _DROP = struct.Struct("<BIQI")  # type, segment
-_DEL = struct.Struct("<B16s")  # type, key hash
+_DEL = struct.Struct("<B16sIQIQ")  # type, key hash, segment, offset
 # Longest storage key a PUT can carry: a record never spans blocks.
 MAX_KEY_BYTES = _BODY_END - _BLK.size - _PUT.size
 
@@ -202,12 +202,16 @@ class Super:
 
 
 def read_super(fd: int) -> Optional[Super]:
-    """Return the newer valid copy (by ``seq``), or None if neither is valid."""
+    """Return the newer valid copy, or None if neither is valid.
+
+    Newer is by ``(epoch, seq)``, as readers order them: a stopped owner's late
+    write of a higher ``seq`` must not win over a later start.
+    """
     buf = aligned_buffer(2 * BLOCK)
     n = os.preadv(fd, [buf], 0)
     copies = [Super.decode(buf[i * BLOCK : (i + 1) * BLOCK]) for i in range(n // BLOCK)]
     valid = [c for c in copies if c is not None]
-    return max(valid, key=lambda c: c.seq) if valid else None
+    return max(valid, key=lambda c: (c.epoch, c.seq)) if valid else None
 
 
 def write_super(fd: int, sb: Super) -> None:
@@ -246,9 +250,12 @@ def encode_drop(seg: SegId) -> bytes:
     return _DROP.pack(REC_DROP, *seg)
 
 
-def encode_del(khash: bytes) -> bytes:
-    """Encode a DEL record: the key is gone; its bytes stay until its segment drops."""
-    return _DEL.pack(REC_DEL, khash)
+def encode_del(khash: bytes, e: Entry) -> bytes:
+    """Encode a DEL record of entry ``e`` only (a later copy of the key stays).
+
+    Its bytes stay until the segment drops.
+    """
+    return _DEL.pack(REC_DEL, khash, *e.seg, e.off)
 
 
 def pack_blocks(records: list[bytes], sb: Super, first_block: int) -> bytes:
@@ -286,7 +293,8 @@ def parse_block(
     """Decode one block of the log ``sb`` names; None at the end of the log.
 
     Records are ``(REC_PUT, key_hash, entry, storage_key)`` (the key is ""
-    unless ``keys``), ``(REC_DROP, segment)`` and ``(REC_DEL, key_hash)``.
+    unless ``keys``), ``(REC_DROP, segment)`` and ``(REC_DEL, key_hash,
+    segment, offset)``.
 
     Raises:
         ValueError: The block is valid but malformed or of an unknown type.
@@ -315,7 +323,7 @@ def parse_block(
             elif kind == REC_DEL:
                 f = _DEL.unpack_from(body, pos)
                 pos += _DEL.size
-                out.append((REC_DEL, bytes(f[1])))
+                out.append((REC_DEL, bytes(f[1]), f[2:5], f[5]))
             else:
                 raise ValueError("unknown record type %d" % kind)
     except (struct.error, IndexError) as err:

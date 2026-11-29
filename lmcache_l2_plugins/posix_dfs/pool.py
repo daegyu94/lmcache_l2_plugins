@@ -17,7 +17,6 @@ from __future__ import annotations
 
 # Standard
 from collections import OrderedDict
-from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 import errno
 import fcntl
@@ -65,80 +64,6 @@ class Clock:
     def monotonic(self) -> float:
         """Return the monotonic clock in seconds."""
         return time.monotonic()
-
-
-@dataclass
-class _FdSlot:
-    """The process-wide fd of one path and its references."""
-
-    fd: int
-    refs: int
-    writable: bool
-    # Read-only fds replaced by a read-write one, closed with the last release.
-    retired: list[int] = field(default_factory=list)
-
-
-# fcntl locks belong to the process and are dropped when *any* fd on the file
-# closes, so every lock-bearing file (super, registry) is opened once per
-# process. Opens and last closes run under a per-path lock, never under
-# _fd_lock: an open or close that hangs on one file must not block the others.
-_fd_lock = threading.Lock()
-_fd_table: dict[str, _FdSlot] = {}
-_path_locks: dict[str, threading.Lock] = {}
-
-
-def acquire_fd(path: str, create: bool = False, write: bool = True) -> int:
-    """Return the process-wide fd for ``path``, opening it on first use.
-
-    Args:
-        path: File to open (with O_DIRECT).
-        create: Create the file if it is missing (only with ``write``).
-        write: Open read-write. Readers pass False: on a DFS that grants
-            per-client capabilities, a write-open file holds write caps that
-            a partitioned client never returns. A read-only acquire reuses a
-            read-write fd if the process already has one.
-
-    Returns:
-        The fd; read-write if ``write``.
-    """
-    key = os.path.realpath(path)
-    with _path_lock(key):
-        with _fd_lock:
-            slot = _fd_table.get(key)
-            if slot is not None and (slot.writable or not write):
-                slot.refs += 1
-                return slot.fd
-        flags = (os.O_RDWR if write else os.O_RDONLY) | (os.O_CREAT if create else 0)
-        fd = fmt.open_file(path, flags)
-        with _fd_lock:
-            if slot is None:
-                _fd_table[key] = _FdSlot(fd, 1, write)
-            else:
-                # Upgrade: the read-only fd stays open until the last release,
-                # as its holders still use it and closing it drops the locks.
-                slot.retired.append(slot.fd)
-                slot.fd, slot.writable = fd, True
-                slot.refs += 1
-        return fd
-
-
-def release_fd(path: str) -> None:
-    """Drop one reference; the last one closes the fd (and its locks)."""
-    key = os.path.realpath(path)
-    with _path_lock(key):
-        with _fd_lock:
-            slot = _fd_table[key]
-            slot.refs -= 1
-            if slot.refs:
-                return
-            del _fd_table[key]
-        for fd in [slot.fd, *slot.retired]:
-            os.close(fd)
-
-
-def _path_lock(key: str) -> threading.Lock:
-    with _fd_lock:
-        return _path_locks.setdefault(key, threading.Lock())
 
 
 _tls = threading.local()
@@ -277,7 +202,9 @@ class OwnerPool:
         self.dir = os.path.join(root, "pools", pool_id)
         self.capacity_bytes = capacity_bytes
         self.clock = clock or Clock()
-        self.fenced: Optional[str] = None
+        # Set while the manifest log cannot be written; stores fail until a
+        # later commit manages to start a new log.
+        self.log_error: Optional[str] = None
         self.on_dropped: Optional[Callable[[list[str], list[int]], None]] = None
         self._lock = threading.Lock()  # index, segments, placement, fds
         self._log_lock = threading.Lock()  # appends and rotation
@@ -298,12 +225,14 @@ class OwnerPool:
         self._closed = False
         self.counts = {"dropped_segments": 0, "copied_forward": 0, "sealed": 0}
         os.makedirs(self.dir, exist_ok=True)
-        self._super_path = os.path.join(self.dir, "super")
-        self._super_fd = acquire_fd(self._super_path, create=True)
+        # Opened once: closing any fd of the file would drop this process's lock.
+        self._super_fd = fmt.open_file(
+            os.path.join(self.dir, "super"), os.O_RDWR | os.O_CREAT
+        )
         try:
             self._start()
         except BaseException:
-            release_fd(self._super_path)
+            os.close(self._super_fd)
             raise
 
     # ------------------------------------------------------------------
@@ -342,7 +271,7 @@ class OwnerPool:
                 raise ValueError("storage key longer than %d bytes" % fmt.MAX_KEY_BYTES)
         placed = []
         with self._lock:
-            if self._closed or self.fenced:
+            if self._closed:
                 return [], False
             for i, (khash, skey, src, fp) in enumerate(items):
                 if khash not in self._index:
@@ -350,11 +279,16 @@ class OwnerPool:
         try:
             return self._write_and_publish(placed)
         finally:
+            late = []
             with self._lock:  # their segments may drop from now on
                 for *_, at in placed:
                     self._writing[at.seg] -= 1
                     if not self._writing[at.seg]:
                         del self._writing[at.seg]
+                        if self._closed and at.seg in self._seg_fds:
+                            late.append(self._seg_fds.pop(at.seg))
+            for fd in late:
+                os.close(fd)
 
     def _write_and_publish(
         self, placed: list[tuple[int, bytes, str, memoryview, Entry]]
@@ -413,12 +347,22 @@ class OwnerPool:
         if reason is None:
             with self._lock:
                 self._hot.add(khash)
-        elif reason in ("short", "header", "crc"):
-            with self._lock:  # self-heal, only if the failed entry is still current
-                current = self._index.get(khash, (None,))[0] == e
-            if current:
-                self.delete([khash])
         return reason
+
+    def discard(self, khash: bytes, e: Entry) -> Optional[str]:
+        """Delete entry ``e`` of ``khash`` if it is still current (self-heal).
+
+        Returns:
+            The storage key if the entry was removed, else None.
+        """
+        with self._lock:
+            got = self._index.get(khash)
+            if got is None or got[0] != e:
+                return None
+            del self._index[khash]
+            self._hot.discard(khash)
+        self._commit(_Batch([fmt.encode_del(khash, e)]))
+        return got[1]
 
     def delete(self, khashes: list[bytes]) -> list[tuple[bytes, Entry, str]]:
         """Forget keys; their space comes back when their segment drops.
@@ -432,8 +376,9 @@ class OwnerPool:
                 got = self._index.pop(k, None)
                 if got is not None:
                     gone.append((k, got[0], got[1]))
+                    self._hot.discard(k)
         if gone:
-            self._commit(_Batch([fmt.encode_del(k) for k, _, _ in gone]))
+            self._commit(_Batch([fmt.encode_del(k, e) for k, e, _ in gone]))
         return gone
 
     def live(self) -> list[tuple[bytes, str, Entry]]:
@@ -450,7 +395,7 @@ class OwnerPool:
         """Pool metrics for ``report_status``."""
         with self._lock:
             return {
-                "fenced": self.fenced,
+                "log_error": self.log_error,
                 "objects": len(self._index),
                 "segments": len(self._segs),
                 "used_bytes": sum(self._seg_size.values()),
@@ -463,12 +408,17 @@ class OwnerPool:
             if self._closed:
                 return
             self._closed = True
-            fds, self._seg_fds = list(self._seg_fds.values()), {}
+            # A store still writing keeps its segment's fd; the last writer
+            # closes it, so no fd number is reused under a running write.
+            fds = [fd for s, fd in self._seg_fds.items() if s not in self._writing]
+            self._seg_fds = {
+                s: fd for s, fd in self._seg_fds.items() if s in self._writing
+            }
         with self._log_lock:
             for fd in fds + [self._log_fd]:
                 os.close(fd)
             self._log_fd = -1
-        release_fd(self._super_path)
+        os.close(self._super_fd)
 
     # ------------------------------------------------------------------
     # Start and replay
@@ -536,6 +486,8 @@ class OwnerPool:
             return
         try:
             recs, _ = fmt.read_log(fd, prev, 0)
+        except ValueError as err:
+            raise fmt.PoolCorruptError("%s: %s" % (prev.log_name, err)) from err
         finally:
             os.close(fd)
         present = {n for n in os.listdir(self.dir) if fmt.SEG_NAME.fullmatch(n)}
@@ -551,7 +503,9 @@ class OwnerPool:
                     if got is not None and got[0].seg == rec[1]:
                         del self._index[k]
             elif rec[0] == fmt.REC_DEL:
-                self._index.pop(rec[1], None)
+                got = self._index.get(rec[1])
+                if got is not None and (got[0].seg, got[0].off) == rec[2:4]:
+                    del self._index[rec[1]]
         for seg in self._segs:
             path = os.path.join(self.dir, fmt.seg_name(seg))
             self._seg_size[seg] = os.stat(path).st_size
@@ -625,14 +579,18 @@ class OwnerPool:
                 return
             with self._pending_lock:
                 group, self._pending = self._pending, []
-            ok = not self._closed  # a store that outlived close() publishes nothing
+            # A store that outlived close() publishes nothing. After a failed
+            # append the log is never appended to again (its next block may
+            # have landed): each commit first tries to start a new one.
+            ok = not self._closed and (self.log_error is None or self._try_rotate())
             if ok:
                 try:
                     self._append([r for b in group for r in b.recs])
-                except OSError:
+                except OSError as err:
                     logger.exception("posix_dfs: log append failed; starting a new log")
                     ok = False
-                    self._rotate_or_fence()
+                    self.log_error = "append failed: %s" % err
+                    self._try_rotate()
             if ok:
                 # Indexed under the log lock, so a rotation never misses them.
                 with self._lock:
@@ -642,17 +600,25 @@ class OwnerPool:
                             self._segs[e.seg].append(khash)
                 live_blocks = -(-len(self._index) * 128 // BLOCK)
                 if self._log_next > max(LOG_MIN_BLOCKS, 4 * live_blocks):
-                    self._rotate_or_fence()
+                    try:
+                        self._rotate()
+                    except OSError:  # the current log still works: retried later
+                        logger.exception("posix_dfs: log compaction failed")
             for b in group:
                 b.ok, b.done = ok, True
 
-    def _rotate_or_fence(self) -> None:
-        """Rotate (caller holds ``_log_lock``); a failed rotation stops storing."""
+    def _try_rotate(self) -> bool:
+        """Start a new log (caller holds ``_log_lock``); False if that failed."""
         try:
             self._rotate()
-        except OSError:
-            logger.exception("posix_dfs: log rotation failed; storing stops")
-            self.fenced = self.fenced or "manifest log not writable"
+        except OSError as err:
+            logger.exception(
+                "posix_dfs: log rotation failed; stores fail until one works"
+            )
+            self.log_error = "rotation failed: %s" % err
+            return False
+        self.log_error = None
+        return True
 
     def _append(self, recs: list[bytes]) -> None:
         """Append records and sync them; caller holds ``_log_lock``.
@@ -739,7 +705,11 @@ class OwnerPool:
             e, skey = got
             buf = fmt.aligned_buffer(fmt.round_up(e.length, BLOCK))
             dst = memoryview(buf)[: e.length]
-            if read_object(self._seg_fd(victim), k, e, dst, e.fmt_fp) is not None:
+            try:
+                fd = self._seg_fd(victim)
+            except OSError:  # the file is gone (a second owner, cleanup): drop on
+                break
+            if read_object(fd, k, e, dst, e.fmt_fp) is not None:
                 continue  # never copy a bad object under a fresh header
             with self._lock:
                 del self._index[k]  # store() skips indexed keys

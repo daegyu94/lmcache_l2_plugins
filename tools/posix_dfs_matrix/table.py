@@ -21,7 +21,6 @@ SCEN = [
     ("s7_partition", "7"),
     ("s7b_partition_bystander", "7b"),
     ("s7c_blocked_peer_path", "7c"),
-    ("s7d_blocked_registry", "7d"),
     ("mp", "MP"),
     ("ops", "ops"),
 ]

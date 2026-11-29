@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The reader side of a posix_dfs namespace: registry, log tailing, peer reads.
+"""The reader side of a posix_dfs namespace: discovery, log tailing, peer reads.
 
 Every server reads every other pool without locks or RPCs. It tails each
 peer's manifest log into a per-peer index and validates every object it
 reads (``pool.read_object``). Segments are never rewritten, so an index entry
 that is old names bytes that are still that object's or gone: no freshness
-check is needed. Each peer is refreshed on its own thread, and the registry
-is read on another, so a call that blocks on one pool's files (a partitioned
-owner's caps or locks, a hung mount) delays only that pool (design
+check is needed. Each peer is refreshed on its own thread, and the pools
+directory is listed on another, so a call that blocks on one pool's files (a
+partitioned owner's caps or locks, a hung mount) delays only that pool (design
 ``docs/design/posix_dfs/shared-l2.md`` section 6).
 """
 
@@ -15,9 +15,8 @@ owner's caps or locks, a hung mount) delays only that pool (design
 from __future__ import annotations
 
 # Standard
-from typing import Any, Optional
+from typing import Optional
 import errno
-import fcntl
 import logging
 import os
 import struct
@@ -26,78 +25,27 @@ import time
 
 # First Party
 from lmcache_l2_plugins.posix_dfs import format as fmt
-from lmcache_l2_plugins.posix_dfs.format import BLOCK, Entry, SegId
-from lmcache_l2_plugins.posix_dfs.pool import Clock, acquire_fd, read_object, release_fd
+from lmcache_l2_plugins.posix_dfs.format import Entry, SegId
+from lmcache_l2_plugins.posix_dfs.pool import Clock, read_object
 
 logger = logging.getLogger(__name__)
 
-REG_MAGIC = b"DFSR"
-_REG = struct.Struct("<4sH")
 _ENT = struct.Struct("<IQIQQQI")  # segment, offset, length, fmt_fp, crc
-_SEG = struct.Struct("<IQI")
 
 PEERS_PER_TICK = 16
 MAX_PEERS = 32
 INODE_CHECK_TICKS = 50
+# The pools directory is listed on the first tick and every this many after.
+DISCOVER_TICKS = 10
 REOPEN_ERRNOS = frozenset({errno.ESTALE, errno.ENOENT, errno.EBADF})
 
 
-def encode_registry(pool_id: str) -> bytes:
-    """Return the sealed registry block for ``pool_id``."""
-    raw = pool_id.encode()
-    return fmt.seal(_REG.pack(REG_MAGIC, len(raw)) + raw)
-
-
-def decode_registry(block: Any, _block_no: int = 0) -> Optional[str]:
-    """Return the pool id in a registry block, or None if it is invalid."""
-    body = fmt.unseal(block)
-    if body is None:
-        return None
-    magic, n = _REG.unpack_from(body)
-    if magic != REG_MAGIC:
-        return None
-    return bytes(body[_REG.size : _REG.size + n]).decode()
-
-
-def register_pool(root: str, pool_id: str) -> None:
-    """Add ``pool_id`` to the namespace registry unless it is already there.
-
-    Under an fcntl lock on ``registry``: a torn last block is overwritten,
-    otherwise the entry is appended.
-    """
-    path = os.path.join(root, "registry")
-    fd = acquire_fd(path, create=True)
-    try:
-        fcntl.lockf(fd, fcntl.LOCK_EX)
-        try:
-            ids, n = read_registry(fd, 0)
-            if pool_id in ids:
-                return
-            buf = fmt.aligned_buffer(BLOCK)
-            buf[:] = encode_registry(pool_id)
-            fmt.pwrite_full(fd, [buf], n * BLOCK, BLOCK)
-            os.fdatasync(fd)
-        finally:
-            fcntl.lockf(fd, fcntl.LOCK_UN)
-    finally:
-        release_fd(path)
-
-
-def read_registry(fd: int, first: int) -> tuple[list[str], int]:
-    """Read pool ids from block ``first`` up to the first invalid block.
-
-    Returns:
-        ``(pool_ids, next_block)``; a torn last block ends the list and is
-        overwritten by the next registration.
-    """
-    return fmt.read_blocks(fd, first, decode_registry)
-
-
 class _Table:
-    """One peer's index, ``key_hash -> packed entry`` (about 170 bytes per key)."""
+    """One peer's index, ``key_hash -> packed entry``, and each segment's keys."""
 
     def __init__(self) -> None:
         self.index: dict[bytes, bytes] = {}
+        self.by_seg: dict[SegId, list[bytes]] = {}
 
     def apply(self, recs: list[tuple]) -> list[SegId]:
         """Apply log records; returns the segments they drop."""
@@ -106,14 +54,17 @@ class _Table:
             if rec[0] == fmt.REC_PUT:
                 e = rec[2]
                 self.index[rec[1]] = _ENT.pack(*e.seg, e.off, e.length, e.fmt_fp, e.crc)
+                self.by_seg.setdefault(e.seg, []).append(rec[1])
             elif rec[0] == fmt.REC_DEL:
-                self.index.pop(rec[1], None)
+                e = self.get(rec[1])
+                if e is not None and (e.seg, e.off) == rec[2:4]:
+                    del self.index[rec[1]]
             elif rec[0] == fmt.REC_DROP:
                 dropped.append(rec[1])
-        if dropped:
-            gone = {_SEG.pack(*s) for s in dropped}
-            for k in [k for k, v in self.index.items() if v[: _SEG.size] in gone]:
-                del self.index[k]
+                for k in self.by_seg.pop(rec[1], []):
+                    e = self.get(k)
+                    if e is not None and e.seg == rec[1]:
+                        del self.index[k]
         return dropped
 
     def get(self, khash: bytes) -> Optional[Entry]:
@@ -188,9 +139,7 @@ class PeerSet:
         self.refresh_s = refresh_s
         self.clock = clock or Clock()
         self._peers: list[_Peer] = []
-        self._unindexed: set[str] = set()  # registered beyond MAX_PEERS
-        self._reg_next = 0
-        self._reg_fd = -1  # held across ticks: no OPEN/CLOSE per tick
+        self._unindexed: set[str] = set()  # pools beyond MAX_PEERS
         self._cursor = 0
         self._ticks = 0
         self._lock = threading.Lock()
@@ -247,12 +196,13 @@ class PeerSet:
     def tick(self) -> None:
         """Discover new pools, then refresh up to 16 peers round-robin.
 
-        The registry read and each refresh run on their own threads; the tick
-        waits for each at most ``refresh_s`` and skips one whose previous run
-        has not returned, so a blocked registry or peer delays the others by
+        The directory listing and each refresh run on their own threads; the
+        tick waits for each at most ``refresh_s`` and skips one whose previous
+        run has not returned, so a blocked listing or peer delays the others by
         one ``refresh_s`` at most.
         """
-        if self._discoverer is None or not self._discoverer.is_alive():
+        due = self._ticks % DISCOVER_TICKS == 0
+        if due and (self._discoverer is None or not self._discoverer.is_alive()):
             self._discoverer = threading.Thread(
                 target=self._discover_logged, name="posix-dfs-discover", daemon=True
             )
@@ -300,7 +250,7 @@ class PeerSet:
     def close(self) -> None:
         """Stop refreshing and close every peer fd.
 
-        Does not wait for a refresh or registry read that is blocked: its
+        Does not wait for a refresh or listing that is blocked: its
         thread closes the fds when the syscall returns.
         """
         self._stop.set()
@@ -316,9 +266,6 @@ class PeerSet:
                 peer.worker.join()
         if self._discoverer is not None:
             self._discoverer.join(self.refresh_s)
-            if self._discoverer.is_alive():
-                return  # blocked: the discoverer releases the registry
-        self._release_registry()
 
     # ------------------------------------------------------------------
     # Internals
@@ -373,33 +320,15 @@ class PeerSet:
     def _discover_logged(self) -> None:
         try:
             self._discover()
-        except Exception:
-            logger.exception("posix_dfs: registry read failed")
-        if self._stop.is_set():
-            self._release_registry()
-
-    def _release_registry(self) -> None:
-        if self._reg_fd >= 0:
-            self._reg_fd = -1
-            release_fd(os.path.join(self.root, "registry"))
+        except OSError:
+            logger.exception("posix_dfs: cannot list the pools of %s", self.root)
 
     def _discover(self) -> None:
-        path = os.path.join(self.root, "registry")
-        if self._reg_fd < 0:
-            if not os.path.exists(path):
-                return
-            self._reg_fd = acquire_fd(path, write=False)
+        """Index new pool directories, the first ``MAX_PEERS`` by name."""
         try:
-            # fstat refreshes the cached size: FUSE clips O_DIRECT reads at it.
-            ino = os.fstat(self._reg_fd).st_ino
-            if self._ticks % INODE_CHECK_TICKS == 0 and ino != os.stat(path).st_ino:
-                raise OSError(errno.ESTALE, "registry was replaced")
-            ids, self._reg_next = read_registry(self._reg_fd, self._reg_next)
-        except OSError as err:
-            if err.errno in REOPEN_ERRNOS:
-                self._reg_fd, self._reg_next = -1, 0
-                release_fd(path)
-            raise
+            ids = sorted(os.listdir(os.path.join(self.root, "pools")))
+        except FileNotFoundError:
+            return  # no pool was opened in this namespace yet
         with self._lock:
             known = {p.pool_id for p in self._peers}
             for pid in ids:
@@ -421,7 +350,8 @@ class PeerSet:
             return
         try:
             if peer.super_fd < 0:
-                peer.super_fd = acquire_fd(os.path.join(peer.dir, "super"), write=False)
+                path = os.path.join(peer.dir, "super")
+                peer.super_fd = fmt.open_file(path, os.O_RDONLY)
             peer.refreshes += 1
             if peer.refreshes % INODE_CHECK_TICKS == 0 and peer.log_fd >= 0:
                 path = os.path.join(peer.dir, "super")
@@ -520,5 +450,5 @@ class PeerSet:
         for fd in fds:
             os.close(fd)
         if peer.super_fd >= 0:
+            os.close(peer.super_fd)
             peer.super_fd = -1
-            release_fd(os.path.join(peer.dir, "super"))

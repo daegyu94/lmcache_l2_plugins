@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Read-only peers: registry, log tailing, per-peer indexes, isolation of
+"""Read-only peers: discovery, log tailing, per-peer indexes, isolation of
 blocked or broken peers, races and crashes under a reader."""
 
 # Standard
@@ -39,13 +39,7 @@ import pytest
 from lmcache_l2_plugins.posix_dfs import format as fmt
 from lmcache_l2_plugins.posix_dfs import peers as peers_mod
 from lmcache_l2_plugins.posix_dfs import pool as pool_mod
-from lmcache_l2_plugins.posix_dfs.peers import (
-    PeerSet,
-    decode_registry,
-    encode_registry,
-    read_registry,
-    register_pool,
-)
+from lmcache_l2_plugins.posix_dfs.peers import PeerSet
 
 # Generous: a loaded 2-vCPU CI runner can stall a thread for seconds. Hangs
 # that tests inject last HANG_S, far longer than any bound they assert.
@@ -54,9 +48,7 @@ HANG_S = 120.0
 
 
 def _owner(root, clock, pool_id, **kw):
-    pool = make_pool(root, clock, pool_id=pool_id, **kw)
-    register_pool(root, pool_id)
-    return pool
+    return make_pool(root, clock, pool_id=pool_id, **kw)
 
 
 def _reader(root, clock, pool_id="r", **kw):
@@ -100,13 +92,12 @@ def _rotate(pool, root, monkeypatch):
 
 
 def _write_super(root, pool_id, sb):
-    """Write a super copy through the process-wide fd (keeps the owner's lock)."""
-    path = os.path.join(root, "pools", pool_id, "super")
-    fd = pool_mod.acquire_fd(path)
+    """Write a super copy as a stray writer would."""
+    fd = fmt.open_file(os.path.join(root, "pools", pool_id, "super"), os.O_RDWR)
     try:
         fmt.write_super(fd, sb)
     finally:
-        pool_mod.release_fd(path)
+        os.close(fd)
 
 
 def _inode_of_super(root, pool_id):
@@ -133,72 +124,53 @@ def _fds_on(name):
 
 
 # --------------------------------------------------------------------------
-# Registry
+# Discovery
 # --------------------------------------------------------------------------
 
 
-def test_registry_block_roundtrip():
-    assert decode_registry(encode_registry("pool-1")) == "pool-1"
-    assert decode_registry(bytes(4096)) is None
-
-
-def test_registry_is_idempotent_and_ordered(root):
-    for pid in ("a", "b", "a", "c"):
-        register_pool(root, pid)
-    fd = os.open(os.path.join(root, "registry"), os.O_RDONLY)
-    try:
-        assert read_registry(fd, 0) == (["a", "b", "c"], 3)
-        assert read_registry(fd, 2) == (["c"], 3)
-    finally:
-        os.close(fd)
-
-
-def test_torn_registry_block_is_overwritten(root):
-    register_pool(root, "a")
-    fd = os.open(os.path.join(root, "registry"), os.O_RDWR)
-    torn = bytearray(encode_registry("half"))
-    torn[100] ^= 0xFF
-    os.pwrite(fd, bytes(torn), 4096)
-    os.close(fd)
-    register_pool(root, "b")
-    fd = os.open(os.path.join(root, "registry"), os.O_RDONLY)
-    try:
-        assert read_registry(fd, 0) == (["a", "b"], 2)
-    finally:
-        os.close(fd)
-
-
-def test_registry_fd_is_held_and_reopened_when_replaced(root, clock, monkeypatch):
-    """The reader opens the registry once, not once per tick, and still finds
-    pools appended later; a replaced registry is reopened by the inode check."""
+def test_new_pool_dirs_are_discovered_every_discover_ticks(root, clock, monkeypatch):
+    """The pools directory is listed on the first tick and every
+    DISCOVER_TICKS ticks after, not on every tick."""
     a = _owner(root, clock, "a")
-    reg = os.path.realpath(os.path.join(root, "registry"))
-    opens = []
-    real = fmt.open_file
+    pools = os.path.join(root, "pools")
+    listings = []
+    real = os.listdir
 
-    def counting(path, flags):
-        if os.path.realpath(path) == reg and flags & os.O_ACCMODE == os.O_RDONLY:
-            opens.append(path)  # the reader's opens; register_pool writes
-        return real(path, flags)
+    def counting(path="."):
+        if os.path.realpath(path) == os.path.realpath(pools):
+            listings.append(path)
+        return real(path)
 
-    monkeypatch.setattr(fmt, "open_file", counting)
+    monkeypatch.setattr(os, "listdir", counting)
     peers = _reader(root, clock)
-    for _ in range(5):
+    peers.tick()
+    assert peers.status()["peers"] == 1 and len(listings) == 1
+    b = _owner(root, clock, "b")
+    y = item(2, 9000)
+    b.store([y])
+    for _ in range(peers_mod.DISCOVER_TICKS - 1):
         peers.tick()
-    register_pool(root, "b")  # appended while the reader holds its fd
-    for _ in range(5):
+    assert peers.status()["peers"] == 1 and len(listings) == 1
+    peers.tick()  # tick DISCOVER_TICKS: listed again
+    _settle(peers)
+    assert peers.status()["peers"] == 2 and len(listings) == 2
+    assert _read(peers, y) == (None, bytes(y[2]))
+    peers.close()
+    a.close()
+    b.close()
+
+
+def test_a_namespace_without_pools_yet_is_not_an_error(root, clock):
+    peers = _reader(root, clock)
+    _settle(peers)
+    assert peers.status()["peers"] == 0
+    a = _owner(root, clock, "a")
+    x = item(1, 100)
+    a.store([x])
+    for _ in range(peers_mod.DISCOVER_TICKS):
         peers.tick()
-    assert len(opens) == 1
-    assert peers.status()["peers"] == 2
-    tmp = os.path.join(root, "registry.new")
-    with open(tmp, "wb") as f:
-        for pid in ("a", "b", "c"):
-            f.write(encode_registry(pid))
-    os.replace(tmp, reg)
-    for _ in range(peers_mod.INODE_CHECK_TICKS):
-        peers.tick()  # the registry read that finds the replaced file logs it
-    assert peers.status()["peers"] == 3
-    assert len(opens) == 2
+    _settle(peers)
+    assert _read(peers, x) == (None, bytes(x[2]))
     peers.close()
     a.close()
 
@@ -340,7 +312,7 @@ def test_same_key_in_two_pools_tables_never_merge(root, clock):
     a.store([k_a])
     c.store([k_c])
     _settle(peers)
-    assert _read(peers, k_a) == (None, bytes(k_a[2]))  # registry order: a first
+    assert _read(peers, k_a) == (None, bytes(k_a[2]))  # name order: a first
     a.delete([k_a[0]])
     _settle(peers)
     assert _read(peers, k_c) == (None, bytes(k_c[2]))
@@ -402,8 +374,9 @@ def test_unknown_format_version_fails_the_peer(root, clock):
 
 
 def test_peer_without_a_log_yet_is_skipped(root, clock):
-    """A registered pool whose super names no log is not an error."""
-    register_pool(root, "empty")
+    """A pool directory without a super, or whose super names no log yet,
+    is not an error."""
+    os.makedirs(os.path.join(root, "pools", "bare"))
     os.makedirs(os.path.join(root, "pools", "empty"))
     fd = os.open(os.path.join(root, "pools", "empty", "super"), os.O_RDWR | os.O_CREAT)
     fmt.write_super(fd, fmt.Super(seq=1, epoch=1, nonce=7, log_name=""))
@@ -414,7 +387,7 @@ def test_peer_without_a_log_yet_is_skipped(root, clock):
     a.store([x])
     _settle(peers)
     st = peers.status()
-    assert (st["peers"], st["peers_failed"]) == (2, [])
+    assert (st["peers"], st["peers_failed"]) == (3, [])
     assert _read(peers, x) == (None, bytes(x[2]))
     peers.close()
     a.close()
@@ -582,38 +555,33 @@ def test_blocked_peer_does_not_stall_the_others(root, clock, monkeypatch):
     good.close()
 
 
-def test_blocked_registry_stat_does_not_stall_the_peers(root, clock, monkeypatch):
-    """A registry fstat or stat that never returns (a partitioned client's
-    caps, locks or tokens on the shared registry) delays only discovery: every
-    known peer keeps refreshing, ticks keep their period, and close() returns."""
+def test_blocked_pool_listing_does_not_stall_the_peers(root, clock, monkeypatch):
+    """A listing of the pools directory that never returns (a partitioned
+    client's caps or tokens on the shared directory) delays only discovery:
+    every known peer keeps refreshing, ticks keep their period, and close()
+    returns."""
     a, b = _owner(root, clock, "a"), _owner(root, clock, "b")
     a.store([item(1, 9000)])
     b.store([item(2, 9000)])
     peers = _reader(root, clock)
     _settle(peers)
-    reg = os.path.realpath(os.path.join(root, "registry"))
+    pools = os.path.realpath(os.path.join(root, "pools"))
     release = threading.Event()
-    real_fstat, real_stat = os.fstat, os.stat
+    real = os.listdir
 
-    def blocking_fstat(fd, *args, **kw):
-        if os.readlink("/proc/self/fd/%d" % fd) == reg:
+    def blocking(path="."):
+        if os.path.realpath(path) == pools:
             release.wait(HANG_S)
-        return real_fstat(fd, *args, **kw)
+        return real(path)
 
-    def blocking_stat(path, *args, **kw):
-        if isinstance(path, str) and os.path.realpath(path) == reg:
-            release.wait(HANG_S)
-        return real_stat(path, *args, **kw)
-
-    monkeypatch.setattr(os, "fstat", blocking_fstat)
-    monkeypatch.setattr(os, "stat", blocking_stat)
-    for i in range(4):
-        xa, xb = item(10 + i, 9000), item(20 + i, 9000)
+    monkeypatch.setattr(os, "listdir", blocking)
+    for i in range(2 * peers_mod.DISCOVER_TICKS):
+        xa, xb = item(10 + i, 9000), item(40 + i, 9000)
         a.store([xa])
         b.store([xb])
         t0 = time.monotonic()
         peers.tick()
-        # One refresh_s (1 s) for the blocked registry read, once; then none.
+        # One refresh_s (1 s) for the blocked listing, once; then none.
         # The bound only tells that wait apart from the HANG_S block.
         assert time.monotonic() - t0 < WAIT_S / 4
         assert _read(peers, xa) == (None, bytes(xa[2]))
@@ -628,8 +596,8 @@ def test_blocked_registry_stat_does_not_stall_the_peers(root, clock, monkeypatch
 
 
 def test_reader_opens_peer_files_read_only(root, clock):
-    """A reader holds no write-open fd on files it only reads (registry, a
-    peer's super, log and segments), so it holds no write caps or tokens that
+    """A reader holds no write-open fd on files it only reads (a peer's
+    super, log and segments), so it holds no write caps or tokens that
     another client's metadata call would have to wait for."""
     a = _owner(root, clock, "a")
     x = item(1, 9000)
@@ -648,7 +616,7 @@ def test_reader_opens_peer_files_read_only(root, clock):
             seen += 1
             flags = fcntl.fcntl(int(name), fcntl.F_GETFL)
             assert flags & os.O_ACCMODE == os.O_RDONLY, target
-    assert seen >= 4  # registry, super, log, segment
+    assert seen >= 3  # super, log, segment
     peers.close()
 
 
@@ -669,17 +637,15 @@ def test_blocked_first_open_does_not_stall_the_others(root, clock, monkeypatch):
         return real(path, flags)
 
     monkeypatch.setattr(fmt, "open_file", hang)
-    # The owner holds blk's super open; a reader in another process opens its
-    # own fd, which the shared table hides here, so drop the owner's entry.
-    blk.close()
+    blk.close()  # stopped, or another client: only the reader's open hangs
     fds = _open_fds()
     peers = _reader(root, clock)
     peers.tick()
-    late = _owner(root, clock, "late")  # registers while blk's open hangs
+    late = _owner(root, clock, "late")  # appears while blk's open hangs
     y = item(2, 9000)
     late.store([y])
-    peers.tick()
-    peers.tick()
+    for _ in range(peers_mod.DISCOVER_TICKS + 1):
+        peers.tick()
     assert _read(peers, x) == (None, bytes(x[2]))
     assert _read(peers, y) == (None, bytes(y[2]))
     assert peers.status()["peers_refreshing"] == 1
@@ -817,13 +783,13 @@ def test_recreated_pool_is_read_after_an_estale_reopen(root, clock, monkeypatch)
     peers.close()
 
 
-def test_the_first_32_registered_pools_are_indexed_and_the_rest_counted(
+def test_the_first_32_pools_by_name_are_indexed_and_the_rest_counted(
     root, clock, monkeypatch
 ):
     monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 64)  # 34 pools stay cheap
     ids = [f"p{i:02d}" for i in range(peers_mod.MAX_PEERS + 2)]
     pools = {}
-    for i, pid in enumerate(ids):
+    for i, pid in reversed(list(enumerate(ids))):  # created out of name order
         pool, it = _owner(root, clock, pid), item(i + 1, 100)
         pool.store([it])
         pools[pid] = (pool, it)
@@ -835,14 +801,40 @@ def test_the_first_32_registered_pools_are_indexed_and_the_rest_counted(
         st = peers.status()
         assert (st["peers"], st["peers_not_indexed"]) == (peers_mod.MAX_PEERS, 2)
         pools[ids[0]][0].close()  # a stopped pool keeps its slot
+        late, z = _owner(root, clock, "a-late"), item(999, 100)  # sorts first
+        late.store([z])
+        pools["a-late"] = (late, z)
+        for _ in range(peers_mod.DISCOVER_TICKS):
+            peers.tick()
         _settle(peers)
         assert peers.lookup(pools[ids[0]][1][0])
-        assert not peers.lookup(pools[ids[-1]][1][0])
+        assert not peers.lookup(z[0]) and not peers.lookup(pools[ids[-1]][1][0])
+        assert peers.status()["peers_not_indexed"] == 3
     finally:
         peers.close()
         for pid, (pool, _) in pools.items():
             if pid != ids[0]:
                 pool.close()
+
+
+def test_a_later_copy_survives_an_earlier_del_on_a_reader(root, clock):
+    """A DEL names its entry: tailed after a newer PUT of the same key, it
+    leaves the newer copy listed; a DEL of the current entry removes it."""
+    a = _owner(root, clock, "a")
+    peers = _reader(root, clock)
+    x = item(1, 9000)
+    old = a.store([x])[0][0][1]
+    a.delete([x[0]])
+    new = a.store([x])[0][0][1]
+    _settle(peers)
+    _append_raw(root, "a", [fmt.encode_del(x[0], old)])
+    _settle(peers)
+    assert peers.lookup(x[0]) and _read(peers, x) == (None, bytes(x[2]))
+    _append_raw(root, "a", [fmt.encode_del(x[0], new)])
+    _settle(peers)
+    assert not peers.lookup(x[0])
+    peers.close()
+    a.close()
 
 
 # --------------------------------------------------------------------------
@@ -1037,7 +1029,6 @@ def test_power_loss_under_a_reader_never_returns_wrong_bytes(root, tmp_path, p_l
     """A reader applied PUTs, DELs and DROPs that the owner then loses to a
     power loss. Before the owner restarts, after it recovers and while it
     stores and drops more, every peer read that succeeds is byte-exact."""
-    register_pool(root, "a")
     journal = str(tmp_path / "journal")
     nops = 80
     _, live = power_loss_child(root, journal, "never", 0, nops)

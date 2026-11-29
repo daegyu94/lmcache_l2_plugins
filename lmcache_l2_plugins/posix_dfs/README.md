@@ -33,8 +33,8 @@ use LMCache's `fs_native` adapter. The design is in
 pip install "lmcache-l2-plugins[posix_dfs]"
 ```
 
-The extra pulls `isal` (hardware CRC; without it the plugin uses `zlib`,
-which gives the same values, only slower).
+The extra pulls `isal` (hardware CRC; the code falls back to `zlib`, which
+gives the same values, only slower).
 
 ## Configure
 
@@ -91,27 +91,32 @@ Settings that keep hits high:
 - **Store**: the owner appends the object to one of `num_workers` open
   segment files with O_DIRECT, then appends a PUT record to its manifest log
   and syncs it (one sync per group of stores). Data is never synced.
-- **Read the other pools**: each server registers in `<root>/registry` and
-  reads every other pool's new manifest records every `refresh_ms`. A key
+- **Read the other pools**: each server lists `<root>/pools` and reads every
+  other pool's new manifest records every `refresh_ms`. A key
   found in another pool is a lookup hint; the load reads that pool's segment
   and validates it.
 - **Evict**: beyond 90 % of `capacity_gb` the owner drops its oldest segment;
   objects it served since they were written are copied to the newest one
   first. Segment size is automatic (about capacity / 128).
-- **Restart**: the pool is replayed from its manifest at once, also after
-  kill -9 or a node loss; there is no takeover wait.
-- Each server indexes the first 32 other pools registered in the namespace.
+- **Restart**: the pool is replayed from its manifest at once; nothing in the
+  plugin waits.
+- Each server indexes the first 32 other pools it finds in the namespace.
   Beyond 32 servers, use one namespace per model or rack.
 
 ## Failures
 
-- **kill -9, node loss**: every acknowledged store is replayed on the next
-  start; nothing waits.
+- **kill -9**: every acknowledged store is replayed on the next start, at
+  once.
+- **Node loss**: the same, once the filesystem releases the dead client's
+  lock (the NFSv4 lease, a CephFS session timeout, a Lustre eviction); until
+  then a start elsewhere fails with `PoolBusyError`.
 - **Power loss**: recently stored objects can be lost; they come back as
   misses.
 - **Hung pool or mount**: only the reads of that pool fail. Loads stuck on it
   are capped so that I/O threads stay free; further loads miss as `busy`.
   Adapter `close()` waits 30 s for stuck tasks, then raises.
+- **Log write errors**: stores fail (`log_error` in the status) until a new
+  manifest log can be started; reads go on.
 - **Two owners of one pool** (locks that do not reach between clients): misses
   and wasted space, never wrong bytes. A second owner on a mount with working
   locks fails with `PoolBusyError`.
