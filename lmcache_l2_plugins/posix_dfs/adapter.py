@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 import logging
 import re
 import threading
+import time
 
 if TYPE_CHECKING:
     from lmcache.v1.distributed.internal_api import (
@@ -462,12 +463,12 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         Running tasks get ``lease_s / 2`` to finish. Close then goes on
         either way, so a store or load stuck on a hung file cannot block it.
         If the mount is already hung when close starts, close with the
-        pool's own store drain and heartbeat join takes at most about
-        ``1.5 x lease_s``, plus up to about ``3 x refresh_ms`` for the
-        peers. A hang that begins during close is not bounded:
-        the clean-close path can block in ``fdatasync`` or a ``super`` read
-        or write, ``os.close`` can block on FUSE, and closing the peers can
-        wait for a refresh thread that looked idle.
+        pool's heartbeat join takes at most about ``lease_s``, plus up to
+        about ``3 x refresh_ms`` for the peers. A hang that begins during
+        close is not bounded: the clean-close path can block in
+        ``fdatasync`` or a ``super`` read or write, ``os.close`` can block on
+        FUSE, and closing the peers can wait for a refresh thread that looked
+        idle.
 
         The first call does the cleanup; a concurrent call waits for it. A
         later call does not redo the cleanup: it raises again while a task
@@ -491,9 +492,11 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 self._peer_workers.shutdown(wait=False, cancel_futures=True)
                 with self._lock:  # after shutdown: no task can be added any more
                     running = list(self._tasks)
+                deadline = time.monotonic() + self._pool.lease_s / 2
                 self._stuck = wait(running, timeout=self._pool.lease_s / 2).not_done
                 self._peers.close()
-                self._pool.close()
+                # The stores were part of that wait: the pool drains only the rest.
+                self._pool.close(drain_s=max(0.0, deadline - time.monotonic()))
                 self._store_efd.close()
                 self._lookup_efd.close()
                 self._load_efd.close()

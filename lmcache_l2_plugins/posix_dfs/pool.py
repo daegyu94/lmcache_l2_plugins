@@ -739,11 +739,16 @@ class OwnerPool:
                 **self.counters,
             }
 
-    def close(self) -> None:
+    def close(self, drain_s: Optional[float] = None) -> None:
         """Drain stores, stop the heartbeat, sync, mark a clean close, release.
 
+        Args:
+            drain_s: How long running stores get to finish; ``lease_s / 2``
+                when None. A caller that already waited for its stores
+                passes what is left of its own wait.
+
         New stores are refused at once (``PoolFencedError``); stores already
-        running get ``lease_s / 2`` to finish. ``clean_close`` is written only
+        running get ``drain_s`` to finish. ``clean_close`` is written only
         once every store has returned and the data files and the log are
         synced, so a clean restart keeps every published object and no write
         of this owner lands after it: the next owner skips the takeover wait
@@ -759,10 +764,11 @@ class OwnerPool:
             # The heartbeat still runs, so a store's own lease check does not
             # stop it; one that outlasts lease_s / 2 is stuck in I/O.
             drained = self._stores_idle.wait_for(
-                lambda: self._stores == 0, self.lease_s / 2
+                lambda: self._stores == 0,
+                self.lease_s / 2 if drain_s is None else drain_s,
             )
         if not drained:
-            self._fence("close: a store did not finish within lease_s / 2")
+            self._fence("close: a store did not finish in time")
         self._stop.set()
         if self._hb_thread is not None:
             self._hb_thread.join(self.lease_s / 2)
