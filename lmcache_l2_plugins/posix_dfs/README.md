@@ -99,8 +99,8 @@ Settings that keep hits high:
 - **Evict**: when a store needs a new segment beyond `capacity_gb`, the
   owner drops its oldest segment first (FIFO; hits do not keep an object).
   Segment size is automatic (about capacity / 128).
-- **Restart**: the pool is replayed from its manifest at once; nothing in the
-  plugin waits.
+- **Restart**: the pool is replayed from its manifest at once; the lock is
+  taken without waiting (filesystem calls can still block on a hung mount).
 - Each server indexes the first 32 other pools it finds in the namespace.
   Beyond 32 servers, use one namespace per model or rack.
 
@@ -157,5 +157,6 @@ pytest tests/posix_dfs
 The unit tests need no services. CI runs them and an e2e with one and two
 LMCache servers on a local filesystem. Behaviour on real DFS mounts
 (cross-client hits, kill -9 and restart, store/drop races, partitions) was
-checked by hand with a multi-client harness kept outside this repository;
+checked by hand with a multi-client harness kept outside this PR (on a
+separate branch of the contributor's fork);
 the results are in the PR.

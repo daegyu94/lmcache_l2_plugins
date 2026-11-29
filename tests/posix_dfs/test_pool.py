@@ -865,13 +865,13 @@ def test_rotations_keep_every_published_key_under_concurrent_stores(root, monkey
 
 
 def test_size_rotation_replaces_the_log_and_names_increase(root, monkeypatch):
-    """The log rotates once it holds 4x its live records; the previous log
-    stays (the other super copy names it), the one before goes, and log
-    names never go back."""
+    """The log rotates when an append would pass its preallocated size; the
+    previous log stays (the other super copy names it), the one before goes,
+    and log names never go back."""
     monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 4)
     pool = make_pool(root)
     names = [read_super_of(root).log_name]
-    for i in range(12):
+    for i in range(40):
         pool.store([item(i, 100)])
         pool.delete([item(i, 100)[0]])
         name = read_super_of(root).log_name
@@ -1008,42 +1008,13 @@ def test_stores_fail_until_a_rotation_works(root, monkeypatch, where):
     pool.close()
 
 
-def test_a_failed_compaction_does_not_stop_stores(root, monkeypatch):
-    """A size-triggered rotation after a good append that fails before it
-    names the new log is only logged: the new log is removed, the current
-    one still works, and stores go on."""
-    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 4)  # compacts past 4 blocks
-    pool = make_pool(root)
-    current = read_super_of(root).log_name
-    real, tried = fmt.pwrite_full, []
-
-    def fail_new_log(fd, bufs, offset, total):
-        path = os.readlink("/proc/self/fd/%d" % fd)
-        if "/log." in path and not path.endswith("/" + current):
-            tried.append(path)
-            raise OSError(errno.ENOSPC, "full")
-        return real(fd, bufs, offset, total)
-
-    monkeypatch.setattr(fmt, "pwrite_full", fail_new_log)
-    for i in range(10):
-        assert pool.store([item(i, 100)])[1]
-    assert tried and pool.log_error is None
-    assert read_super_of(root).log_name == current
-    assert pool_files(root, kind="log.") == [current]
-    monkeypatch.undo()
-    pool.close()
-    pool = make_pool(root)
-    assert {key_index(s) for _, s, _ in pool.live()} == set(range(10))
-    pool.close()
-
-
 def test_a_super_write_that_landed_but_failed_loses_no_acknowledged_put(
     root, monkeypatch
 ):
-    """The super naming a compacted log is written, then reports EIO: a
-    restart may follow either log, so the new one is kept and stores fail
-    (log_error) until a later rotation succeeds; after a restart every
-    acknowledged key is present."""
+    """The super naming a new log (the current one is full) is written, then
+    reports EIO, twice: a restart may follow either log, so the new one is
+    kept and stores fail (log_error) until a later rotation succeeds; after a
+    restart every acknowledged key is present."""
     monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 4)
     monkeypatch.setattr(pool_mod, "ROTATE_RETRY_S", 0.0)
     pool = make_pool(root)
@@ -1056,7 +1027,7 @@ def test_a_super_write_that_landed_but_failed_loses_no_acknowledged_put(
             raise OSError(errno.EIO, "x")
 
     monkeypatch.setattr(fmt, "write_super", land_then_fail)
-    results = [pool.store([item(i, 100)])[1] for i in range(12)]
+    results = [pool.store([item(i, 100)])[1] for i in range(30)]
     assert len(failed) == 2 and pool.log_error is None
     assert results.count(False) == 1  # the store whose commit saw the retry fail
     # Kept while unsettled, removed once a later rotation named a newer log.
@@ -1826,35 +1797,78 @@ def test_a_platform_without_o_direct_is_refused(root, monkeypatch):
     make_pool(root).close()  # released
 
 
-def test_a_newest_super_whose_log_is_gone_falls_back_to_the_older_copy(
-    root, monkeypatch
-):
-    """A start replays the newest super copy whose log exists: here the newer
-    copy names a log that was removed, so the older copy's log is replayed."""
+def _rotated_once(root, monkeypatch):
+    """A pool with keys 0-2 whose log then rotated once.
+
+    Returns ``(pool, keys, older, newer)``: the log the older super copy
+    names (holding the keys) and the current one.
+    """
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # 4-block logs
     pool = make_pool(root)
     keys = [item(i, 9000) for i in range(3)]
     pool.store(keys)
     older = read_super_of(root).log_name
-    old = pool_mod.LOG_MIN_BLOCKS
-    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)
-    for i in range(50):  # until the log rotates
+    for i in range(50):  # until an append passes the log's size
         pool.store([item(1000 + i, 100)])
         pool.delete([item(1000 + i, 1)[0]])
         if read_super_of(root).log_name != older:
             break
-    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", old)
     newer = read_super_of(root).log_name
     assert newer != older and older in pool_files(root, kind="log.")
-    pool.close()
-    os.unlink(os.path.join(root, "pools", "a", newer))
-    pool = make_pool(root)
+    return pool, keys, older, newer
+
+
+def _found_after_fallback(pool, keys):
     live = {key_index(s) for _, s, _ in pool.live()}
+    # Records only the newer log holds are lost: a churn key whose DEL went
+    # there may come back (with its own valid bytes).
     assert {0, 1, 2} <= live and all(i < 3 or i >= 1000 for i in live)
     for it in keys:
         assert read_back(pool, it) == (None, bytes(it[2]))
-    assert sorted(pool_files(root, kind="log.")) == sorted(
-        [older, read_super_of(root).log_name]
-    )
+
+
+def test_a_newest_super_whose_log_is_gone_falls_back_to_the_older_copy(
+    root, monkeypatch
+):
+    """A start replays the newest super copy whose log exists: here the newer
+    copy names a log that was removed, so the older copy's log is replayed.
+    A fallback start removes no file."""
+    pool, keys, older, newer = _rotated_once(root, monkeypatch)
+    pool.close()
+    os.unlink(os.path.join(root, "pools", "a", newer))
+    before = set(pool_files(root))
+    pool = make_pool(root)
+    _found_after_fallback(pool, keys)
+    assert before | {read_super_of(root).log_name} == set(pool_files(root))
+    pool.close()
+
+
+def test_a_fallback_start_keeps_the_files_only_the_newer_log_names(root, monkeypatch):
+    """An object acknowledged after the rotation is named only by the newer
+    log. When that log's open fails once (ENOENT, a stale view), the start
+    falls back to the older copy but removes no segment and no log, so the
+    object's bytes are still on disk."""
+    pool, keys, older, newer = _rotated_once(root, monkeypatch)
+    z = item(77, 9000)
+    assert pool.store([z])[1]
+    z_seg = fmt.seg_name(pool.lookup(z[0]).seg)
+    pool.close()
+    before = set(pool_files(root))
+    assert z_seg in before and newer in before
+    real, failed = fmt.open_file, []
+
+    def enoent_once(path, flags):
+        if path.endswith("/" + newer) and not failed:
+            failed.append(path)
+            raise FileNotFoundError(errno.ENOENT, "stale view", path)
+        return real(path, flags)
+
+    monkeypatch.setattr(fmt, "open_file", enoent_once)
+    pool = make_pool(root)
+    monkeypatch.setattr(fmt, "open_file", real)
+    assert failed
+    _found_after_fallback(pool, keys)
+    assert before <= set(pool_files(root))
     pool.close()
 
 
@@ -2000,23 +2014,16 @@ def test_a_drop_that_outlives_close_leaves_its_segment(root, monkeypatch):
     nxt.close()
 
 
-def test_a_drop_whose_commit_finds_a_successor_leaves_its_segment(root, monkeypatch):
-    """A later start of the pool appears while a DROP is being committed;
-    the commit's compaction finds the successor's super, so the zombie
-    leaves the file, which the successor indexes."""
-    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 4)  # compacts past 4 blocks
+def test_a_drop_whose_owner_turns_out_superseded_leaves_its_segment(root, monkeypatch):
+    """A later start of the pool appears before a zombie's DROP is committed
+    (into the zombie's own, by then unlinked, log); the zombie learns of the
+    successor before it unlinks the file, so the file stays and the
+    successor, which indexes the segment, reads its keys."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # small logs
+    small = SEG // 16 - BLOCK  # 16 objects per segment: plenty to delete
     a = make_pool(root)
-    _fill(a, 0, 12)  # full
+    _fill(a, 0, 48, small)  # full
     victim = fmt.seg_name(a.lookup(item(0, 1)[0]).seg)
-    # Deletes are appends: line the log up so the DROP's is the one after
-    # which the log compacts (next block 5 of a log restarted at block 1).
-    name, k = read_super_of(root).log_name, 11
-    while read_super_of(root).log_name == name:
-        a.delete([item(k, 1)[0]])
-        k -= 1
-    for _ in range(3):
-        a.delete([item(k, 1)[0]])
-        k -= 1
     others = []
 
     def open_successor():
@@ -2026,13 +2033,25 @@ def test_a_drop_whose_commit_finds_a_successor_leaves_its_segment(root, monkeypa
 
     entered, release = _hold_drops(monkeypatch, open_successor)
     release.set()  # only the successor's start is needed before the DROP
-    a.store([item(50, QUARTER)])
-    assert entered.is_set() and others
+
+    def learn_of_successor(point):
+        # The DROP is committed: append until the zombie's log is full; its
+        # rotation finds the successor's epoch in super.
+        if point == "drop.after_record":
+            for k in range(47, 16, -1):
+                a.delete([item(k, 1)[0]])
+                if a.log_error is not None:
+                    return
+
+    monkeypatch.setattr(pool_mod, "fault_hook", learn_of_successor)
+    a.store([item(100, small)])
+    monkeypatch.setattr(pool_mod, "fault_hook", None)
+    assert entered.is_set() and others and a.log_error is not None
     b = others[0]
     assert read_super_of(root).epoch == b.epoch  # a did not overwrite it
     assert victim in pool_files(root, kind="seg.")
-    for i in range(4):
-        assert read_back(b, item(i, QUARTER)) == (None, bytes(item(i, QUARTER)[2]))
+    for i in range(16):
+        assert read_back(b, item(i, small)) == (None, bytes(item(i, small)[2]))
     a.close()
     b.close()
 
@@ -2065,40 +2084,6 @@ def test_two_stores_that_need_one_new_segment_drop_one(root, monkeypatch):
         t.join(30)
     assert all(r[1] for r in results.values())
     assert pool.status()["dropped_segments"] == 1
-    pool.close()
-
-
-def test_a_newest_super_whose_log_does_not_open_falls_back(root, monkeypatch):
-    """The newest copy's log is listed but its open fails with ENOENT (a
-    stale directory listing): the older copy's log is replayed."""
-    pool = make_pool(root)
-    keys = [item(i, 9000) for i in range(3)]
-    pool.store(keys)
-    older = read_super_of(root).log_name
-    old = pool_mod.LOG_MIN_BLOCKS
-    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)
-    for i in range(50):  # until the log rotates
-        pool.store([item(1000 + i, 100)])
-        pool.delete([item(1000 + i, 1)[0]])
-        if read_super_of(root).log_name != older:
-            break
-    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", old)
-    newer = read_super_of(root).log_name
-    pool.close()
-    real = fmt.open_file
-
-    def gone(path, flags):
-        if path.endswith("/" + newer):
-            raise FileNotFoundError(errno.ENOENT, "stale listing", path)
-        return real(path, flags)
-
-    monkeypatch.setattr(fmt, "open_file", gone)
-    pool = make_pool(root)
-    monkeypatch.undo()
-    live = {key_index(s) for _, s, _ in pool.live()}
-    assert {0, 1, 2} <= live and all(i < 3 or i >= 1000 for i in live)
-    for it in keys:
-        assert read_back(pool, it) == (None, bytes(it[2]))
     pool.close()
 
 
@@ -2135,3 +2120,42 @@ def test_a_super_open_without_o_direct_is_refused(root, monkeypatch):
         make_pool(root)
     monkeypatch.undo()
     make_pool(root).close()  # released
+
+
+def test_a_store_fails_fast_while_no_log_can_be_started(root, monkeypatch):
+    """With the log broken and every rotation failing, a store fails before
+    it writes a segment byte or drops a segment; once a new log can be
+    started, stores succeed again."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # 4-block logs
+    monkeypatch.setattr(pool_mod, "ROTATE_RETRY_S", 0.0)
+    pool = make_pool(root)
+    _fill(pool, 0, 12)  # full: a store of a new segment would drop one
+    real = fmt.write_super
+
+    def broken(fd, sb):
+        raise OSError(errno.EIO, "x")
+
+    monkeypatch.setattr(fmt, "write_super", broken)
+    for i in range(20, 40):  # until the log is full and its rotation fails
+        if not pool.store([item(i, 100)])[1]:
+            break
+    assert pool.log_error is not None
+    dropped = pool.status()["dropped_segments"]
+    segs = pool_files(root, kind="seg.")
+    seg_writes = []
+    real_write = fmt.pwrite_full
+
+    def spy(fd, bufs, off, n):
+        if "/seg." in os.readlink("/proc/self/fd/%d" % fd):
+            seg_writes.append(off)
+        return real_write(fd, bufs, off, n)
+
+    monkeypatch.setattr(fmt, "pwrite_full", spy)
+    for i in range(50, 55):
+        assert pool.store([item(i, QUARTER)]) == ([], False)
+    assert seg_writes == [] and pool.status()["dropped_segments"] == dropped
+    assert pool_files(root, kind="seg.") == segs
+    monkeypatch.setattr(fmt, "write_super", real)
+    assert pool.store([item(60, QUARTER)])[1]
+    assert pool.log_error is None
+    pool.close()

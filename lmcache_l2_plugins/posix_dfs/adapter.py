@@ -591,7 +591,10 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         except Exception:
             logger.exception("posix_dfs load task %d failed", tid)
         if loaded:
-            self._notify_keys_accessed(loaded)
+            try:
+                self._notify_keys_accessed(loaded)
+            except Exception:  # a listener's error must not lose the result
+                logger.exception("posix_dfs: access listener failed")
         with self._lock:
             self._completed_load[tid] = bitmap
             if not self._closed:

@@ -742,3 +742,21 @@ def test_a_key_stored_again_after_a_delete_is_listed_once(root):
         assert [e.key for e in list_all(adapter)] == [key(1).to_encoded_object_key()]
     finally:
         adapter.close()
+
+
+def test_a_raising_access_listener_does_not_lose_the_load_result(root):
+    class Raising(Recorder):
+        def on_l2_keys_accessed(self, keys):
+            raise RuntimeError("listener bug")
+
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc())
+    adapter.register_listener(Raising())
+    try:
+        assert store(adapter, [key(1)], [arena.obj((2, 8, 256, 8), fill=2.0)])
+        dst = arena.obj((2, 8, 256, 8))
+        assert load(adapter, [key(1)], [dst]) == [True]
+        assert torch.all(dst.tensor == 2.0)
+        assert load(adapter, [key(1)], [arena.obj((2, 8, 256, 8))]) == [True]
+    finally:
+        adapter.close()

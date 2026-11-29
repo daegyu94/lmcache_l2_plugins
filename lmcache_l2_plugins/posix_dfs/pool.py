@@ -304,6 +304,14 @@ class OwnerPool:
                 )
             if len(skey.encode()) > fmt.MAX_KEY_BYTES:
                 raise ValueError("storage key longer than %d bytes" % fmt.MAX_KEY_BYTES)
+        if self.log_error is not None:
+            # Nothing could be published: try a new log first, else fail
+            # before writing data or dropping segments for it.
+            with self._log_lock:
+                if self._closed or (
+                    self.log_error is not None and not self._try_rotate()
+                ):
+                    return [], False
         placed: list[tuple[int, bytes, str, memoryview, Entry]] = []
         ok, n = True, 0
         try:
@@ -534,7 +542,18 @@ class OwnerPool:
         ]
         # The newest copy whose log opens: the newer one may name a log that
         # a failed super write left unsettled and that was removed since.
-        prev = next((c for c in copies if c.log_name and self._replay(c)), None)
+        # Only a replay of the newest copy removes files: after a fallback the
+        # newer log may still appear (a transient ENOENT), and its segments
+        # must survive until a start can read it.
+        prev = next(
+            (
+                c
+                for c in copies
+                if c.log_name and self._replay(c, collect=c is copies[0])
+            ),
+            None,
+        )
+        collect = not copies or prev is copies[0]
         self._sb = Super(
             seq=prev.seq if prev else 0,
             epoch=max([0] + [c.epoch for c in copies] + epochs) + 1,
@@ -542,14 +561,14 @@ class OwnerPool:
             # The replayed log: the first rotation keeps it as the previous one.
             log_name=prev.log_name if prev else "",
         )
-        if prev is None:  # nothing names the segments any more
+        if not copies:  # nothing names the segments any more
             for n in names:
                 if fmt.SEG_NAME.fullmatch(n):
                     _unlink(os.path.join(self.dir, n))
-        # Before the new log is written, so a full mount has room for it.
-        for n in os.listdir(self.dir):
-            if fmt.LOG_NAME.fullmatch(n) and n != self._sb.log_name:
-                _unlink(os.path.join(self.dir, n))  # its readers see no more appends
+        if collect:  # before the new log is written: a full mount has room for it
+            for n in os.listdir(self.dir):
+                if fmt.LOG_NAME.fullmatch(n) and n != self._sb.log_name:
+                    _unlink(os.path.join(self.dir, n))  # readers see no more appends
         self._log_n = -1
         with self._log_lock:
             self._rotate()
@@ -561,8 +580,11 @@ class OwnerPool:
             len(self._segs),
         )
 
-    def _replay(self, prev: Super) -> bool:
-        """Index the log ``prev`` names; False if that log does not exist."""
+    def _replay(self, prev: Super, collect: bool) -> bool:
+        """Index the log ``prev`` names; False if that log does not exist.
+
+        ``collect`` also removes the segments the log does not name.
+        """
         try:
             fd = fmt.open_file(os.path.join(self.dir, prev.log_name), os.O_RDONLY)
         except FileNotFoundError:
@@ -594,8 +616,9 @@ class OwnerPool:
             self._seg_size[seg] = os.stat(path).st_size
         # Segments the log no longer names: leftovers of earlier starts (or a
         # concurrent owner's, which then only misses).
-        for n in present - {fmt.seg_name(s) for s in self._segs}:
-            _unlink(os.path.join(self.dir, n))
+        if collect:
+            for n in present - {fmt.seg_name(s) for s in self._segs}:
+                _unlink(os.path.join(self.dir, n))
         return True
 
     # ------------------------------------------------------------------
@@ -703,12 +726,6 @@ class OwnerPool:
                     for khash, skey, e in b.puts:
                         self._index[khash] = (e, skey)
                         self._segs[e.seg].append(khash)
-            live_blocks = -(-len(self._index) * 128 // BLOCK)
-            if self._log_next > max(LOG_MIN_BLOCKS, 4 * live_blocks):
-                try:
-                    self._rotate()
-                except OSError:  # the current log still works: retried later
-                    logger.exception("posix_dfs: log compaction failed")
         for b in group:
             b.ok, b.done = ok, True
 
@@ -852,12 +869,7 @@ class OwnerPool:
         self._released = True
         fds = [self._log_fd, self._super_fd, self._lock_fd]  # the lock last
         self._log_fd = self._super_fd = self._lock_fd = -1
-        for fd in fds:
-            if fd >= 0:
-                try:
-                    os.close(fd)
-                except OSError:
-                    logger.exception("posix_dfs: closing a pool file failed")
+        fmt.close_fds([fd for fd in fds if fd >= 0])
         with _owned_lock:
             _owned.discard(self._real_dir)
 

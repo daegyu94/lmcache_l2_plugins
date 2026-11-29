@@ -392,11 +392,11 @@ class PeerSet:
             peer.table = table
             stale = [s for s in peer.data_fds if s not in live]
             fds = [peer.data_fds.pop(s) for s in stale]
-        for f in fds:
-            os.close(f)
         if peer.log_fd >= 0:
-            os.close(peer.log_fd)
+            fds.append(peer.log_fd)
+        # The new state first: a failed close must not lose the new log fd.
         peer.log_fd, peer.log_name, peer.next_block = fd, sb.log_name, nxt
+        fmt.close_fds(fds)
 
     def _data_fd(self, peer: _Peer, seg: SegId) -> int:
         with peer.lock:
@@ -422,8 +422,7 @@ class PeerSet:
             with peer.lock:
                 peer.table = _Table()  # its keys miss from now
                 fds, peer.data_fds = list(peer.data_fds.values()), {}
-            for fd in fds:  # or they would keep dropped segments on disk
-                os.close(fd)
+            fmt.close_fds(fds)  # or they would keep dropped segments on disk
             peer.failed = why
             logger.error("posix_dfs: peer %s fails closed: %s", peer.pool_id, why)
 
@@ -440,8 +439,7 @@ class PeerSet:
         if peer.log_fd >= 0:
             fds.append(peer.log_fd)
             peer.log_fd = -1
-        for fd in fds:
-            os.close(fd)
         if peer.super_fd >= 0:
-            os.close(peer.super_fd)
+            fds.append(peer.super_fd)
             peer.super_fd = -1
+        fmt.close_fds(fds)

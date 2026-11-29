@@ -76,18 +76,19 @@ def _read(peers, it):
     return reason, bytes(dst)
 
 
-def _rotate(pool, root, monkeypatch):
-    """Make ``pool`` rotate its log (same epoch, a new log name)."""
-    old = pool_mod.LOG_MIN_BLOCKS
-    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)
+def _rotate(pool, root):
+    """Make ``pool`` rotate its log (same epoch, a new log name).
+
+    A log rotates only when an append would pass its preallocated size, so
+    the pool must have been opened with a small ``pool_mod.LOG_MIN_BLOCKS``.
+    """
     name = read_super_of(root, pool.pool_id).log_name
     for i in range(50):
         pool.store([item(90_000 + i, 100)])
         pool.delete([item(90_000 + i, 1)[0]])
         if read_super_of(root, pool.pool_id).log_name != name:
-            break
-    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", old)
-    assert read_super_of(root, pool.pool_id).log_name != name
+            return
+    raise AssertionError("the log did not rotate")
 
 
 def _write_super(root, pool_id, sb):
@@ -263,13 +264,14 @@ def test_a_stale_entry_after_a_drop_misses_or_reads_the_right_bytes(root):
 
 @pytest.mark.parametrize("event", ["rotate", "restart"])
 def test_peer_log_switch_rebuilds_off_the_tick(root, monkeypatch, event):
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # small logs: _rotate
     a = _owner(root, "a")
     peers = _reader(root)
     x = item(1, 9000)
     a.store([x])
     _settle(peers)
     if event == "rotate":
-        _rotate(a, root, monkeypatch)
+        _rotate(a, root)
     else:
         a.close()
         a = _owner(root, "a")
@@ -338,6 +340,7 @@ def test_malformed_log_fails_only_that_peer_until_a_newer_super(root, monkeypatc
     """A valid log block with an unknown record type fails its peer closed:
     its keys miss, the other peers go on; once the owner writes a newer super
     (here a new log), the peer is read again."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # small logs: _rotate
     a, b = _owner(root, "a"), _owner(root, "b")
     peers = _reader(root)
     x, y = item(1, 9000), item(2, 9000)
@@ -352,7 +355,7 @@ def test_malformed_log_fails_only_that_peer_until_a_newer_super(root, monkeypatc
     _settle(peers)
     assert not peers.lookup(item(3, 1)[0])  # same super: still failed
     assert _read(peers, y) == (None, bytes(y[2]))
-    _rotate(a, root, monkeypatch)
+    _rotate(a, root)
     _settle(peers)
     assert peers.status()["peers_failed"] == []
     assert _read(peers, x) == (None, bytes(x[2]))
@@ -402,11 +405,12 @@ def test_reader_ignores_a_super_that_moves_back(root, monkeypatch, damage):
     newest copy, leaves the older copy (lower seq) as the newest valid one:
     the reader keeps its table instead of rebuilding from the old log, and
     follows the owner again at its next rotation."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # small logs: _rotate
     a = _owner(root, "a")
     peers = _reader(root)
     x, y = item(1, 9000), item(2, 9000)
     a.store([x])
-    _rotate(a, root, monkeypatch)
+    _rotate(a, root)
     a.store([y])
     _settle(peers)
     assert _read(peers, y) == (None, bytes(y[2]))
@@ -423,7 +427,7 @@ def test_reader_ignores_a_super_that_moves_back(root, monkeypatch, damage):
     assert peers.status()["peers_failed"] == []
     assert _read(peers, x) == (None, bytes(x[2]))
     assert _read(peers, y) == (None, bytes(y[2]))
-    _rotate(a, root, monkeypatch)
+    _rotate(a, root)
     z = item(3, 9000)
     a.store([z])
     _settle(peers)
@@ -1072,3 +1076,62 @@ def test_a_failed_peer_keeps_no_segment_open(root):
     assert peers.status()["peers_failed"] == ["a"]
     assert _fds_on(seg) == []
     peers.close()
+
+
+def _raise_on_close(monkeypatch, match):
+    """``os.close`` really closes, then raises EIO once for a path with ``match``."""
+    real, failed = os.close, []
+
+    def close(fd):
+        try:
+            hit = match in os.readlink("/proc/self/fd/%d" % fd)
+        except OSError:
+            hit = False
+        real(fd)  # Linux frees the fd even when close reports an error
+        if hit and not failed:
+            failed.append(fd)
+            raise OSError(errno.EIO, "x")
+
+    monkeypatch.setattr(os, "close", close)
+    return failed
+
+
+def test_a_failing_close_of_one_peer_fd_still_closes_the_others(root, monkeypatch):
+    a = _owner(root, "a", capacity_bytes=4 * SEG, streams=2)
+    x, y = item(1, 9000), item(2, 9000)
+    a.store([x])
+    a.store([y])  # round-robin: another segment
+    assert a.lookup(x[0]).seg != a.lookup(y[0]).seg
+    a.close()
+    peers = _reader(root)
+    _settle(peers)
+    assert _read(peers, x)[0] is None and _read(peers, y)[0] is None
+    pdir = os.path.realpath(os.path.join(root, "pools", "a"))
+    assert len(_fds_on(pdir + "/seg.")) == 2
+    failed = _raise_on_close(monkeypatch, "/seg.")
+    peers.close()
+    monkeypatch.undo()
+    assert failed and _fds_on(pdir + "/") == []
+
+
+def test_a_rebuild_whose_old_log_fails_to_close_follows_the_new_log(root, monkeypatch):
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # small logs: _rotate
+    a = _owner(root, "a")
+    peers = _reader(root)
+    x = item(1, 9000)
+    a.store([x])
+    _settle(peers)
+    old = read_super_of(root).log_name
+    _rotate(a, root)
+    with monkeypatch.context() as m:
+        failed = _raise_on_close(m, "/" + old)
+        _settle(peers)  # rebuilds from the new log, then closes the old fd
+        assert failed
+    for i in range(3):  # the peer still tails the new log
+        y = item(10 + i, 9000)
+        a.store([y])
+        _settle(peers)
+        assert _read(peers, y) == (None, bytes(y[2]))
+    assert _read(peers, x) == (None, bytes(x[2]))
+    peers.close()
+    a.close()

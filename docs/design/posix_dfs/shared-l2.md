@@ -96,8 +96,8 @@ single-process tier, and sharing it would tie a POSIX DFS tier to NIXL.
 2. Compute the seeded payload CRC and write the object. A failed or short
    write **seals** its segment: nothing new is placed in it (objects already
    placed there still finish), the failed object is not published, and the
-   segment counts only the bytes placed in it, so a full filesystem that
-   fails every store does not evict published segments.
+   segment counts only the bytes placed in it, so failed stores do not use
+   up the capacity.
 3. Append PUT records for the written objects and `fdatasync` the log, one
    append for every batch waiting (group commit).
 4. Index the objects; the store is acknowledged.
@@ -107,7 +107,10 @@ an invalid header or CRC (a miss, §5), and a power loss under a synced PUT
 leaves a key whose first load fails and deletes it. A failed log append is
 never followed by another append to that log (its next block may have
 landed): commits try to start a new log, at most once a second, and fail
-until one is written (§8).
+until one is written (§8); while that fails, stores fail before writing any
+data. The log is preallocated to 8x its compacted start (at least 4096
+blocks); an append that would pass it first writes a compacted log of the
+live index under a new name and names it in `super`.
 
 ## 5. Validated read and why S holds
 
@@ -222,8 +225,10 @@ Own reads are validated the same way; an own object that fails with `short`,
   torn), replay the newest log by `(epoch, seq)` (PUT, DEL, DROP), keep
   entries whose segment file exists, write a compacted log and a `super`
   naming it (other logs are unlinked before it is written, so a full mount
-  has room for it), unlink segments the log does not name. The plugin itself
-  never waits.
+  has room for it), unlink segments the log does not name. If the newest
+  copy's log does not open, the older copy's log is replayed and nothing is
+  removed, as the newer log may still appear. The lock is taken without
+  waiting; the start's filesystem calls can still block on a hung mount.
 - **kill -9:** the dead process's lock goes with it; the next start replays
   the synced log at once. Writes that never got a PUT are lost.
 - **Node loss:** the dead client's lock stays until the filesystem expires it
@@ -343,5 +348,6 @@ disable client caching, Lustre `flock`).
   RTT 1 ms; loads and CPU per GiB equal within noise.
 - Multi-client correctness on one host (four clients in network namespaces;
   Lustre with one server and four client VMs), run by hand with a harness
-  kept outside this repository: see the PR for the per-filesystem table.
+  kept outside this PR (a separate branch of the contributor's fork): see
+  the PR for the per-filesystem table.
 - Everything was measured on one host; multi-node behaviour is not measured.

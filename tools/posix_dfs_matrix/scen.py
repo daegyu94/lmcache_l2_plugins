@@ -667,7 +667,8 @@ def scen_5b() -> dict:
         free_after_mb=free_after_mb,
         # The filesystem filled up (writes sealed segments, no space left)
         # and every published object still reads back.
-        passed=st["sealed"] > 0
+        passed=len(published) > 0
+        and st["sealed"] > 0
         and free_after_mb < 64
         and rd.get("own_ok", 0) == len(published)
         and wrong(rd) == 0,

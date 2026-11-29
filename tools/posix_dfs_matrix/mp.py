@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import time
 import uuid
 
@@ -250,6 +251,10 @@ def main() -> None:
                 )
         with open(os.path.join(logdir, "mp.json"), "w") as f:
             json.dump(out, f, indent=1, default=str)
+    expected = out.get("cross_total", 0) + len(out.get("after_restart", {}))
+    got = out.get("cross_ok", 0) + out.get("after_restart_ok", 0)
+    if out.get("wrong", 0) or not expected or got != expected:
+        sys.exit("MP check failed: %d of %d retrievals ok" % (got, expected))
 
 
 if __name__ == "__main__":

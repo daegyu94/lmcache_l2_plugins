@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 import errno
 import hashlib
+import logging
 import mmap
 import os
 import re
@@ -32,6 +33,8 @@ try:
     from isal.isal_zlib import crc32 as _crc32
 except ImportError:  # isal is the optional fast path; the values are identical.
     _crc32 = zlib.crc32
+
+logger = logging.getLogger(__name__)
 
 BLOCK = 4096
 FORMAT_VERSION = 1
@@ -382,6 +385,15 @@ def pwrite_full(fd: int, bufs: list[Any], offset: int, total: int) -> None:
     n = os.pwritev(fd, bufs, offset)
     if n != total:
         raise OSError(errno.EIO, "short write: %d of %d bytes" % (n, total))
+
+
+def close_fds(fds: list[int]) -> None:
+    """Close each fd; an error is logged and the others still close."""
+    for fd in fds:
+        try:
+            os.close(fd)
+        except OSError:
+            logger.exception("posix_dfs: closing fd %d failed", fd)
 
 
 def open_file(path: str, flags: int) -> int:
