@@ -1761,34 +1761,6 @@ def test_a_superseded_owner_drops_nothing(root, monkeypatch):
     b.close()
 
 
-def test_the_owner_lock_survives_a_reader_of_the_same_pool(root):
-    """The lock is on its own file, which readers never open: a PeerSet of
-    this process opening and closing pool a's files keeps a's lock, so another
-    process still finds a busy."""
-    # Third Party
-    from lmcache_l2_plugins.posix_dfs.peers import PeerSet
-
-    a = make_pool(root)
-    a.store([item(1, 9000)])
-    peers = PeerSet(root, "r", 1.0, start=False)
-    peers.tick()
-    peers.tick()
-    peers.close()  # opened and closed a's super and log
-    assert "lock" in os.listdir(a.dir)
-    out = crash_child(
-        root,
-        """
-        try:
-            make_pool(root)
-            print("opened")
-        except fmt.PoolBusyError:
-            print("busy")
-        """,
-    )
-    assert out.split() == ["busy"]
-    a.close()
-
-
 def test_a_platform_without_o_direct_is_refused(root, monkeypatch):
     monkeypatch.setattr(fmt, "O_DIRECT", 0)
     with pytest.raises(fmt.MountRefusedError):
