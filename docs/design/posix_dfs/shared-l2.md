@@ -596,12 +596,16 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
   token: a zombie's late write is rejected by readers, not prevented. The
   wait of `lease_s / 2` after taking the lock before replay plays the role
   of Chubby's lock-delay. A commit watermark (the owner writing its last
-  synced log block into `super`) was considered for the log check: log
+  synced log block into `super`) was considered for the log check. Log
   blocks are write-once and sealed, so a reader never applies a partial
-  commit and a watermark would add only a lag detector, at heartbeat
-  granularity (`lease_s / 6`, 15 s by default, more than `grace_s`) unless
-  `super` were rewritten on every commit; the fresh-open check above needs
-  no format change.
+  commit; the watermark would add a lag detector that, unlike the
+  fresh-open check, also sees log staleness that a fresh open shares, as
+  long as `super` is fresher, and needs no extra open. To be timely it needs
+  one more synced `super` write per append: on NFS 4.2 (one host, 4 stores
+  in flight, medians of 5) that cost 3.6 to 7.4 % of store throughput at
+  RTT 0 and 16 to 34 % at RTT 1 ms. Written only with the heartbeat
+  (`lease_s / 6`, 15 s by default) it would lag by more than `grace_s`, and
+  either way it is a format change, so the fresh-open check is used.
 
 ### 7.2 O_DIRECT
 
