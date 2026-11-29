@@ -346,21 +346,25 @@ def test_refresh_during_read_does_not_refresh_the_snapshot(root, clock, monkeypa
     a.close()
 
 
-def test_capped_tail_does_not_advance_r(root, clock, monkeypatch):
-    """I3 (R2): a refresh that stops before the log tail keeps the old r."""
+def test_failed_tail_read_does_not_advance_r(root, clock, monkeypatch):
+    """I3 (R2): a refresh that does not reach the log tail keeps the old r."""
     a = _owner(root, clock, "a")
     peers = _reader(root, clock, a)
     a.store([item(0, 100)])
     _settle(peers)
-    for i in range(1, 4):
-        a.store([item(i, 100)])  # one block per batch
-    monkeypatch.setattr(peers_mod, "MAX_TICK_BLOCKS", 1)
+    a.store([item(1, 100)])
+    real = fmt.read_log
+
+    def failing(*args, **kw):
+        raise OSError(errno.EIO, "injected")
+
+    monkeypatch.setattr(fmt, "read_log", failing)
     clock.advance(0.9 * a.grace_s + 0.001)
     _settle(peers)
-    assert _read(peers, item(1, 100))[0] == "stale"  # applied, but r is old
-    monkeypatch.setattr(peers_mod, "MAX_TICK_BLOCKS", 4096)
+    assert _read(peers, item(0, 100))[0] == "stale"
+    monkeypatch.setattr(fmt, "read_log", real)
     _settle(peers)
-    assert _read(peers, item(3, 100))[0] is None
+    assert _read(peers, item(1, 100))[0] is None
     peers.close()
     a.close()
 

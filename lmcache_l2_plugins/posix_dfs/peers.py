@@ -41,8 +41,8 @@ _REG = struct.Struct("<4sH")
 
 PEERS_PER_TICK = 16
 MAX_PEERS = 32
-# A tail read stops after this many blocks; the refresh then does not count.
-MAX_TICK_BLOCKS = 4096
+# A log read goes to the first invalid block: refreshes run on per-peer threads.
+TO_END = 1 << 40
 INODE_CHECK_TICKS = 50
 REOPEN_ERRNOS = frozenset({errno.ESTALE, errno.ENOENT, errno.EBADF})
 # Every this many refreshes of a peer (and on its first), check the contract
@@ -632,17 +632,12 @@ class PeerSet:
             if sb.log_name != peer.log_name:
                 self._rebuild(peer, sb.log_name, t_start, grace)
                 return
-            recs, nxt, end = fmt.read_log(
-                peer.log_fd,
-                _epoch(peer.log_name),
-                peer.next_block,
-                MAX_TICK_BLOCKS,
-                keys=False,
+            recs, nxt, _ = fmt.read_log(
+                peer.log_fd, _epoch(peer.log_name), peer.next_block, TO_END, keys=False
             )
             with peer.lock:
                 peer.table.apply(recs)
-                if end:  # r advances only when the tail was reached (R2)
-                    peer.r, peer.grace_s = t_start, grace
+                peer.r, peer.grace_s = t_start, grace  # the tail was reached (R2)
             peer.next_block = nxt
             peer.last_error = ""
             if peer.log_ahead is not None:
@@ -677,15 +672,8 @@ class PeerSet:
             return
         try:
             table = _Table()
-            epoch = _epoch(log_name)
-            block = 0
-            while True:
-                recs, block, end = fmt.read_log(
-                    fd, epoch, block, MAX_TICK_BLOCKS, keys=False
-                )
-                table.apply(recs)
-                if end:
-                    break
+            recs, block, _ = fmt.read_log(fd, _epoch(log_name), 0, TO_END, keys=False)
+            table.apply(recs)
         except Exception as err:
             os.close(fd)
             logger.exception("posix_dfs: rebuild of %s failed", peer.pool_id)

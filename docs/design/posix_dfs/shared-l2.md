@@ -407,7 +407,7 @@ Accept a peer read only if, after `preadv` returns, `now_boottime − r < G − 
 with `δ = 0.1 G` and G taken from the peer's `super`. `r` is the start time
 (recorded before the `super` read) of the peer's last refresh that **read its log
 up to the first invalid block** and published its index changes (R2). A refresh
-that stops early (per-tick block cap, error) does not advance `r`.
+that stops early (an I/O error) does not advance `r`.
 
 *Argument.* A DEL whose append returned at owner time t0 (visible, §4.1) frees
 its extent at t0 + G or later.
