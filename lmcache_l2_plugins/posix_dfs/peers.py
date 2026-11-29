@@ -44,14 +44,6 @@ MAX_PEERS = 32
 # A tail read stops after this many blocks; the refresh then does not count.
 MAX_TICK_BLOCKS = 4096
 INODE_CHECK_TICKS = 50
-# An indexed pool whose super this reader saw unchanged for this long gives
-# its slot to a pool seen alive; an owner fences itself after lease_s / 2
-# without a heartbeat, so this is hysteresis, not a safety margin (section 8).
-DEAD_AFTER_S = 600.0
-# A probed pool counts as alive while its last change is this recent (2 default
-# leases), or within two probe cycles when many pools wait.
-LIVE_WITHIN_S = 180.0
-PROBE_EVERY_S = 1.0
 REOPEN_ERRNOS = frozenset({errno.ESTALE, errno.ENOENT, errno.EBADF})
 # Every this many refreshes of a peer (and on its first), check the contract
 # properties one client cannot check alone; locks once per epoch (section 7.1).
@@ -246,7 +238,7 @@ class _Peer:
     ``reads``; the rest is touched only by the peer's refresh thread.
     """
 
-    def __init__(self, root: str, pool_id: str, now: float) -> None:
+    def __init__(self, root: str, pool_id: str) -> None:
         self.pool_id = pool_id
         self.dir = os.path.join(root, "pools", pool_id)
         self.lock = threading.Lock()
@@ -270,8 +262,6 @@ class _Peer:
         self.warned_grace = False
         self.refreshes = 0
         self.last_error = ""
-        self.retired = False  # dropped from the index: no new loads, worker exits
-        self.super_seen: Optional[fmt.Super] = None
         # Contract checks (section 7.1): the (epoch, seq) of a live super read
         # while its lock looked free; a newer (epoch, seq) a fresh open saw,
         # with when; a log block a fresh open saw (log name, block, when);
@@ -284,22 +274,6 @@ class _Peer:
         self.lock_unseen_epoch: Optional[int] = None
         self.real_dir: Optional[str] = None  # realpath, resolved once
         self.check_error = ""
-        # Monotonic: the read that saw super_seen first, the last completed refresh.
-        self.same_since = now
-        self.checked_at = now
-
-
-class _Probe:
-    """What super probes saw of a pool that is not indexed."""
-
-    def __init__(self) -> None:
-        self.probed = False
-        self.sb: Optional[fmt.Super] = None
-        # Monotonic: the last probe that saw a change.
-        self.changed_at: Optional[float] = None
-        # Monotonic: a change seen soon after an earlier one (one zombie's late
-        # super write is not a live owner).
-        self.alive_at: Optional[float] = None
 
 
 class PeerSet:
@@ -354,9 +328,7 @@ class PeerSet:
         self._max_peer_reads = max(1, max_reads // 2)
         self._known_n = 0
         self._discoverer: Optional[threading.Thread] = None
-        self._unindexed: dict[str, _Probe] = {}  # registered, no slot
-        self._probe_cursor = 0
-        self._last_probe = float("-inf")
+        self._unindexed: set[str] = set()  # registered beyond MAX_PEERS
         self._period_s = 0.0
         self._on_violation = on_violation
         self.violation: Optional[str] = None
@@ -398,7 +370,7 @@ class PeerSet:
                 r = peer.r
                 e = peer.table.get(khash)
                 grace = peer.grace_s
-            if e is None or peer.retired:
+            if e is None:
                 continue
             if r is None or self.clock.boottime() - r >= 0.9 * grace:
                 stale = True  # another peer may hold a fresh copy
@@ -463,23 +435,17 @@ class PeerSet:
         deadline = time.monotonic() + self.refresh_s
         for peer in kicked:
             peer.idle.wait(max(0.0, deadline - time.monotonic()))
-        self._reclaim()
         self._ticks += 1
         self._last_tick_s = time.monotonic() - t0
 
     def status(self) -> dict:
         """Return reader metrics for ``report_status``."""
         now = self.clock.boottime()
-        now_m = self.clock.monotonic()
         peers = self._snapshot()
         ages = [now - p.r if p.r is not None else None for p in peers]
         known = [a for a in ages if a is not None]
         with self._lock:
-            live = self._live_within()
-            waiting = sum(
-                p.alive_at is not None and now_m - p.alive_at < live
-                for p in self._unindexed.values()
-            )
+            not_indexed = len(self._unindexed)
         return {
             "peers": len(peers),
             "oldest_refresh_age_s": max(known) if known else None,
@@ -487,9 +453,7 @@ class PeerSet:
             "peers_failed": sorted(
                 p.pool_id for p in peers if p.failed or p.lock_unseen_epoch is not None
             ),
-            "peers_not_indexed": len(self._unindexed),
-            # Not indexed although seen alive: waiting for a dead peer's slot.
-            "peers_not_indexed_live": waiting,
+            "peers_not_indexed": not_indexed,
             # A peer that stays here is blocked in a syscall on its files.
             "peers_refreshing": sum(1 for p in peers if not p.idle.is_set()),
             "contract_violation": self.violation,
@@ -534,15 +498,13 @@ class PeerSet:
         while True:
             peer.kick.wait()
             peer.kick.clear()
-            if self._stop.is_set() or peer.retired:
+            if self._stop.is_set():
                 break
-            t = self.clock.monotonic()
             try:
                 self._refresh(peer)
             except Exception as err:
                 logger.exception("posix_dfs: refresh of %s failed", peer.pool_id)
                 self._fail(peer, repr(err))
-            peer.checked_at = t
             peer.idle.set()
         self._close_peer(peer)
 
@@ -555,8 +517,7 @@ class PeerSet:
 
         with self._lock:
             if (
-                peer.retired
-                or sum(map(stuck, self._peers)) >= self._max_reads
+                sum(map(stuck, self._peers)) >= self._max_reads
                 or stuck(peer) >= self._max_peer_reads
             ):
                 return None
@@ -601,111 +562,26 @@ class PeerSet:
                 self._reg_fd, self._reg_next = -1, 0
                 release_fd(path)
             raise
-        now = self.clock.monotonic()
         with self._lock:
             known = {p.pool_id for p in self._peers}
             for pid in ids:
                 if pid == self.own or pid in known or pid in self._unindexed:
                     continue
                 if len(self._peers) >= MAX_PEERS:
-                    self._unindexed[pid] = _Probe()
+                    self._unindexed.add(pid)
                     logger.warning(
                         "posix_dfs: more than %d peers; %s is not indexed",
                         MAX_PEERS,
                         pid,
                     )
                     continue
-                self._peers.append(_Peer(self.root, pid, now))
+                self._peers.append(_Peer(self.root, pid))
                 known.add(pid)
             n = len(self._peers)
-            waiting = list(self._unindexed)
-            # Never-probed ids first, so a new or returning pool is not queued
-            # behind every dead one.
-            fresh = next(
-                (pid for pid, p in self._unindexed.items() if not p.probed), None
-            )
         if n != self._known_n:
             self._known_n = n
             self._period_s = -(-n // PEERS_PER_TICK) * self.refresh_s
             logger.info("posix_dfs: %d peers, peer period %.3f s", n, self._period_s)
-        if waiting and now - self._last_probe >= PROBE_EVERY_S:
-            self._last_probe = now
-            if fresh is None:
-                self._probe_cursor = (self._probe_cursor + 1) % len(waiting)
-                fresh = waiting[self._probe_cursor]
-            self._probe(fresh)
-
-    def _probe(self, pid: str) -> None:
-        """Read an unindexed pool's ``super`` and note whether it changed."""
-        path = os.path.join(self.root, "pools", pid, "super")
-        sb = None
-        try:
-            fd = acquire_fd(path, write=False)
-            try:
-                sb = fmt.read_super(fd)
-            finally:
-                release_fd(path)
-        except OSError:
-            pass  # a gone pool: no change
-        now = self.clock.monotonic()
-        live = self._live_within()
-        with self._lock:
-            p = self._unindexed.get(pid)
-            if p is None:
-                return  # indexed meanwhile
-            if sb is not None and sb != p.sb:
-                if p.probed:
-                    if p.changed_at is not None and now - p.changed_at < live:
-                        p.alive_at = now
-                    p.changed_at = now
-                p.sb = sb
-            p.probed = True
-
-    def _reclaim(self) -> None:
-        """Give dead peers' slots to unindexed pools seen alive (section 8).
-
-        Runs at the end of the tick, after its kicks: the tick thread is the
-        only one that starts refreshes, so an idle peer stays idle here. A
-        dead peer still serves its objects, so the one unchanged longest goes
-        first, and only to a pool that is waiting.
-        """
-        now = self.clock.monotonic()
-        live = self._live_within()
-        dropped = []
-        with self._lock:
-            for pid, p in list(self._unindexed.items()):
-                if p.alive_at is None or now - p.alive_at >= live:
-                    continue
-                dead = [
-                    (q.same_since, i)
-                    for i, q in enumerate(self._peers)
-                    if q.checked_at - q.same_since >= DEAD_AFTER_S
-                    and q.idle.is_set()
-                    and not q.reads
-                ]
-                if not dead:
-                    break
-                i = min(dead)[1]
-                old = self._peers[i]
-                old.retired = True
-                if old.worker is not None:
-                    old.kick.set()  # the worker sees retired, closes the peer, exits
-                self._peers[i] = _Peer(self.root, pid, now)
-                del self._unindexed[pid]
-                self._unindexed[old.pool_id] = _Probe()
-                dropped.append(old)
-        for old in dropped:
-            logger.info(
-                "posix_dfs: peer %s unchanged for %.0f s; its slot goes to a live pool",
-                old.pool_id,
-                old.checked_at - old.same_since,
-            )
-            if old.worker is None:
-                self._close_peer(old)
-
-    def _live_within(self) -> float:
-        cycle = len(self._unindexed) * max(PROBE_EVERY_S, self.refresh_s)
-        return max(LIVE_WITHIN_S, 2 * cycle)
 
     def _refresh(self, peer: _Peer) -> None:
         if peer.failed or self.violation is not None:
@@ -720,8 +596,6 @@ class PeerSet:
                 if os.fstat(peer.super_fd).st_ino != os.stat(path).st_ino:
                     raise OSError(errno.ESTALE, "super was replaced")
             sb = fmt.read_super(peer.super_fd)
-            if sb is not None and sb != peer.super_seen:
-                peer.super_seen, peer.same_since = sb, self.clock.monotonic()
             if (
                 sb is None
                 or (sb.epoch, sb.seq) < (peer.epoch_seen, peer.seq_seen)

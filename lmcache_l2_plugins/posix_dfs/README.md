@@ -131,9 +131,9 @@ them is up to the operator:
 - **Delete**: a freed extent waits `grace_s` before reuse, so readers that
   know the key drop it first.
 - **Restart**: the pool is recovered from its manifest.
-- Each server indexes at most 32 other pools, and live pools take the slots
-  of pools that have not changed for 10 minutes. Beyond 32 servers, use one
-  namespace per model or rack.
+- Each server indexes the first 32 other pools registered in the namespace;
+  a stopped pool keeps its slot. Beyond 32 servers, or when pool ids change
+  over time, use one namespace per model or rack.
 
 ## Failures
 

@@ -711,59 +711,19 @@ themselves do.
   peer: one `super` read and a log-tail read from the next block. Reopen by
   path on ESTALE, ENOENT or EBADF; compare inode numbers every 50 ticks. No
   idle backoff, because a peer is servable only while it is refreshed.
-- **Index slots go to live pools.** Registry blocks are never rewritten or
+- **At most 32 indexed pools.** Registry blocks are never rewritten or
   removed, so a gone pool stays registered (and keeps its registry index,
-  the pool slot of §8.1). Each reader picks its ≤ 32 peers on its own; nothing
-  is written and readers need not agree.
-  - *Dead*: an indexed peer whose completed refreshes saw the same `super` (or
-    none: missing directory, torn copies, I/O errors) from the first to the
-    latest of them over at least `DEAD_AFTER_S` = 10 min of the reader's
-    `CLOCK_MONOTONIC`. A live owner rewrites `super` every `lease_s / 6` and
-    fences itself after `lease_s / 2` without a heartbeat, so 10 min is
-    hysteresis, not a safety margin (it assumes `lease_s` well under 20 min).
-    A refresh in flight counts for nothing, so a peer blocked in a syscall is
-    never dead, and a reader that is stalled, stopped or slow cannot turn its
-    own lag into a verdict: the span is between refreshes it completed. A dead
-    peer still serves its objects (its log is still tailed and nobody reuses
-    its extents), so it is dropped only for a waiting live pool, the one
-    unchanged longest first.
-  - *Seen alive* (unindexed pools): while any pool is not indexed, the
-    registry thread probes one unindexed pool's `super` per tick, at most once
-    a second: never-probed ids first, then round-robin (shared fd table,
-    read-only, released at once). Let `W = max(180 s, 2 × probe cycle)`. A
-    pool is alive when a probe sees a change within `W` of the previous change
-    (one zombie's late `super` write is not a live owner), and stays alive
-    for `W` after it.
-  - At the end of each tick (after its kicks, so an idle peer stays idle), a
-    pool seen alive replaces a dead peer that has no refresh and no load in
-    flight; the dropped peer is marked retired under the peer-set lock (new
-    loads skip it), its refresh thread closes its fds, and its id goes back to
-    the unindexed list. A pool that returns (restart, takeover, a recreated
-    directory) is seen alive and re-indexed once a slot is dead. Like a reader
-    start, re-indexing reads the pool from `(epoch, seq)` 0, so it may take one
-    older `super` copy; validation (I1) covers that. A peer failed by an
-    unknown format version goes dead after 10 min and, while a pool waits, is
-    re-indexed afresh (and fails again) whenever it wins a slot.
-  - So a pool loses its slot only after 10 min without a visible `super`
-    write, and only to a pool writing `super` now; with more than 32 live
-    pools the first 32 keep their slots. `peers_not_indexed` counts every
-    unindexed id, dead ones included; `peers_not_indexed_live` counts those
-    seen alive (waiting for a slot). A reader learns deadness only from its own
-    refreshes, so after a reader start its slots turn over 10 min later at the
-    earliest.
-  - Cost while some pool is unindexed: at most one `super` open, read and close
-    per reader per second on the registry thread (a probe that blocks delays
-    only discovery, like a blocked registry read). Registry growth is 4 KiB per
-    pool id ever registered, each block read once per reader; REQ_DEL's `u16`
-    pool slot (§8.1) caps a namespace at 65,536 ids ever registered.
-  - Not chosen: a RETIRE registry block (an older reader stops at the first
-    block that is not a pool id and would lose every pool after it, and any
-    server appending one needs agreement on deadness); an operator drop
-    command (manual, and still needs the reader side); `stat` mtime of `super`
-    (cross-host clocks, and a `stat` can wait on a cap recall). Data files of
-    dead pools stay until orphan reclaim (PR 6). The on-disk format is
-    unchanged, so a reader without this rule keeps indexing the first 32
-    registered.
+  the pool slot of §8.1). A reader indexes the first 32 registered pools
+  other than its own; later ones are only counted (`peers_not_indexed`) and
+  logged. A stopped pool keeps its slot and still serves its objects (its
+  log is tailed and nobody reuses its extents). A deployment that replaces
+  pool ids over time uses a new namespace, or a later release adds slot
+  turnover; an earlier revision had one (a pool unchanged for 10 min gave its
+  slot to a pool seen alive), dropped from the first version for its state
+  and test surface. Registry growth is 4 KiB per pool id ever registered,
+  each block read once per reader; REQ_DEL's `u16` pool slot (§8.1) caps a
+  namespace at 65,536 ids ever registered. Data files of gone pools stay
+  until orphan reclaim (PR 6).
 - **One refresh thread per peer.** The tick kicks up to 16 idle peers, waits
   for them at most `refresh_ms` and skips a peer whose last refresh has not
   returned. A peer whose files block (a partitioned owner whose CephFS caps the

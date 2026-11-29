@@ -1248,228 +1248,36 @@ def test_torn_registry_block_is_overwritten(root):
 
 
 # --------------------------------------------------------------------------
-# Index slots go to live pools (section 8)
+# At most MAX_PEERS pools are indexed (section 8)
 # --------------------------------------------------------------------------
 
-DEAD = peers_mod.DEAD_AFTER_S
 
-
-@pytest.fixture
-def small_logs(monkeypatch):
-    """Tests below open up to 44 pools; 64-block logs keep that cheap."""
-    monkeypatch.setattr(pool_mod, "LOG_BLOCKS", 64)
-
-
-def _pools(root, clock, ids, start=0):
-    """Open and register pools, each holding one key; return {id: (pool, item)}."""
-    out = {}
-    for i, pid in enumerate(ids, start):
+def test_the_first_32_registered_pools_are_indexed_and_the_rest_counted(
+    root, clock, monkeypatch
+):
+    monkeypatch.setattr(pool_mod, "LOG_BLOCKS", 64)  # 34 pools stay cheap
+    ids = [f"p{i:02d}" for i in range(peers_mod.MAX_PEERS + 2)]
+    pools = {}
+    for i, pid in enumerate(ids):
         pool, it = _owner(root, clock, pid), item(i + 1, 100)
         pool.store([it])
-        out[pid] = (pool, it)
-    return out
-
-
-def _indexed(peers, pools):
-    return {pid for pid, (_, it) in pools.items() if peers.lookup(it[0])}
-
-
-def _age(peers, clock, live, seconds, steps=8):
-    """Advance time in steps; live pools heartbeat and the reader refreshes."""
-    for _ in range(steps):
-        clock.advance(seconds / steps)
-        for pool in live:
-            pool.heartbeat()
+        pools[pid] = (pool, it)
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
+    try:
         _settle(peers)
-
-
-def _close_all(peers, pools):
-    peers.close()
-    for pool, _ in pools.values():
-        pool.close()
-
-
-def test_dead_pool_slot_goes_to_a_live_pool_after_the_threshold(
-    root, clock, monkeypatch, small_logs
-):
-    monkeypatch.setattr(peers_mod, "MAX_PEERS", 2)
-    pools = _pools(root, clock, ["d0", "d1", "live"])
-    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
-    _settle(peers)
-    assert _indexed(peers, pools) == {"d0", "d1"}
-    assert peers.status()["peers_not_indexed"] == 1
-    _age(peers, clock, [pools["live"][0]], 0.9 * DEAD)
-    assert _indexed(peers, pools) == {"d0", "d1"}  # not dead yet
-    assert peers.status()["peers_not_indexed_live"] == 1
-    _age(peers, clock, [pools["live"][0]], 0.3 * DEAD)
-    indexed = _indexed(peers, pools)
-    assert "live" in indexed and len(indexed) == 2
-    st = peers.status()
-    assert (st["peers"], st["peers_not_indexed"], st["peers_not_indexed_live"]) == (
-        2,
-        1,
-        0,
-    )
-    _close_all(peers, pools)
-
-
-def test_one_late_super_write_is_not_alive(root, clock, monkeypatch, small_logs):
-    """A single change (a zombie's late write) does not win a slot."""
-    monkeypatch.setattr(peers_mod, "MAX_PEERS", 1)
-    pools = _pools(root, clock, ["d", "z"])
-    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
-    _settle(peers)
-    _age(peers, clock, [], 0.5 * DEAD)
-    pools["z"][0].heartbeat()  # one write, then silence
-    _age(peers, clock, [], DEAD)
-    assert _indexed(peers, pools) == {"d"}
-    _close_all(peers, pools)
-
-
-def test_slow_reader_never_drops_a_live_pool(root, clock, monkeypatch, small_logs):
-    """Refreshes far apart (a slow or stopped reader) still see each heartbeat
-    as a change, so a live peer keeps its slot against a live candidate."""
-    monkeypatch.setattr(peers_mod, "MAX_PEERS", 1)
-    pools = _pools(root, clock, ["a", "c"])
-    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
-    _settle(peers)
-    for _ in range(4):
-        # a heartbeats once per 2 x DEAD; c is probed alive in between.
-        _age(peers, clock, [p for p, _ in pools.values()], 2 * DEAD, steps=1)
-        _age(peers, clock, [pools["c"][0]], 20.0, steps=4)
-        assert _indexed(peers, pools) == {"a"}
-        assert peers.status()["peers_not_indexed_live"] == 1
-    _close_all(peers, pools)
-
-
-def test_blocked_peer_is_never_dropped(root, clock, monkeypatch, small_logs):
-    """A peer whose refresh is blocked (a partitioned owner) keeps its slot."""
-    monkeypatch.setattr(peers_mod, "MAX_PEERS", 1)
-    pools = _pools(root, clock, ["blk", "c"])
-    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
-    _settle(peers)
-    blk_ino = _inode_of_super(root, "blk")
-    release = threading.Event()
-    real = fmt.read_super
-
-    def hang(fd):
-        if os.fstat(fd).st_ino == blk_ino:
-            assert release.wait(HANG_S)
-        return real(fd)
-
-    monkeypatch.setattr(fmt, "read_super", hang)
-    for _ in range(8):
-        clock.advance(DEAD / 4)
-        pools["c"][0].heartbeat()
-        peers.tick()
-    st = peers.status()
-    assert (st["peers_refreshing"], st["peers_not_indexed_live"]) == (1, 1)
-    release.set()
-    _wait_until(lambda: not peers.status()["peers_refreshing"])
-    # The reader, not the owner, was cut off: the next refresh sees a change.
-    # (An owner cut off this long has fenced itself and is dead.)
-    pools["blk"][0].heartbeat()
-    _settle(peers)
-    assert _indexed(peers, pools) == {"blk"}
-    _close_all(peers, pools)
-
-
-def _fds_under(path):
-    out = []
-    for fd in os.listdir("/proc/self/fd"):
-        try:
-            target = os.readlink(f"/proc/self/fd/{fd}")
-        except OSError:
-            continue
-        if target.startswith(path):
-            out.append(target)
-    return out
-
-
-def test_peer_with_a_load_in_flight_is_dropped_only_after_it(
-    root, clock, monkeypatch, small_logs
-):
-    """A dead peer is not dropped under a load; once dropped, its loads miss as
-    absent and the reader holds no fd on its files."""
-    monkeypatch.setattr(peers_mod, "MAX_PEERS", 1)
-    pools = _pools(root, clock, ["a", "c"])
-    pools["a"][0].close()  # dead: a closed pool, its files still served
-    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
-    _settle(peers)
-    it = pools["a"][1]
-    entered, release = threading.Event(), threading.Event()
-    real = peers_mod.read_object
-
-    def blocked(*args):
-        entered.set()
-        assert release.wait(HANG_S)
-        return real(*args)
-
-    monkeypatch.setattr(peers_mod, "read_object", blocked)
-    t = threading.Thread(target=_read, args=(peers, it))
-    t.start()
-    assert entered.wait(WAIT_S)
-    _age(peers, clock, [pools["c"][0]], 1.5 * DEAD)
-    assert peers.lookup(it[0])  # still indexed: a load is in flight
-    assert peers.status()["peers_not_indexed_live"] == 1
-    release.set()
-    t.join()
-    _age(peers, clock, [pools["c"][0]], 0.1 * DEAD, steps=2)
-    assert _indexed(peers, {"a": pools["a"], "c": pools["c"]}) == {"c"}
-    assert _read(peers, it)[0] == "absent"
-    _wait_until(lambda: not _fds_under(os.path.join(root, "pools", "a") + "/"))
-    peers.close()
-    pools["c"][0].close()
-
-
-def test_taken_over_pool_is_indexed_again(root, clock, monkeypatch, small_logs):
-    monkeypatch.setattr(peers_mod, "MAX_PEERS", 1)
-    pools = _pools(root, clock, ["a", "b"])
-    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
-    _settle(peers)
-    _age(peers, clock, [pools["b"][0]], 1.2 * DEAD)
-    assert _indexed(peers, pools) == {"b"}  # a died, b took its slot
-    a, it = pools["a"]
-    a.close()
-    pools["a"] = (_owner(root, clock, "a"), it)  # takeover: epoch + 1
-    _age(peers, clock, [pools["a"][0]], 1.2 * DEAD)
-    assert _indexed(peers, pools) == {"a"}  # b died, a is back with its key
-    _close_all(peers, pools)
-
-
-def test_churn_keeps_32_slots_and_live_pools_win(root, clock, small_logs):
-    """44 pools over time: at most 32 indexed, a live indexed pool is never
-    dropped, live newcomers replace dead pools, and the registry is unchanged
-    on disk (a reader without this rule reads it the same way)."""
-    g = [f"g{i}" for i in range(32)]
-    pools = _pools(root, clock, g)
-    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
-    _settle(peers)
-    assert _indexed(peers, pools) == set(g)
-
-    def run(live):
-        before = _indexed(peers, pools)
-        live_pools = [pools[pid][0] for pid in live]
-        for _ in range(150):
-            _age(peers, clock, live_pools, 0.01 * DEAD, steps=1)
-            st = peers.status()
-            assert st["peers"] <= 32
-            assert st["peers"] + st["peers_not_indexed"] == len(pools)
-            # Live pools indexed before this phase never lose their slot.
-            assert live & before <= _indexed(peers, pools)
-        indexed = _indexed(peers, pools)
-        assert live <= indexed and len(indexed) == 32
-
-    n = [f"n{i}" for i in range(8)]
-    pools.update(_pools(root, clock, n, start=32))
-    run(set(g[16:]) | set(n))  # g0..g15 die
-    m = [f"m{i}" for i in range(4)]
-    pools.update(_pools(root, clock, m, start=40))
-    run(set(g[16:]) | set(n[4:]) | set(m))  # n0..n3 die
-
-    with open(os.path.join(root, "registry"), "rb") as f:
-        assert f.read() == b"".join(encode_registry(pid) for pid in g + n + m)
-    _close_all(peers, pools)
+        indexed = {pid for pid, (_, it) in pools.items() if peers.lookup(it[0])}
+        assert indexed == set(ids[: peers_mod.MAX_PEERS])
+        st = peers.status()
+        assert (st["peers"], st["peers_not_indexed"]) == (peers_mod.MAX_PEERS, 2)
+        pools[ids[0]][0].close()  # a stopped pool keeps its slot
+        _settle(peers)
+        assert peers.lookup(pools[ids[0]][1][0])
+        assert not peers.lookup(pools[ids[-1]][1][0])
+    finally:
+        peers.close()
+        for pid, (pool, _) in pools.items():
+            if pid != ids[0]:
+                pool.close()
 
 
 # --------------------------------------------------------------------------
