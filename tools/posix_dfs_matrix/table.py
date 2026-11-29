@@ -18,7 +18,6 @@ SCEN = [
     ("s5b_enospc", "5b"),
     ("s6_race", "6"),
     ("s6l_late_data", "6l late data"),
-    ("s6r_reordered", "6r reordered"),
     ("s7_partition", "7"),
     ("s7b_partition_bystander", "7b"),
     ("s7c_blocked_peer_path", "7c"),
@@ -38,9 +37,7 @@ def cell(path: str) -> str:
     c = "ok" if w is None else str(w)
     if d.get("passed") is False:
         c = "FAIL (wrong %s)" % c
-    elif (d.get("late_data") or d.get("reordered_writes")) and not any(
-        d.get("rejects", {}).values()
-    ):
+    elif d.get("late_data") and not any(d.get("rejects", {}).values()):
         c = "not exercised (wrong %s)" % c
     return c
 

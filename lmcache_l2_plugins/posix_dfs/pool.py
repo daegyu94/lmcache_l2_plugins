@@ -291,6 +291,8 @@ class OwnerPool:
         self._hot: set[bytes] = set()  # hit since written: copied forward on drop
         self._pins: dict[bytes, int] = {}
         self._open: list[Optional[list]] = [None] * streams  # [segment, next offset]
+        # Segments with a store between placement and publish: never dropped.
+        self._writing: dict[SegId, int] = {}
         self._rr = 0
         self._seg_n = 0
         self._closed = False
@@ -345,6 +347,18 @@ class OwnerPool:
             for i, (khash, skey, src, fp) in enumerate(items):
                 if khash not in self._index:
                     placed.append((i, khash, skey, src, self._place(src.nbytes, fp)))
+        try:
+            return self._write_and_publish(placed)
+        finally:
+            with self._lock:  # their segments may drop from now on
+                for *_, at in placed:
+                    self._writing[at.seg] -= 1
+                    if not self._writing[at.seg]:
+                        del self._writing[at.seg]
+
+    def _write_and_publish(
+        self, placed: list[tuple[int, bytes, str, memoryview, Entry]]
+    ) -> tuple[list[tuple[int, Entry]], bool]:
         ok = True
         written = []
         for i, khash, skey, src, at in placed:
@@ -565,6 +579,7 @@ class OwnerPool:
             cur = self._open[slot] = [seg, 0]
         e = Entry(cur[0], cur[1], length, fp, 0)
         cur[1] += size
+        self._writing[cur[0]] = self._writing.get(cur[0], 0) + 1
         return e
 
     def _seal(self, seg: SegId) -> None:
@@ -697,8 +712,10 @@ class OwnerPool:
                 with self._lock:
                     if sum(self._seg_size.values()) <= WATERMARK * self.capacity_bytes:
                         return
-                    open_segs = {c[0] for c in self._open if c is not None}
-                    victim = next((s for s in self._segs if s not in open_segs), None)
+                    busy = {c[0] for c in self._open if c is not None} | set(
+                        self._writing
+                    )
+                    victim = next((s for s in self._segs if s not in busy), None)
                     if victim is None:
                         return
                     keys = [

@@ -1156,3 +1156,32 @@ def test_self_heal_deletes_only_the_entry_that_failed(root):
     assert pool.read(x[0], old, dst, x[3]) == "crc"
     assert pool.lookup(x[0]) == new and read_back(pool, x) == (None, bytes(x[2]))
     pool.close()
+
+
+def test_a_segment_with_a_store_in_flight_is_never_dropped(root, monkeypatch):
+    """A store placed in a segment that then stops being open (full, or sealed
+    after a failed write) must publish into it, not into a dropped file."""
+    pool = make_pool(root, capacity_bytes=4 * SEG)
+    big = SEG // 2 - 2 * BLOCK  # two objects per segment
+    gate, entered = threading.Event(), threading.Event()
+
+    def hook(point):
+        if point == "store.after_data" and threading.current_thread().name == "slow":
+            entered.set()
+            gate.wait(30)
+
+    monkeypatch.setattr(pool_mod, "fault_hook", hook)
+    result = {}
+    slow = threading.Thread(
+        target=lambda: result.update(r=pool.store([item(0, big)])), name="slow"
+    )
+    slow.start()
+    assert entered.wait(30)
+    for i in range(1, 12):  # roll past the slow store's segment, past capacity
+        assert pool.store([item(i, big)])[1]
+    gate.set()
+    slow.join(30)
+    stored, ok = result["r"]
+    assert ok and stored
+    assert read_back(pool, item(0, big)) == (None, bytes(item(0, big)[2]))
+    pool.close()

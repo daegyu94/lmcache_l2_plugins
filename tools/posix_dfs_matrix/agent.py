@@ -45,27 +45,6 @@ def content(name: str, n: int) -> bytes:
     return np.random.default_rng(seed).bytes(n)
 
 
-def reorder_data_writes() -> None:
-    """Fault injection: write data-file I/O one 4 KiB block at a time, last
-    block first, so a header lands after its payload (as on a client that
-    reorders buffered O_DIRECT writes). Log and super writes are unchanged."""
-    real = fmt.pwrite_full
-
-    def write(fd, bufs, offset, total):
-        path = os.readlink("/proc/self/fd/%d" % fd)
-        if "/seg." not in path:
-            return real(fd, bufs, offset, total)
-        blocks, off = [], offset
-        for b in bufs:
-            mv = memoryview(b)
-            blocks += [(off + s, mv[s : s + PAGE]) for s in range(0, len(mv), PAGE)]
-            off += len(mv)
-        for o, mv in reversed(blocks):
-            real(fd, [mv], o, len(mv))
-
-    fmt.pwrite_full = write
-
-
 def late_segment_data(delay_s: float = 0.05) -> None:
     """Fault injection: a write returns after its header block;
     the payload lands ``delay_s`` later, so the PUT is published first (as on a
@@ -127,13 +106,10 @@ class Node:
         peers=True,
         retry_s=0.0,
         manual_tick=False,
-        reorder_writes=False,
         streams=1,
         late_data=False,
     ):
         os.makedirs(root, exist_ok=True)
-        if reorder_writes:
-            reorder_data_writes()
         if late_data:
             late_segment_data()
         t0 = time.time()

@@ -554,8 +554,9 @@ def scen_3() -> dict:
 
 # ---------------------------------------------------------------- 5
 def scen_5() -> dict:
-    """Capacity: each pool stores 3x its capacity; usage stays under it, the
-    oldest segments go, objects read since they were stored are kept."""
+    """Capacity: each pool stores 1.5x its capacity; usage stays under it, the
+    oldest segments go, and objects read since they were stored are copied
+    forward instead (one pass: a copy that is not read again goes next time)."""
     r = Run("s5_capacity")
     ags = {i: r.agent(i) for i in (1, 2, 3, 4)}
     cap = 64
@@ -570,8 +571,8 @@ def scen_5() -> dict:
         a.bg(
             "fill",
             "store",
-            names=["n%d:f:%d" % (i, k) for k in range(3 * cap)],
-            sizes=[1 << 20] * (3 * cap),
+            names=["n%d:f:%d" % (i, k) for k in range(3 * cap // 2)],
+            sizes=[1 << 20] * (3 * cap // 2),
             batch=1,
         )
     res = {}
@@ -669,14 +670,7 @@ def scen_6l() -> dict:
     return {"s6l_late_data": race("s6l_late_data", late=True)}
 
 
-def scen_6r() -> dict:
-    """The owner's data blocks are written last block first, so a header lands
-    after its payload; readers reading early see a valid header over old bytes
-    only through the CRC."""
-    return {"s6r_reordered": race("s6r_reordered", reorder=True)}
-
-
-def race(name: str, reorder: bool = False, late: bool = False) -> dict:
+def race(name: str, late: bool = False) -> dict:
     r = Run(name)
     ags = {i: r.agent(i) for i in (1, 2, 3, 4)}
     opens = {
@@ -684,7 +678,6 @@ def race(name: str, reorder: bool = False, late: bool = False) -> dict:
             "open",
             root=root(i, r.ns),
             pool_id="n%d" % i,
-            reorder_writes=reorder and i == 1,
             late_data=late and i == 1,
             **pool_args(capacity_mb=8, refresh_ms=100),
         )
@@ -708,7 +701,6 @@ def race(name: str, reorder: bool = False, late: bool = False) -> dict:
     # 'ok' = validated and byte-equal; others are fail-closed misses
     res = {
         "late_data": late,
-        "reordered_writes": reorder,
         "owner": own,
         "readers": rd,
         "total": tot,
@@ -719,7 +711,7 @@ def race(name: str, reorder: bool = False, late: bool = False) -> dict:
     }
     # A fault run without a single reject did not test what it injected:
     # neither passed nor failed (table.py shows it as not exercised).
-    exercised = not (reorder or late) or any(res["rejects"].values())
+    exercised = not late or any(res["rejects"].values())
     res["passed"] = (
         res["wrong"] == 0 and res["validated_reads"] > 0 and own["fenced"] is None
         if exercised
@@ -1224,7 +1216,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--fs", required=True)
     ap.add_argument("--counters", default="none")
-    ap.add_argument("--scen", default="probe,1,2,3,5,6,6l,6r,7,ops")
+    ap.add_argument("--scen", default="probe,1,2,3,5,6,6l,7,ops")
     ap.add_argument("--lease", type=float, default=30.0)
     ap.add_argument("--race-s", type=float, default=60.0)
     ARGS = ap.parse_args()

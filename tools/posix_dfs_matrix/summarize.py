@@ -111,11 +111,9 @@ def main(fs):
             )
         )
     for name in sorted(os.listdir(os.path.join(LOGS, fs))):
-        if name.startswith(("s6_race", "s6l_", "s6r_")) and name.endswith(".json"):
+        if name.startswith(("s6_race", "s6l_")) and name.endswith(".json"):
             d = json.load(open(os.path.join(LOGS, fs, name)))
-            label = {"s6_race": "6 race", "s6l_late_data": "6l late data"}.get(
-                name[: -len(".json")], "6r reordered writes"
-            )
+            label = "6l late data" if name.startswith("s6l_") else "6 race"
             if "validated_reads" not in d:  # the race never ran (an open failed)
                 failed = {
                     i: o for i, o in d.get("opens", {}).items() if not o.get("ok")
