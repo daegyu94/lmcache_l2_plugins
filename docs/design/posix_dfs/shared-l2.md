@@ -356,8 +356,7 @@ append is synced.
   and on the writer side write-behind may land a header before its payload,
   which makes early reads bare CRC trials. Neither was reproduced: runs
   with the default options gave 0 wrong bytes, the contract checks (§7.1)
-  never fired and the qualification check (§7.1) passed with a 0.10 s worst
-  round trip, while an unsynced O_DIRECT overwrite was invisible to another
+  never fired, while an unsynced O_DIRECT overwrite was invisible to another
   client in 20 of 20 probes (the plugin syncs every manifest and super
   write). The reader-side caching was not checked against the GlusterFS
   source. Start cannot check them, because a
@@ -582,16 +581,9 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
   validation of §5 bounds what a reader accepts.
 - What the checks cannot see: a cluster-wide lock without a lease (see
   above), staleness that a fresh open shares, and data visibility, which may
-  be late anyway (§4.1). The qualification check
-  (`python -m lmcache_l2_plugins.posix_dfs.qualify`, run on two or more
-  clients before use) also sees staleness that a fresh open shares: each
-  client echoes the other clients' `super`-sized overwrites and log-sized
-  appends through held fds, so a round trip bounds visibility in both
-  directions on one clock (conservatively: it includes up to two polling
-  intervals and the echo's `fdatasync`). Every block carries a run nonce, so
-  files of an earlier run never count. It tests the clients and load it runs
-  on only, and a pass does not replace a precondition the client cannot
-  test, such as the GlusterFS volume options (§4.1).
+  be late anyway (§4.1). Only an end-to-end echo between clients sees
+  staleness that a fresh open shares; it was not reproduced on the
+  filesystems tested (§10), so no such check is included.
 - **Known techniques.** The epoch in every header and `gen` is a fencing
   token: a zombie's late write is rejected by readers, not prevented. The
   wait of `lease_s / 2` after taking the lock before replay plays the role
@@ -965,9 +957,8 @@ on one workload, with and without both.
   returned `fdatasync` reaches stable storage (NFS `sync` exports); (4) nobody accesses pool files with buffered I/O (a
   page-cache copy on one client is not invalidated by another client's
   O_DIRECT write). Precondition (2) through held fds of `super` and the
-  log, and the lock requirement, are checked against live peers (§7.1),
-  and between chosen clients by the qualification check; the rest are
-  assumed.
+  log, and the lock requirement, are checked against live peers (§7.1);
+  the rest are assumed.
 - **Follow-up: contract hardening** (not implemented). Three steps would
   turn more of the contract from assumed into checked or tolerated: (1) a
   64-bit payload check (CRC-32 and CRC-32C as `FORMAT_VERSION 2`), so a

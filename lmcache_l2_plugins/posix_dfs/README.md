@@ -101,21 +101,7 @@ tests them against the live pools it reads:
   reading other pools and stops storing and serving its own
   (`contract_violation` in its status) until it restarts.
 
-These checks do not see staleness that a fresh open shares. Before using a
-mount, run the qualification check on two or more clients at the same time
-(no root needed; each prints a JSON report and exits 0 on PASS):
-
-```bash
-python -m lmcache_l2_plugins.posix_dfs.qualify \
-    --dir /mnt/dfs/lmcache-l2-qualify --node "$(hostname)" --nodes 2
-```
-
-It checks O_DIRECT, that each client sees the others' fcntl locks, and that
-overwrites and appends shaped like a pool's become visible through held fds
-within `0.1 x grace_s` (pass `--grace-s` if yours differs), measured by round
-trips on one clock. A pass covers those clients under that load only; it does
-not replace the requirements below that a client cannot test, such as the
-GlusterFS volume options.
+These checks do not see staleness that a fresh open shares.
 
 The lock lease, buffered access and requirement 4 are not checked; meeting
 them is up to the operator:
