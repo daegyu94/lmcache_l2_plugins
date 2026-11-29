@@ -15,9 +15,6 @@ import pytest
 # leave this directory off sys.path; the tests import the helpers by name.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# Third Party
-from posix_dfs_helpers import FakeClock  # noqa: E402
-
 
 def _supports_o_direct(base: str) -> bool:
     fd, path = tempfile.mkstemp(dir=base)
@@ -42,8 +39,3 @@ def root(tmp_path) -> Iterator[str]:
     path = tempfile.mkdtemp(prefix="posix_dfs_test_", dir=base)
     yield path
     shutil.rmtree(path, ignore_errors=True)
-
-
-@pytest.fixture
-def clock() -> FakeClock:
-    return FakeClock()

@@ -644,6 +644,8 @@ def scen_5b() -> dict:
         timeout=1800,
     )
     st = a.call("status")
+    vfs = os.statvfs(MNT % 1)
+    free_after_mb = vfs.f_bavail * vfs.f_frsize >> 20
     r.ev(
         "filled",
         stored=s["stored"],
@@ -651,9 +653,8 @@ def scen_5b() -> dict:
         errors=s["errors"],
         status=st,
     )
-    rd = a.call("read", names=["e:%d" % k for k in range(n)], sizes=[4 << 20] * n)[
-        "counts"
-    ]
+    published = sorted(s["t"])
+    rd = a.call("read", names=published, sizes=[4 << 20] * len(published))["counts"]
     r.out.update(
         free_mb=free_mb,
         capacity_mb=cap,
@@ -663,8 +664,13 @@ def scen_5b() -> dict:
         status=st,
         reads=rd,
         wrong=wrong(rd),
-        # The filesystem filled up, and what was published still reads back.
-        passed=s["failed_batches"] > 0 and rd.get("own_ok", 0) > 0 and wrong(rd) == 0,
+        free_after_mb=free_after_mb,
+        # The filesystem filled up (writes sealed segments, no space left)
+        # and every published object still reads back.
+        passed=st["sealed"] > 0
+        and free_after_mb < 64
+        and rd.get("own_ok", 0) == len(published)
+        and wrong(rd) == 0,
     )
     out = r.finish()
     shutil.rmtree(

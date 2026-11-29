@@ -167,9 +167,11 @@ Own reads are validated the same way; an own object that fails with `short`,
   it): a new read is refused (`busy`) while `max_reads - 1` reads (at least
   1) are in flight on its peer. One hung pool therefore leaves a thread for
   the others, but two hung pools, or `num_workers = 1`, can take every peer
-  thread; own stores and own loads keep running either way. A peer whose log
-  fails to parse is closed: its keys miss and its segment fds are released
-  until its `super` changes.
+  thread; own stores and own loads keep running either way. A load task
+  holds own and peer keys together when any of its keys is a peer's, so a
+  hung peer can delay the own keys of that task. A peer whose log fails to
+  parse is closed: its keys miss and its segment fds are released until its
+  `super` changes.
 - Peer files are opened read-only (no write caps held by readers). The index
   stores one packed entry per key (about 170 bytes).
 
@@ -178,7 +180,11 @@ Own reads are validated the same way; an own object that fails with `short`,
 - When a store needs a new segment that would take the pool above
   `capacity`, the oldest segment that is neither open nor being written is
   dropped first (one at a time): DROP is appended, the owner closes its fd
-  and unlinks the file, and the dropped keys are reported to LMCache. If no
+  and unlinks the file, and the dropped keys are reported to LMCache. The
+  file is unlinked only if the DROP was published and no later start owns
+  the pool (else a restart reclaims it). A drop happens before the new
+  segment is written, so on a full filesystem a drop can still be followed
+  by an ENOSPC store. If no
   segment can drop (all are in use by stores), the objects that do not fit
   fail the task; LMCache retries them later. A batch of keys that are all
   stored already drops nothing.
@@ -209,7 +215,7 @@ Own reads are validated the same way; an own object that fails with `short`,
 
 ## 8. Start, restart and failures
 
-- **Start:** take the fcntl lock on `super` without waiting (another live
+- **Start:** take the fcntl lock on `lock` without waiting (another live
   owner: `PoolBusyError`; no locks on the mount: a warning, as the lock is only
   for liveness), probe O_DIRECT (`MountRefusedError` if EINVAL), new epoch and
   nonce (above every epoch named on disk, also when both `super` copies are
@@ -250,16 +256,18 @@ Own reads are validated the same way; an own object that fails with `short`,
   open until it returns and publishes nothing. A log write stuck past
   `CLOSE_LOG_WAIT_S` keeps the log and `super` fds, and with them the pool,
   until it returns: a new owner in the same process gets `PoolBusyError`
-  until then.
+  until then. `close()` itself can still block in a filesystem call (closing
+  an fd on a hung mount) after its wait expired.
 - **Log errors:** after a failed append the log is never appended to again
   (its next block may have landed); each commit first tries to start a new
   log (at most once a second), and stores fail until one does (`log_error` in
   the status). A failure while writing `super` during a rotation leaves it
   unknown which log a restart follows, so the new log is kept and stores fail
-  until a later rotation succeeds; after four such logs, rotations stop
-  until a restart removes them. Each rotation keeps the previous log, as the
-  other `super` copy names it: a start that cannot read the newer copy
-  replays that log instead of starting empty.
+  until a later rotation succeeds. After such a failure the owner rereads
+  `super` and keeps only the log it names now. Each rotation keeps the
+  previous log, as the other `super` copy names it: a start replays the
+  newest copy whose log opens, so a newer copy that names a missing log
+  falls back to the older one instead of starting empty.
 - **Delete errors:** a DEL that cannot be written is logged; after a restart
   the key is back with its own valid bytes.
 - **Concurrent stores of one key:** the first publishes it; the others leave

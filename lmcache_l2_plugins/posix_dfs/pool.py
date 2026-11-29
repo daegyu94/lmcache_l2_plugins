@@ -61,14 +61,6 @@ def fault(point: str) -> None:
         fault_hook(point)
 
 
-class Clock:
-    """The monotonic clock; tests pass a fake."""
-
-    def monotonic(self) -> float:
-        """Return the monotonic clock in seconds."""
-        return time.monotonic()
-
-
 _owned_lock = threading.Lock()
 _owned: set[str] = set()  # pool directories an OwnerPool of this process holds
 
@@ -257,9 +249,16 @@ class OwnerPool:
             self._lock_fd = os.open(
                 os.path.join(self.dir, "lock"), os.O_RDWR | os.O_CREAT, 0o644
             )
-            self._super_fd = fmt.open_file(
-                os.path.join(self.dir, "super"), os.O_RDWR | os.O_CREAT
-            )
+            try:
+                self._super_fd = fmt.open_file(
+                    os.path.join(self.dir, "super"), os.O_RDWR | os.O_CREAT
+                )
+            except OSError as err:
+                if err.errno == errno.EINVAL:
+                    raise fmt.MountRefusedError(
+                        "%s has no O_DIRECT" % self.dir
+                    ) from err
+                raise
             self._start()
         except BaseException:
             self._release_ownership()
@@ -322,13 +321,14 @@ class OwnerPool:
                             continue
                         at = self._place(src.nbytes, fp)
                         if at is None:  # needs a new segment beyond the capacity
+                            seen = self.counts["dropped_segments"]
                             break
                         self._placing.add(khash)
                         placed.append((n, khash, skey, src, at))
                         n += 1
                 if n == len(items):
                     break
-                if not self._evict_one():  # nothing can drop: the rest fail
+                if not self._evict_one(seen):  # nothing can drop: the rest fail
                     ok = False
                     break
             stored, published = self._write_and_publish(placed)
@@ -523,9 +523,6 @@ class OwnerPool:
                     "%s has format version %d" % (self.dir, c.version)
                 )
         names = os.listdir(self.dir)
-        # The newest copy whose log exists: the newer one may name a log that
-        # a failed super write left unsettled and that was removed since.
-        prev = next((c for c in copies if c.log_name in names), None)
         # Above every epoch on disk too: with both super copies torn, readers
         # that saw the old one still follow (they ignore an older epoch).
         epochs = [
@@ -535,6 +532,9 @@ class OwnerPool:
             )
             if m
         ]
+        # The newest copy whose log opens: the newer one may name a log that
+        # a failed super write left unsettled and that was removed since.
+        prev = next((c for c in copies if c.log_name and self._replay(c)), None)
         self._sb = Super(
             seq=prev.seq if prev else 0,
             epoch=max([0] + [c.epoch for c in copies] + epochs) + 1,
@@ -542,9 +542,7 @@ class OwnerPool:
             # The replayed log: the first rotation keeps it as the previous one.
             log_name=prev.log_name if prev else "",
         )
-        if prev is not None and prev.log_name:
-            self._replay(prev)
-        else:  # nothing names the segments any more
+        if prev is None:  # nothing names the segments any more
             for n in names:
                 if fmt.SEG_NAME.fullmatch(n):
                     _unlink(os.path.join(self.dir, n))
@@ -563,11 +561,12 @@ class OwnerPool:
             len(self._segs),
         )
 
-    def _replay(self, prev: Super) -> None:
+    def _replay(self, prev: Super) -> bool:
+        """Index the log ``prev`` names; False if that log does not exist."""
         try:
             fd = fmt.open_file(os.path.join(self.dir, prev.log_name), os.O_RDONLY)
         except FileNotFoundError:
-            return
+            return False
         try:
             recs, _ = fmt.read_log(fd, prev, 0)
         except ValueError as err:
@@ -597,6 +596,7 @@ class OwnerPool:
         # concurrent owner's, which then only misses).
         for n in present - {fmt.seg_name(s) for s in self._segs}:
             _unlink(os.path.join(self.dir, n))
+        return True
 
     # ------------------------------------------------------------------
     # Placement and segment files
@@ -822,12 +822,19 @@ class OwnerPool:
                 _unlink(os.path.join(self.dir, n))
         self._unsettled = [n for n in self._unsettled if n == named]
 
-    def _evict_one(self) -> bool:
-        """Drop the oldest segment no store is using; False if there is none."""
+    def _evict_one(self, seen: int) -> bool:
+        """Make room for a placement that failed when ``seen`` segments had dropped.
+
+        Returns:
+            True if a segment dropped since (by another store, or now: the
+            oldest one no store is using); False if none can.
+        """
         with self._evict_lock:  # one drop at a time
             with self._lock:
                 if self._closed or self._superseded:
                     return False  # a later owner may index these segments
+                if self.counts["dropped_segments"] != seen:
+                    return True  # another store made room: place again first
                 busy = {c[0] for c in self._open if c is not None} | set(self._writing)
                 victim = next((s for s in self._segs if s not in busy), None)
             if victim is None:
@@ -843,20 +850,19 @@ class OwnerPool:
         if self._released:
             return
         self._released = True
-        if self._log_fd >= 0:
-            os.close(self._log_fd)
-            self._log_fd = -1
-        if self._super_fd >= 0:
-            os.close(self._super_fd)
-            self._super_fd = -1
-        if self._lock_fd >= 0:  # last: closing it drops the fcntl lock
-            os.close(self._lock_fd)
-            self._lock_fd = -1
+        fds = [self._log_fd, self._super_fd, self._lock_fd]  # the lock last
+        self._log_fd = self._super_fd = self._lock_fd = -1
+        for fd in fds:
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    logger.exception("posix_dfs: closing a pool file failed")
         with _owned_lock:
             _owned.discard(self._real_dir)
 
     def _drop(self, victim: SegId) -> None:
-        """Forget the segment's objects, publish the drop, unlink the file."""
+        """Forget the segment's objects, publish the drop, then unlink the file."""
         gone = []
         with self._lock:
             for k in self._segs.pop(victim, []):
@@ -867,13 +873,17 @@ class OwnerPool:
             self._seg_size.pop(victim, None)
             fd = self._seg_fds.pop(victim, None)
             self.counts["dropped_segments"] += 1
-        self._commit(_Batch([fmt.encode_drop(victim)]))
+        batch = _Batch([fmt.encode_drop(victim)])
+        self._commit(batch)
         fault("drop.after_record")
         if fd is not None:
             try:
                 os.close(fd)  # before the unlink: no NFS silly rename of our own file
             except OSError:
                 logger.exception("posix_dfs: closing a dropped segment failed")
-        _unlink(os.path.join(self.dir, fmt.seg_name(victim)))
+        # Unpublished (closed, log error) or superseded: a later start may
+        # index the segment, so the file stays; a restart reclaims it.
+        if batch.ok and not self._superseded:
+            _unlink(os.path.join(self.dir, fmt.seg_name(victim)))
         if gone and self.on_dropped is not None:
             self.on_dropped([s for s, _ in gone], [n for _, n in gone])

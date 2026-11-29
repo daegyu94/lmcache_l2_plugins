@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Helpers for the posix_dfs tests: fake clock, small pools, payloads, crashes,
-simulated power loss."""
+"""Helpers for the posix_dfs tests: small pools, payloads, crashes, simulated
+power loss."""
 
 # Standard
 import mmap
@@ -22,19 +22,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # and the oldest segment drops once a third one is placed (6 MiB > 90 %).
 SEG = 2 * MiB
 QUARTER = SEG // 4 - fmt.BLOCK  # four objects of this size fill a segment
-
-
-class FakeClock:
-    """A monotonic clock that moves only when told to."""
-
-    def __init__(self) -> None:
-        self.t = 1000.0
-
-    def monotonic(self) -> float:
-        return self.t
-
-    def advance(self, seconds: float) -> None:
-        self.t += seconds
 
 
 def make_pool(root: str, pool_id: str = "a", **kw) -> OwnerPool:

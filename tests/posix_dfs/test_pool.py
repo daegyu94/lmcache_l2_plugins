@@ -1790,7 +1790,7 @@ def test_a_superseded_owner_drops_nothing(root, monkeypatch):
     b.close()
 
 
-def test_the_owner_lock_survives_a_reader_of_the_same_pool(root, clock):
+def test_the_owner_lock_survives_a_reader_of_the_same_pool(root):
     """The lock is on its own file, which readers never open: a PeerSet of
     this process opening and closing pool a's files keeps a's lock, so another
     process still finds a busy."""
@@ -1799,7 +1799,7 @@ def test_the_owner_lock_survives_a_reader_of_the_same_pool(root, clock):
 
     a = make_pool(root)
     a.store([item(1, 9000)])
-    peers = PeerSet(root, "r", 1.0, clock=clock, start=False)
+    peers = PeerSet(root, "r", 1.0, start=False)
     peers.tick()
     peers.tick()
     peers.close()  # opened and closed a's super and log
@@ -1957,3 +1957,181 @@ def test_a_stuck_commit_that_fails_after_close_still_releases_the_pool(
     t.join(10)
     assert result == [([], False)] and _fds_in(pdir) == []
     make_pool(root).close()
+
+
+def _hold_drops(monkeypatch, on_drop=None):
+    """Hold the next eviction right before its DROP is committed.
+
+    The victim is already chosen and forgotten in memory. Returns
+    ``(entered, release)``; ``on_drop`` runs in the evicting thread there.
+    """
+    entered, release = threading.Event(), threading.Event()
+    real = fmt.encode_drop
+
+    def hold(seg):
+        if not entered.is_set():
+            entered.set()
+            if on_drop is not None:
+                on_drop()
+            release.wait(30)
+        return real(seg)
+
+    monkeypatch.setattr(fmt, "encode_drop", hold)
+    return entered, release
+
+
+def test_a_drop_that_outlives_close_leaves_its_segment(root, monkeypatch):
+    """The DROP of an eviction paused across close() is never published, so
+    its file stays: the next owner still indexes and reads those keys."""
+    pool = make_pool(root)
+    _fill(pool, 0, 12)  # full
+    victim = fmt.seg_name(pool.lookup(item(0, 1)[0]).seg)
+    entered, release = _hold_drops(monkeypatch)
+    t = threading.Thread(target=lambda: pool.store([item(12, QUARTER)]))
+    t.start()
+    assert entered.wait(10)
+    pool.close()
+    nxt = make_pool(root)
+    release.set()
+    t.join(10)
+    assert victim in pool_files(root, kind="seg.")
+    for i in range(4):
+        assert read_back(nxt, item(i, QUARTER)) == (None, bytes(item(i, QUARTER)[2]))
+    nxt.close()
+
+
+def test_a_drop_whose_commit_finds_a_successor_leaves_its_segment(root, monkeypatch):
+    """A later start of the pool appears while a DROP is being committed;
+    the commit's compaction finds the successor's super, so the zombie
+    leaves the file, which the successor indexes."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 4)  # compacts past 4 blocks
+    a = make_pool(root)
+    _fill(a, 0, 12)  # full
+    victim = fmt.seg_name(a.lookup(item(0, 1)[0]).seg)
+    # Deletes are appends: line the log up so the DROP's is the one after
+    # which the log compacts (next block 5 of a log restarted at block 1).
+    name, k = read_super_of(root).log_name, 11
+    while read_super_of(root).log_name == name:
+        a.delete([item(k, 1)[0]])
+        k -= 1
+    for _ in range(3):
+        a.delete([item(k, 1)[0]])
+        k -= 1
+    others = []
+
+    def open_successor():
+        with monkeypatch.context() as m:  # as on two clients
+            m.setattr(pool_mod, "_owned", set())
+            others.append(make_pool(root))
+
+    entered, release = _hold_drops(monkeypatch, open_successor)
+    release.set()  # only the successor's start is needed before the DROP
+    a.store([item(50, QUARTER)])
+    assert entered.is_set() and others
+    b = others[0]
+    assert read_super_of(root).epoch == b.epoch  # a did not overwrite it
+    assert victim in pool_files(root, kind="seg.")
+    for i in range(4):
+        assert read_back(b, item(i, QUARTER)) == (None, bytes(item(i, QUARTER)[2]))
+    a.close()
+    b.close()
+
+
+def test_two_stores_that_need_one_new_segment_drop_one(root, monkeypatch):
+    """Both fail placement in a full pool before either evicts; the second to
+    evict sees the first one's drop and places again instead of dropping."""
+    pool = make_pool(root)
+    _fill(pool, 0, 12)  # full: the next segment needs a drop
+    both = threading.Barrier(2, timeout=10)
+    real = pool_mod.OwnerPool._evict_one
+
+    def evict_after_both_failed(self, seen):
+        if threading.current_thread().name.startswith("s"):
+            both.wait()
+        return real(self, seen)
+
+    monkeypatch.setattr(pool_mod.OwnerPool, "_evict_one", evict_after_both_failed)
+    results = {}
+    ts = [
+        threading.Thread(
+            target=lambda i=i: results.update({i: pool.store([item(20 + i, QUARTER)])}),
+            name="s%d" % i,
+        )
+        for i in range(2)
+    ]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(30)
+    assert all(r[1] for r in results.values())
+    assert pool.status()["dropped_segments"] == 1
+    pool.close()
+
+
+def test_a_newest_super_whose_log_does_not_open_falls_back(root, monkeypatch):
+    """The newest copy's log is listed but its open fails with ENOENT (a
+    stale directory listing): the older copy's log is replayed."""
+    pool = make_pool(root)
+    keys = [item(i, 9000) for i in range(3)]
+    pool.store(keys)
+    older = read_super_of(root).log_name
+    old = pool_mod.LOG_MIN_BLOCKS
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)
+    for i in range(50):  # until the log rotates
+        pool.store([item(1000 + i, 100)])
+        pool.delete([item(1000 + i, 1)[0]])
+        if read_super_of(root).log_name != older:
+            break
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", old)
+    newer = read_super_of(root).log_name
+    pool.close()
+    real = fmt.open_file
+
+    def gone(path, flags):
+        if path.endswith("/" + newer):
+            raise FileNotFoundError(errno.ENOENT, "stale listing", path)
+        return real(path, flags)
+
+    monkeypatch.setattr(fmt, "open_file", gone)
+    pool = make_pool(root)
+    monkeypatch.undo()
+    live = {key_index(s) for _, s, _ in pool.live()}
+    assert {0, 1, 2} <= live and all(i < 3 or i >= 1000 for i in live)
+    for it in keys:
+        assert read_back(pool, it) == (None, bytes(it[2]))
+    pool.close()
+
+
+def test_an_error_closing_the_log_still_releases_the_pool(root, monkeypatch):
+    pool = make_pool(root)
+    pdir = os.path.realpath(pool.dir)
+    pool.store([item(1, 9000)])
+    real, failed = os.close, []
+
+    def close(fd):
+        is_log = _is_log(fd)
+        real(fd)  # Linux frees the fd even when close reports an error
+        if is_log and not failed:
+            failed.append(fd)
+            raise OSError(errno.EIO, "x")
+
+    monkeypatch.setattr(os, "close", close)
+    pool.close()
+    monkeypatch.undo()
+    assert failed and _fds_in(pdir) == []
+    make_pool(root).close()  # not PoolBusyError
+
+
+def test_a_super_open_without_o_direct_is_refused(root, monkeypatch):
+    real = fmt.open_file
+
+    def einval(path, flags):
+        if path.endswith("/super"):
+            raise OSError(errno.EINVAL, "no O_DIRECT")
+        return real(path, flags)
+
+    monkeypatch.setattr(fmt, "open_file", einval)
+    with pytest.raises(fmt.MountRefusedError):
+        make_pool(root)
+    monkeypatch.undo()
+    make_pool(root).close()  # released

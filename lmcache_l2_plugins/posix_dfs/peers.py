@@ -26,7 +26,7 @@ import time
 # First Party
 from lmcache_l2_plugins.posix_dfs import format as fmt
 from lmcache_l2_plugins.posix_dfs.format import Entry, SegId
-from lmcache_l2_plugins.posix_dfs.pool import Clock, read_object
+from lmcache_l2_plugins.posix_dfs.pool import read_object
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +96,7 @@ class _Peer:
         self.kick = threading.Event()  # set by the tick: refresh once
         self.idle = threading.Event()  # clear while a refresh runs
         self.idle.set()
-        self.reads: list[float] = []  # start times of loads in flight
+        self.reads = 0  # loads in flight
         self.failed: Optional[str] = None
         self.last_error = ""
 
@@ -114,7 +114,6 @@ class PeerSet:
         root: str,
         own_pool_id: str,
         refresh_s: float,
-        clock: Optional[Clock] = None,
         start: bool = True,
         max_reads: int = 4,
     ) -> None:
@@ -124,7 +123,6 @@ class PeerSet:
             root: Namespace directory.
             own_pool_id: This server's pool, never read as a peer.
             refresh_s: Tick period; each tick polls up to 16 peers.
-            clock: Clock source; tests pass a fake.
             start: Start the refresh thread (tests call ``tick`` by hand).
             max_reads: The caller's I/O threads for peer loads. A new read is
                 refused while ``max_reads - 1`` reads (at least 1) are in
@@ -134,7 +132,6 @@ class PeerSet:
         self.root = root
         self.own = own_pool_id
         self.refresh_s = refresh_s
-        self.clock = clock or Clock()
         self._peers: list[_Peer] = []
         self._unindexed: set[str] = set()  # pools beyond MAX_PEERS
         self._cursor = 0
@@ -172,8 +169,7 @@ class PeerSet:
                 e = peer.table.get(khash)
             if e is None:
                 continue
-            t_read = self._enter_read(peer)
-            if t_read is None:
+            if not self._enter_read(peer):
                 reason = "busy"  # earlier reads are stuck in the filesystem
                 continue
             try:
@@ -184,7 +180,7 @@ class PeerSet:
                     continue
                 reason = read_object(fd, khash, e, dst, fmt_fp)
             finally:
-                self._exit_read(peer, t_read)
+                self._exit_read(peer)
             if reason is None:
                 return None
         return reason
@@ -289,22 +285,21 @@ class PeerSet:
             peer.idle.set()
         self._close_peer(peer)
 
-    def _enter_read(self, peer: _Peer) -> Optional[float]:
-        """Register a peer read; None if a cap is reached.
+    def _enter_read(self, peer: _Peer) -> bool:
+        """Register a peer read; False if the peer is at its cap.
 
         One peer may have at most ``max_reads - 1`` reads in flight, so a
         peer that hangs leaves a thread for the others.
         """
-        now = self.clock.monotonic()
         with self._lock:
-            if len(peer.reads) >= self._max_reads:
-                return None
-            peer.reads.append(now)
-            return now
+            if peer.reads >= self._max_reads:
+                return False
+            peer.reads += 1
+            return True
 
-    def _exit_read(self, peer: _Peer, t_read: float) -> None:
+    def _exit_read(self, peer: _Peer) -> None:
         with self._lock:
-            peer.reads.remove(t_read)
+            peer.reads -= 1
 
     def _snapshot(self) -> list[_Peer]:
         with self._lock:
