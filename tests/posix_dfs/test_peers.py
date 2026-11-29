@@ -656,6 +656,60 @@ def test_held_fd_that_catches_up_within_the_bound_is_fine(root, clock, monkeypat
     a.close()
 
 
+def test_held_log_fd_that_lags_a_fresh_open_is_a_violation(root, clock, monkeypatch):
+    a = _owner(root, clock, "a")
+    x = item(1, 9000)
+    a.store([x])
+    monkeypatch.setattr(pool_mod, "owned_in_process", lambda d: False)
+    monkeypatch.setattr(peers_mod, "lock_visible", lambda fd: True)
+    # A fresh open sees a log block past the tail that the held fd never does.
+    monkeypatch.setattr(peers_mod, "fresh_log_has_block", lambda *a: True)
+    mine = _owner(root, clock, "r")
+    peers = PeerSet(root, "r", 1.0, clock=clock, start=False, on_violation=mine.fence)
+    try:
+        for _ in range(peers_mod.CONTRACT_CHECK_TICKS // 2 + 1):
+            _settle(peers)  # two refreshes each: up to the second check tick
+        clock.advance(0.05)  # within 0.1 G (G = 80 s): not yet a violation
+        _settle(peers)
+        assert peers.status()["contract_violation"] is None
+        clock.advance(10.0)
+        _settle(peers)
+        assert "log of a does not see block" in peers.status()["contract_violation"]
+        assert _read(peers, x)[0] == "contract"
+        assert mine.fenced and "filesystem contract" in mine.fenced
+    finally:
+        peers.close()
+        mine.close()
+        a.close()
+
+
+def test_held_log_fd_that_catches_up_is_fine(root, clock, monkeypatch):
+    a = _owner(root, clock, "a")
+    a.store([item(1, 9000)])
+    monkeypatch.setattr(pool_mod, "owned_in_process", lambda d: False)
+    monkeypatch.setattr(peers_mod, "lock_visible", lambda fd: True)
+    real = peers_mod.fresh_log_has_block
+    seen = []
+
+    def append_then_look(*args):
+        a.store([item(100 + len(seen), 9000)])  # after this refresh's super read
+        seen.append(real(*args))
+        return seen[-1]
+
+    monkeypatch.setattr(peers_mod, "fresh_log_has_block", append_then_look)
+    peers = _reader(root, clock, a)
+    try:
+        for _ in range(peers_mod.CONTRACT_CHECK_TICKS + 1):
+            _settle(peers)  # past two check ticks
+        clock.advance(10.0)
+        _settle(peers)
+        assert seen and all(seen)
+        assert peers.status()["contract_violation"] is None
+    finally:
+        peers.close()
+        a.close()
+
+
 # --------------------------------------------------------------------------
 # Peer failures stay local to that peer (M4, S1, S4)
 # --------------------------------------------------------------------------

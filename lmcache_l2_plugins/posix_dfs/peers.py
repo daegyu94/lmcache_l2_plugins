@@ -111,6 +111,30 @@ def read_fresh_super(path: str) -> Optional[fmt.Super]:
         os.close(fd)
 
 
+def fresh_log_has_block(path: str, epoch: int, block_no: int) -> bool:
+    """Whether a new fd on a peer's log reads a valid block ``block_no``.
+
+    Args:
+        path: The peer's current log.
+        epoch: The epoch in that log's name.
+        block_no: The first block the held fd has not seen.
+
+    Raises:
+        OSError: The open or the read failed.
+    """
+    fd = fmt.open_file(path, os.O_RDONLY)
+    try:
+        buf = fmt.aligned_buffer(BLOCK)
+        if os.preadv(fd, [buf], block_no * BLOCK) != BLOCK:
+            return False
+        try:
+            return fmt.parse_block(buf, epoch, block_no, keys=False) is not None
+        except ValueError:
+            return True  # valid but malformed: the held fd fails the peer on it
+    finally:
+        os.close(fd)
+
+
 def _epoch(log_name: str) -> int:
     return int(log_name.split(".")[1])
 
@@ -250,9 +274,11 @@ class _Peer:
         self.super_seen: Optional[fmt.Super] = None
         # Contract checks (section 7.1): the (epoch, seq) of a live super read
         # while its lock looked free; a newer (epoch, seq) a fresh open saw,
-        # with when; the epoch whose lock was seen.
+        # with when; a log block a fresh open saw (log name, block, when);
+        # the epoch whose lock was seen.
         self.lock_unseen_at: Optional[tuple[int, int]] = None
         self.fresh_ahead: Optional[tuple[tuple[int, int], float]] = None
+        self.log_ahead: Optional[tuple[str, int, float]] = None
         self.lock_seen_epoch = 0
         # An epoch whose live lock was not visible: keys miss until a higher one.
         self.lock_unseen_epoch: Optional[int] = None
@@ -744,6 +770,16 @@ class PeerSet:
                     peer.r = t_start
             peer.next_block = nxt
             peer.last_error = ""
+            if peer.log_ahead is not None:
+                name, block, t_fresh = peer.log_ahead
+                if name != peer.log_name or nxt > block:
+                    peer.log_ahead = None
+                elif t_start - t_fresh > 0.1 * peer.grace_s:
+                    self._violate(
+                        "an open fd on the log of %s does not see block %d a "
+                        "fresh open saw %.3f s earlier"
+                        % (peer.pool_id, block, t_start - t_fresh)
+                    )
         except OSError as err:
             if err.errno in REOPEN_ERRNOS:
                 self._close_peer(peer)
@@ -813,10 +849,11 @@ class PeerSet:
         lock from open to close, so a super write of the same epoch after
         ``F_GETLK`` saw the lock free means this client cannot see the
         owner's lock; that pool's keys miss until it starts a higher epoch.
-        Visibility: a super a fresh open saw must reach the held fd by the
-        first refresh that starts ``0.1 x grace_s`` later; if not, this
-        client's own reads are stale, so no peer is read any more and
-        ``on_violation`` fences the owner.
+        Visibility: a super, or the log block after the held fd's tail, that
+        a fresh open saw must reach the held fd by the first refresh that
+        starts ``0.1 x grace_s`` later; if not, this client's own reads are
+        stale, so no peer is read any more and ``on_violation`` fences the
+        owner.
 
         Returns:
             Whether the refresh may go on (False: the peer is not trusted).
@@ -879,6 +916,15 @@ class PeerSet:
             else:
                 if fresh is not None and (fresh.epoch, fresh.seq) > at:
                     peer.fresh_ahead = ((fresh.epoch, fresh.seq), self.clock.boottime())
+        if peer.log_ahead is None and peer.log_name == sb.log_name:
+            # Before this refresh's held-fd read, which then usually catches up.
+            name, block = peer.log_name, peer.next_block
+            try:
+                path = os.path.join(peer.dir, name)
+                if fresh_log_has_block(path, _epoch(name), block):
+                    peer.log_ahead = (name, block, self.clock.boottime())
+            except OSError as err:
+                self._check_failed(peer, "fresh log read", err)
         return True
 
     def _check_failed(self, peer: _Peer, what: str, err: OSError) -> None:
