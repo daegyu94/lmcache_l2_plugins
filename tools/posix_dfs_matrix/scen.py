@@ -561,13 +561,18 @@ def scen_3() -> dict:
         takeover=res,
         # The open returns at once; the wait runs after it (recovering).
         takeover_open_call_s=res.get("waited_s"),
-        takeover_wait_expected=True,
-        takeover_wait_expected_why="kill -9: super has clean_close false",
+        takeover_wait_expected=ARGS.layout == "extent",
+        takeover_wait_expected_why="kill -9: super has clean_close false"
+        if ARGS.layout == "extent"
+        else "segment layout: nothing is reused, so no wait",
         takeover_recovering_at_open=recovering_at_open,
         takeover_recover_wait_s=waited,
         takeover_expected_wait_s=round(expect_wait, 2),
-        takeover_wait_ok=recovering_at_open
-        and expect_wait - 1 <= waited <= expect_wait + 5,
+        takeover_wait_ok=(
+            recovering_at_open and expect_wait - 1 <= waited <= expect_wait + 5
+            if ARGS.layout == "extent"
+            else not recovering_at_open and waited < 1.0
+        ),
         own_reads_during_wait=during,
         after_takeover=after,
         owner_reads=own_after,
