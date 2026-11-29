@@ -189,6 +189,19 @@ def _path_lock(key: str) -> threading.Lock:
         return _path_locks.setdefault(key, threading.Lock())
 
 
+_tls = threading.local()
+_ZERO_BLOCK = memoryview(bytes(BLOCK))
+
+
+def _block_buffers() -> tuple[Any, Any]:
+    """This thread's two reusable 4 KiB O_DIRECT buffers: header, last block."""
+    bufs = getattr(_tls, "blocks", None)
+    if bufs is None:
+        # A fresh mmap per object cost ~5 % of store CPU (mmap, fault, munmap).
+        bufs = _tls.blocks = (fmt.aligned_buffer(BLOCK), fmt.aligned_buffer(BLOCK))
+    return bufs
+
+
 def _aligned(view: memoryview) -> bool:
     if view.nbytes == 0:
         return True
@@ -210,7 +223,7 @@ def write_object(fd: int, khash: bytes, e: Entry, src: memoryview) -> bool:
     Returns:
         True when the payload had to be bounced whole.
     """
-    hdr = fmt.aligned_buffer(BLOCK)
+    hdr, pad = _block_buffers()
     hdr[:] = fmt.encode_header(khash, e)
     prefix = e.length // BLOCK * BLOCK
     tail = e.length - prefix
@@ -222,8 +235,8 @@ def write_object(fd: int, khash: bytes, e: Entry, src: memoryview) -> bool:
     else:
         iov = [hdr] + ([src[:prefix]] if prefix else [])
         if tail:
-            pad = fmt.aligned_buffer(BLOCK)
             pad[:tail] = src[prefix:]
+            pad[tail:] = _ZERO_BLOCK[tail:]
             iov.append(pad)
     fmt.pwrite_full(fd, iov, e.off, object_bytes(e.length))
     return bounced
@@ -250,8 +263,7 @@ def read_object(
         return "fmt"
     prefix = e.length // BLOCK * BLOCK
     tail = e.length - prefix
-    hdr = fmt.aligned_buffer(BLOCK)
-    bounce = fmt.aligned_buffer(BLOCK)
+    hdr, bounce = _block_buffers()
     whole = None
     if not _aligned(dst):
         whole = fmt.aligned_buffer(fmt.round_up(e.length, BLOCK))

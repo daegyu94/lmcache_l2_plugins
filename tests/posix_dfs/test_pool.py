@@ -1483,3 +1483,20 @@ def test_close_returns_when_the_heartbeat_hangs(root, monkeypatch):
     release.set()
     monkeypatch.undo()
     assert not _super(root).clean_close
+
+
+def test_last_block_padding_is_zero_after_a_longer_tail(tmp_path):
+    """The padding after an object's last bytes never holds an earlier object's."""
+    pool = make_pool(str(tmp_path))
+    try:
+        stored, ok = pool.store([item(1, 4096 + 4000), item(2, 4096 + 10)])
+        assert ok and len(stored) == 2
+        e = pool.lookup(item(2, 1)[0])
+        with open(_data_path(str(tmp_path), e), "rb") as f:
+            f.seek(e.off + BLOCK + 4096)
+            last = f.read(BLOCK)
+        assert last[10:] == bytes(BLOCK - 10)
+        for it in (item(1, 4096 + 4000), item(2, 4096 + 10)):
+            assert read_back(pool, it) == (None, bytes(it[2]))
+    finally:
+        pool.close()
