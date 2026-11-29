@@ -325,7 +325,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         """
         own = all(self._pool.lookup(_hash(k)) is not None for k in keys)
         workers = self._workers if own else self._peer_workers
-        return self._submit(workers, self._run_load, keys, objects)
+        return self._submit(workers, self._run_load, keys, objects, own)
 
     def query_load_result(self, task_id: L2TaskId) -> Bitmap | None:
         """Return a load task's bitmap once, or None while it runs."""
@@ -556,7 +556,11 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 self._lookup_efd.notify()
 
     def _run_load(
-        self, tid: L2TaskId, keys: list[ObjectKey], objects: list[MemoryObj]
+        self,
+        tid: L2TaskId,
+        keys: list[ObjectKey],
+        objects: list[MemoryObj],
+        own_only: bool,
     ) -> None:
         bitmap = Bitmap(len(keys))
         loaded: list[ObjectKey] = []
@@ -574,6 +578,10 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                         # Self-heal: the stored bytes are not this object.
                         if self._pool.discard(khash, e) is not None:
                             self._notify_keys_deleted([key], [e.alloc])
+                elif own_only:
+                    # Gone since submit: this task runs on the own pool's
+                    # threads, which never wait on another pool's files.
+                    reason = "absent"
                 else:
                     reason = self._peers.read(khash, dst, fp)
                 if reason is None:

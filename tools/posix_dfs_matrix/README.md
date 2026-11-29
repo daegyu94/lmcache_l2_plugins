@@ -32,7 +32,7 @@ keeps running, they persist until it is stopped and reset). Pass `--lease` to
 ## Run
 
 ```bash
-python3 scen.py --fs nfs42 --counters nfs --scen probe,1,2,3,5,6,6f,7,7b,7c,ops
+python3 scen.py --fs nfs42 --counters nfs --scen probe,1,2,3,5,6,6l,7,7b,7c,ops
 python3 mp.py --fs nfs42            # four real `lmcache server` processes
 python3 table.py                     # FS x scenario wrong-byte table
 python3 summarize.py nfs42           # per-scenario details

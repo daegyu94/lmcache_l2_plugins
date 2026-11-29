@@ -590,7 +590,8 @@ def test_hung_peer_loads_leave_own_stores_and_loads_running(root, monkeypatch):
     a = make_adapter(root, arena.desc(), pool_id="a", refresh_ms=50)
     # refresh_ms far above the gap between the two loads below: neither may
     # count as stuck (and be refused as busy) before both are in the hook.
-    b = make_adapter(root, arena.desc(), pool_id="b", refresh_ms=1000, num_workers=2)
+    # Three peer threads: two loads may hang on one peer (max_reads - 1).
+    b = make_adapter(root, arena.desc(), pool_id="b", refresh_ms=1000, num_workers=3)
     release = None
     try:
         peer_keys = [key(1)]
@@ -631,3 +632,43 @@ def test_close_returns_while_a_peer_load_hangs(root, monkeypatch):
         if release is not None:
             release.set()
         a.close()
+
+
+def test_own_only_load_of_a_key_deleted_before_it_runs_misses(root, monkeypatch):
+    """A load submitted with every key in this pool runs on this pool's
+    threads; a key deleted before it runs misses as absent and never reads
+    another pool's files from those threads, even if a peer has it."""
+    arena = Arena()
+    a = make_adapter(root, arena.desc(), pool_id="a", refresh_ms=50, num_workers=1)
+    b = make_adapter(root, arena.desc(), pool_id="b", refresh_ms=50)
+    release = None
+    try:
+        k = [key(1)]
+        assert store(b, k, [arena.obj((2, 8, 256, 8), fill=1.0)])
+        assert store(a, k, [arena.obj((2, 8, 256, 8), fill=1.0)])
+        peer_reads = []
+        real = peers_mod.read_object
+
+        def spy(*args):
+            peer_reads.append(args)
+            return real(*args)
+
+        monkeypatch.setattr(peers_mod, "read_object", spy)
+        entered, release = _hang_at(monkeypatch, "store.after_data")
+        a.submit_store_task([key(2)], [arena.obj((2, 8, 256, 8))])  # holds a's thread
+        assert entered.wait(10)
+        tid = a.submit_load_task(k, [arena.obj((2, 8, 256, 8))])  # own: queued
+        a.delete(k)
+        release.set()
+        deadline = time.monotonic() + 10
+        while (bitmap := a.query_load_result(tid)) is None:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert not bitmap.test(0)
+        assert a.report_status()["misses"] == {"absent": 1}
+        assert peer_reads == []
+    finally:
+        if release is not None:
+            release.set()
+        a.close()
+        b.close()

@@ -129,6 +129,16 @@ def test_unknown_record_type_fails_closed():
         fmt.parse_block(data, SB, 0)
 
 
+@pytest.mark.parametrize("keys", [True, False])
+def test_a_last_put_whose_key_runs_past_the_block_fails_closed(keys):
+    """Also as the block's only record, and when the reader skips keys."""
+    put = fmt.encode_put(KH, ENTRY, "k")
+    bad = put[:-3] + struct.pack("<H", 5000) + b"k"
+    data = fmt.pack_blocks([bad], SB, 0)
+    with pytest.raises(ValueError, match="past the block end"):
+        fmt.parse_block(data, SB, 0, keys=keys)
+
+
 def test_record_overrunning_its_block_fails_closed():
     """A valid block whose PUT claims a key longer than the block is malformed."""
     put = fmt.encode_put(KH, ENTRY, "k")

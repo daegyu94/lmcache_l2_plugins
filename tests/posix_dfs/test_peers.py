@@ -471,11 +471,15 @@ def test_a_peer_read_that_fails_falls_back_to_another(root, clock, monkeypatch, 
         b.close()
 
 
-def test_two_owners_of_one_pool_give_readers_right_bytes_or_misses(root, clock):
+def test_two_owners_of_one_pool_give_readers_right_bytes_or_misses(
+    root, clock, monkeypatch
+):
     """Locks that do not reach (one process here): each owner writes its own
     segments, so a reader of that pool never gets mixed bytes."""
     a = _owner(root, "a")
-    b = make_pool(root)  # same process: the lock does not conflict
+    with monkeypatch.context() as m:  # as on two clients: no in-process guard
+        m.setattr(pool_mod, "_owned", set())
+        b = make_pool(root)
     peers = _reader(root, clock)
     items = [item(i, 6000 + i) for i in range(40)]
     for i, it in enumerate(items):
@@ -668,10 +672,10 @@ def test_blocked_first_open_does_not_stall_the_others(root, clock, monkeypatch):
 
 
 def test_blocked_peer_reads_are_capped(root, clock, monkeypatch):
-    """Loads stuck (in flight longer than refresh_s) on one peer's files take
-    at most max_reads // 2 I/O threads, and at most max_reads - 1 over all
-    peers; past that loads miss as busy at once instead of queueing behind the
-    stuck ones. Reads that are merely concurrent are not capped."""
+    """One peer may have at most max_reads - 1 reads in flight, of any age,
+    so a peer that hangs cannot take every I/O thread before its reads look
+    stuck; and all peers together at most max_reads - 1 reads older than
+    refresh_s. Past a cap a load misses as busy at once."""
     blk, good = _owner(root, "blk"), _owner(root, "good")
     x, y = item(1, 9000), item(2, 9000)
     good.store([x])
@@ -694,30 +698,63 @@ def test_blocked_peer_reads_are_capped(root, clock, monkeypatch):
     def reader(it):
         results.append(_read(peers, it))
 
-    hung = [
-        threading.Thread(target=reader, args=(it,), name="hang-%d" % i)
-        for i, it in enumerate([y, y])
-    ]
-    for t in hung:
-        t.start()
+    hung = []
+
+    def hang_one(it):
+        hung.append(
+            threading.Thread(target=reader, args=(it,), name="hang-%d" % len(hung))
+        )
+        hung[-1].start()
         assert entered.acquire(timeout=WAIT_S)
-    assert _read(peers, y) == (None, bytes(y[2]))  # 2 in flight, none stuck yet
-    clock.advance(0.06)  # > refresh_s: the two hung reads are now stuck
-    assert _read(peers, y)[0] == "busy"  # per-peer cap: 4 // 2
-    assert _read(peers, x) == (None, bytes(x[2]))  # another peer still reads
-    hung.append(threading.Thread(target=reader, args=(x,), name="hang-2"))
-    hung[-1].start()
-    assert entered.acquire(timeout=WAIT_S)
-    clock.advance(0.06)
-    assert _read(peers, x)[0] == "busy"  # global cap: 4 - 1
+
+    hang_one(y)
+    hang_one(x)
+    hang_one(y)  # two on blk, one on good: no peer at 3, none stuck
+    assert _read(peers, y) == (None, bytes(y[2]))
+    hang_one(y)
+    assert _read(peers, y)[0] == "busy"  # 3 in flight on blk, none stuck yet
+    assert _read(peers, x) == (None, bytes(x[2]))  # good has one
+    clock.advance(0.06)  # > refresh_s: all four are stuck now
+    assert _read(peers, x)[0] == "busy"  # 4 stuck over all peers >= 3
     release.set()
     for t in hung:
         t.join()
-    assert sorted(results) == sorted([(None, bytes(y[2]))] * 2 + [(None, bytes(x[2]))])
+    assert sorted(results) == sorted([(None, bytes(y[2]))] * 3 + [(None, bytes(x[2]))])
     assert _read(peers, y) == (None, bytes(y[2]))
+    assert _read(peers, x) == (None, bytes(x[2]))
     peers.close()
     blk.close()
     good.close()
+
+
+def test_a_segment_dropped_while_its_file_opens_is_not_kept_open(
+    root, clock, monkeypatch
+):
+    """A peer read opens a segment while the refresh applies its DROP: the
+    new fd is closed (it would pin the unlinked file) and the read misses."""
+    a = _owner(root, "a")
+    peers = _reader(root, clock)
+    first = [item(i, QUARTER) for i in range(4)]
+    a.store(first)
+    seg1 = fmt.seg_name(a.lookup(first[0][0]).seg)
+    _settle(peers)
+    real = fmt.open_file
+
+    def drop_meanwhile(path, flags):
+        fd = real(path, flags)
+        if path.endswith(seg1):
+            for i in range(4, 9):  # the owner drops seg1 ...
+                a.store([item(i, QUARTER)])
+            _settle(peers)  # ... and this reader applies the DROP
+        return fd
+
+    monkeypatch.setattr(fmt, "open_file", drop_meanwhile)
+    assert _read(peers, first[0])[0] == "errno"
+    monkeypatch.undo()
+    assert _fds_on(seg1) == []
+    assert _read(peers, first[0])[0] == "absent"
+    peers.close()
+    a.close()
 
 
 def test_recreated_pool_is_read_after_an_estale_reopen(root, clock, monkeypatch):

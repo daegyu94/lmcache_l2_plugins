@@ -57,7 +57,7 @@ lmcache server ... --l2-adapter '{
 | `root` | required | namespace directory, the same path on every server |
 | `pool_id` | required | this server's pool: unique, and stable across restarts |
 | `capacity_gb` | required | pool size; the oldest segments are dropped beyond 90 % of it |
-| `refresh_ms` | 200 | how often each server reads the other pools' manifests |
+| `refresh_ms` | 200 | the reader's tick: each tick reads the new manifest records of up to 16 other pools |
 | `num_workers` | 4 | I/O threads, and as many again for loads from other pools |
 
 - Set `shared: true` when several servers mount `root`.
@@ -92,7 +92,8 @@ Settings that keep hits high:
   segment files with O_DIRECT, then appends a PUT record to its manifest log
   and syncs it (one sync per group of stores). Data is never synced.
 - **Read the other pools**: each server lists `<root>/pools` and reads every
-  other pool's new manifest records every `refresh_ms`. A key
+  other pool's new manifest records (up to 16 pools per `refresh_ms` tick;
+  the pools directory is listed every 10 ticks). A key
   found in another pool is a lookup hint; the load reads that pool's segment
   and validates it.
 - **Evict**: beyond 90 % of `capacity_gb` the owner drops its oldest segment;

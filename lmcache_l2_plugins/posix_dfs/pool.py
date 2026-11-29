@@ -70,6 +70,9 @@ class Clock:
         return time.monotonic()
 
 
+_owned_lock = threading.Lock()
+_owned: set[str] = set()  # pool directories an OwnerPool of this process holds
+
 _tls = threading.local()
 _ZERO_BLOCK = memoryview(bytes(BLOCK))
 
@@ -216,6 +219,7 @@ class OwnerPool:
         # later commit manages to start a new log.
         self.log_error: Optional[str] = None
         self._superseded = 0  # epoch of a later start found in super
+        self._unsettled: list[str] = []  # logs a failed super write may name
         self._rotate_after = 0.0
         self.on_dropped: Optional[Callable[[list[str], list[int]], None]] = None
         self._lock = threading.Lock()  # index, segments, placement, fds
@@ -234,12 +238,19 @@ class OwnerPool:
         self._open: list[Optional[list]] = [None] * streams  # [segment, next offset]
         # Segments with a store between placement and publish: never dropped.
         self._writing: dict[SegId, int] = {}
+        self._placing: set[bytes] = set()  # keys between placement and publish
         self._sealed: set[SegId] = set()  # failed writes; removed if left empty
         self._rr = 0
         self._seg_n = 0
         self._closed = False
         self.counts = {"dropped_segments": 0, "copied_forward": 0, "sealed": 0}
         os.makedirs(self.dir, exist_ok=True)
+        # fcntl locks never conflict within a process: guard a second owner here.
+        self._real_dir = os.path.realpath(self.dir)
+        with _owned_lock:
+            if self._real_dir in _owned:
+                raise PoolBusyError("%s is owned in this process" % self.dir)
+            _owned.add(self._real_dir)
         # Opened once: closing any fd of the file would drop this process's lock.
         self._super_fd = fmt.open_file(
             os.path.join(self.dir, "super"), os.O_RDWR | os.O_CREAT
@@ -248,6 +259,8 @@ class OwnerPool:
             self._start()
         except BaseException:
             os.close(self._super_fd)
+            with _owned_lock:
+                _owned.discard(self._real_dir)
             raise
 
     # ------------------------------------------------------------------
@@ -289,35 +302,43 @@ class OwnerPool:
             if self._closed or self._superseded:
                 return [], False
             for i, (khash, skey, src, fp) in enumerate(items):
-                if khash not in self._index:
+                if khash not in self._index and khash not in self._placing:
+                    self._placing.add(khash)  # a concurrent store of it skips it
                     placed.append((i, khash, skey, src, self._place(src.nbytes, fp)))
         try:
             return self._write_and_publish(placed)
         finally:
-            late, empty = [], []
-            with self._lock:  # their segments may drop from now on
-                for *_, at in placed:
-                    seg = at.seg
-                    self._writing[seg] -= 1
-                    if self._writing[seg]:
-                        continue
-                    del self._writing[seg]
-                    if seg in self._sealed and not self._segs.get(seg):
-                        # Sealed with nothing published (a full filesystem):
-                        # remove it now, or every failed store would keep one
-                        # and push published segments out.
-                        self._sealed.discard(seg)
-                        self._segs.pop(seg, None)
-                        self._seg_size.pop(seg, None)
-                        empty.append(seg)
-                        if seg in self._seg_fds:
-                            late.append(self._seg_fds.pop(seg))
-                    elif self._closed and seg in self._seg_fds:
+            self._release(placed)
+            self._maybe_evict()  # also over segments this batch held
+
+    def _release(self, placed: list[tuple[int, bytes, str, memoryview, Entry]]) -> None:
+        """End a store's hold on its segments and keys."""
+        late, empty = [], []
+        with self._lock:  # their segments may drop from now on
+            for _, khash, _, _, _ in placed:
+                self._placing.discard(khash)
+            for *_, at in placed:
+                seg = at.seg
+                self._writing[seg] -= 1
+                if self._writing[seg]:
+                    continue
+                del self._writing[seg]
+                if seg in self._sealed and not self._segs.get(seg):
+                    # Sealed with nothing published (a full filesystem):
+                    # remove it now, or every failed store would keep one
+                    # and push published segments out.
+                    self._sealed.discard(seg)
+                    self._segs.pop(seg, None)
+                    self._seg_size.pop(seg, None)
+                    empty.append(seg)
+                    if seg in self._seg_fds:
                         late.append(self._seg_fds.pop(seg))
-            for fd in late:
-                os.close(fd)
-            for seg in empty:
-                _unlink(os.path.join(self.dir, fmt.seg_name(seg)))
+                elif self._closed and seg in self._seg_fds:
+                    late.append(self._seg_fds.pop(seg))
+        for fd in late:
+            os.close(fd)
+        for seg in empty:
+            _unlink(os.path.join(self.dir, fmt.seg_name(seg)))
 
     def _write_and_publish(
         self, placed: list[tuple[int, bytes, str, memoryview, Entry]]
@@ -344,7 +365,6 @@ class OwnerPool:
             self._commit(batch)
         fault("store.after_put")
         stored = [(i, e) for i, _, _, e in written] if batch.ok else []
-        self._maybe_evict()
         return stored, ok and (batch.ok or not written)
 
     def lookup(self, khash: bytes, pin: bool = False) -> Optional[Entry]:
@@ -457,6 +477,8 @@ class OwnerPool:
                 self._log_lock.release()
         else:
             logger.warning("posix_dfs: a log write is stuck; its fds stay open")
+        with _owned_lock:
+            _owned.discard(self._real_dir)
 
     # ------------------------------------------------------------------
     # Start and replay
@@ -595,16 +617,22 @@ class OwnerPool:
         own = seg[:2] == (self._sb.epoch, self._sb.nonce)
         path = os.path.join(self.dir, fmt.seg_name(seg))
         new = fmt.open_file(path, os.O_RDWR | os.O_CREAT if own else os.O_RDONLY)
-        if own and os.fstat(new).st_size < size:
-            # Preallocated: FUSE and CephFS clip O_DIRECT reads at the size they know.
-            os.ftruncate(new, size)
-        with self._lock:
-            closed = self._closed
-            fd = new if closed else self._seg_fds.setdefault(seg, new)
-        if closed or fd != new:
+        try:
+            if own and os.fstat(new).st_size < size:
+                # Preallocated: FUSE and CephFS clip O_DIRECT reads at the size
+                # they know.
+                os.ftruncate(new, size)
+        except OSError:
             os.close(new)
-        if closed:
-            raise OSError(errno.EBADF, "pool is closed")
+            raise
+        with self._lock:
+            # Dropped while it was opened: keeping the fd would pin its space.
+            gone = self._closed or seg not in self._seg_size
+            fd = new if gone else self._seg_fds.setdefault(seg, new)
+        if gone or fd != new:
+            os.close(new)
+        if gone:
+            raise OSError(errno.EBADF, "pool is closed or segment dropped")
         return fd
 
     # ------------------------------------------------------------------
@@ -695,6 +723,7 @@ class OwnerPool:
         data = fmt.pack_blocks(recs, sb, 0)
         cap = max(4 * LOG_MIN_BLOCKS, 8 * len(data) // BLOCK)
         fd = fmt.open_file(os.path.join(self.dir, name), os.O_RDWR | os.O_CREAT)
+        naming = False  # from here a failure may have left super naming it
         try:
             if data:
                 buf = fmt.aligned_buffer(len(data))
@@ -710,10 +739,17 @@ class OwnerPool:
                 # overwrite its super; this owner stores nothing any more.
                 self._superseded = cur.epoch
                 raise OSError(errno.ESTALE, "superseded by epoch %d" % cur.epoch)
+            naming = True
             fmt.write_super(self._super_fd, sb)
         except BaseException:
             os.close(fd)
-            _unlink(os.path.join(self.dir, name))
+            if naming:
+                # A restart may follow either log now: keep this one and
+                # acknowledge nothing until a later rotation settles it.
+                self.log_error = "super write failed; the current log is unknown"
+                self._unsettled.append(name)
+            else:
+                _unlink(os.path.join(self.dir, name))
             raise
         old, old_name = self._log_fd, self._sb.log_name
         self._sb = sb
@@ -721,6 +757,9 @@ class OwnerPool:
         if old >= 0:
             os.close(old)
             _unlink(os.path.join(self.dir, old_name))
+        for n in self._unsettled:  # super now names a newer log than all of them
+            _unlink(os.path.join(self.dir, n))
+        self._unsettled = []
 
     # ------------------------------------------------------------------
     # Eviction

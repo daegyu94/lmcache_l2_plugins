@@ -4,7 +4,6 @@
 Pure encoding, decoding and probing; the owner and reader protocols live in
 ``pool.py`` and ``peers.py``. Layout (``docs/design/posix_dfs/shared-l2.md``)::
 
-    <root>/registry                         4 KiB blocks, one per pool id
     <root>/pools/<id>/super                 two 4 KiB copies, then a probe block
     <root>/pools/<id>/seg.<e>.<nonce>.<n>   segments: objects, each written once
     <root>/pools/<id>/log.<e>.<nonce>.<n>   manifest: sealed 4 KiB record blocks
@@ -313,6 +312,8 @@ def parse_block(
             if kind == REC_PUT:
                 f = _PUT.unpack_from(body, pos)
                 pos += _PUT.size
+                if pos + f[9] > len(body):
+                    raise ValueError("key runs past the block end")
                 key = bytes(body[pos : pos + f[9]]).decode() if keys else ""
                 pos += f[9]
                 out.append((REC_PUT, bytes(f[1]), Entry(f[2:5], *f[5:9]), key))

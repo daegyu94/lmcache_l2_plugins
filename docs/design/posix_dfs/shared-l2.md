@@ -78,8 +78,10 @@ single-process tier, and sharing it would tie a POSIX DFS tier to NIXL.
   header is sealed (CRC) and holds magic, key hash, segment, offset, length,
   layout fingerprint and the payload CRC, seeded with segment, offset and key.
 - Every block another process reads ends with a CRC, so torn or unwritten
-  (zero) blocks are invalid. A log block also carries its epoch, nonce and
-  block number, so a block of another log or position is invalid too.
+  (zero) blocks are invalid. A log block also carries the epoch and nonce of
+  the start that wrote it and its block number; a start rewrites its log
+  only by naming a new one in `super`, and an old log is never appended to
+  after a failed append, so a block of another start or position is invalid.
 - Segment size: `capacity / 128`, clamped to [64 MiB, 1 GiB], at least four
   objects of the size being stored and at most `capacity / (streams + 2)`.
   `streams` segments (one per I/O worker) are open for appends at once; objects
@@ -207,7 +209,9 @@ Own reads are validated the same way; an own object that fails with `short`,
   deleted. The pool directory is synced after a new log is created, before
   `super` names it; if the filesystem still loses that name, the next start
   finds no log and starts empty.
-- **Two owners of one pool** (fcntl locks that do not reach between clients):
+- **Two owners of one pool:** a second `OwnerPool` of the same directory in
+  one process fails with `PoolBusyError` (fcntl locks never conflict within a
+  process). Across clients whose fcntl locks do not reach each other:
   each writes its own segments and logs; readers follow whichever `super`
   is newer, and either may drop the other's segments. That costs misses and
   space, never wrong bytes (§5).
@@ -223,8 +227,18 @@ Own reads are validated the same way; an own object that fails with `short`,
   `CLOSE_LOG_WAIT_S` keeps the log and `super` fds open.
 - **Log errors:** after a failed append the log is never appended to again
   (its next block may have landed); each commit first tries to start a new
-  log, and stores fail until one does (`log_error` in the status). A segment
-  is never dropped while a store between placement and publish uses it.
+  log (at most once a second), and stores fail until one does (`log_error` in
+  the status). A failure while writing `super` during a rotation leaves it
+  unknown which log a restart follows, so the new log is kept and stores fail
+  until a later rotation succeeds. A segment is never dropped while a store
+  between placement and publish uses it, and eviction runs again when a
+  store releases its segments, so a large batch cannot leave the pool above
+  its capacity.
+- **Notification order:** dropped keys are reported to LMCache from the
+  evicting thread. In a pool with only a few segments, a just-published
+  segment can be the oldest one and be dropped before its store has been
+  reported, so LMCache would see the delete first; at 128 segments per pool
+  a new segment is never the oldest.
 
 ## 9. Filesystem requirements
 

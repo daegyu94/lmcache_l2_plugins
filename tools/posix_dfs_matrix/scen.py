@@ -14,6 +14,7 @@ import queue
 import shutil
 import statistics
 import subprocess
+import sys
 import threading
 import time
 
@@ -551,9 +552,9 @@ def scen_3() -> dict:
 
 # ---------------------------------------------------------------- 5
 def scen_5() -> dict:
-    """Capacity: each pool stores 1.5x its capacity; usage stays under it, the
-    oldest segments go, and objects read since they were stored are copied
-    forward instead (one pass: a copy that is not read again goes next time)."""
+    """Capacity: each pool stores 3x its capacity while re-reading 8 hot
+    objects now and then; usage stays under the capacity, the oldest segments
+    go, and the hot objects are copied forward instead of dropped."""
     r = Run("s5_capacity")
     ags = {i: r.agent(i) for i in (1, 2, 3, 4)}
     cap = 64
@@ -562,23 +563,17 @@ def scen_5() -> dict:
             "open", root=root(i, r.ns), pool_id="n%d" % i, **pool_args(capacity_mb=cap)
         )
     hot = {i: ["n%d:c:%d" % (i, k) for k in range(8)] for i in ags}
-    for i, a in ags.items():
-        a.call("store", names=hot[i], sizes=[1 << 20] * 8)
-        a.call("read", names=hot[i], sizes=[1 << 20] * 8)  # hit: copied forward
-        a.bg(
-            "fill",
-            "store",
-            names=["n%d:f:%d" % (i, k) for k in range(3 * cap // 2)],
-            sizes=[1 << 20] * (3 * cap // 2),
-            batch=1,
-        )
     res = {}
     for i, a in ags.items():
-        s = a.call("join", tag="fill")
+        a.call("store", names=hot[i], sizes=[1 << 20] * 8)
+        stored = 0
+        for chunk in range(3 * cap // 8):
+            a.call("read", names=hot[i], sizes=[1 << 20] * 8)
+            names = ["n%d:f:%d" % (i, 8 * chunk + k) for k in range(8)]
+            stored += a.call("store", names=names, sizes=[1 << 20] * 8)["stored"]
         st = a.call("status")
         res[i] = {
-            "stored": s["stored"],
-            "failed_batches": s["failed_batches"],
+            "stored": stored,
             "used_bytes": st["used_bytes"],
             "dropped_segments": st["dropped_segments"],
             "copied_forward": st["copied_forward"],
@@ -596,6 +591,7 @@ def scen_5() -> dict:
         peer_hot_reads=peers,
         capacity_bytes=cap << 20,
         usage_ok=all(v["used_bytes"] <= cap << 20 for v in res.values()),
+        hot_kept=all(v["hot_reads"].get("own_ok") == 8 for v in res.values()),
         wrong=sum(wrong(v["hot_reads"]) for v in res.values())
         + sum(wrong(c) for c in peers.values()),
     )
@@ -1139,6 +1135,12 @@ def main() -> None:
             traceback.print_exc()
             summary[s] = {"driver_exc": repr(err)}
         print("=== %s done in %.0fs" % (s, time.time() - t0), flush=True)
+    failed = [
+        s for s, v in summary.items() if isinstance(v, dict) and "driver_exc" in v
+    ]
+    if failed:
+        print("scenarios that raised: %s" % ", ".join(failed), flush=True)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

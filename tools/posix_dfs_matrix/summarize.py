@@ -80,7 +80,8 @@ def main(fs):
             (
                 "5 capacity",
                 "pool 1 stored %d, used %d of %d, dropped segments %d, copied "
-                "forward %d, hot reads own %s peer %s; usage ok %s; wrong %d"
+                "forward %d, hot reads own %s peer %s; usage ok %s, hot kept %s; "
+                "wrong %d"
                 % (
                     f["stored"],
                     f["used_bytes"],
@@ -90,6 +91,7 @@ def main(fs):
                     f["hot_reads"],
                     d["peer_hot_reads"]["1"],
                     d["usage_ok"],
+                    d.get("hot_kept"),
                     d["wrong"],
                 ),
             )

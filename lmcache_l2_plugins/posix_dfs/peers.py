@@ -126,11 +126,11 @@ class PeerSet:
             refresh_s: Tick period; each tick polls up to 16 peers.
             clock: Clock source; tests pass a fake.
             start: Start the refresh thread (tests call ``tick`` by hand).
-            max_reads: The caller's I/O threads. A peer read in flight for
-                longer than ``refresh_s`` counts as stuck; a new read is refused
-                while ``max_reads // 2`` stuck reads are on its peer or
-                ``max_reads - 1`` on all peers (at least 1), so reads blocked
-                on one peer's files cannot take every I/O thread.
+            max_reads: The caller's I/O threads for peer loads. A new read is
+                refused while ``max_reads - 1`` reads are in flight on its
+                peer, or as many reads older than ``refresh_s`` on all peers
+                (at least 1), so reads blocked on one peer's files cannot take
+                every thread.
         """
         self.root = root
         self.own = own_pool_id
@@ -142,7 +142,6 @@ class PeerSet:
         self._ticks = 0
         self._lock = threading.Lock()
         self._max_reads = max(1, max_reads - 1)
-        self._max_peer_reads = max(1, max_reads // 2)
         self._discoverer: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -292,7 +291,12 @@ class PeerSet:
         self._close_peer(peer)
 
     def _enter_read(self, peer: _Peer) -> Optional[float]:
-        """Register a peer read; None if the stuck-read caps are reached."""
+        """Register a peer read; None if a cap is reached.
+
+        One peer may have at most ``max_reads - 1`` reads in flight, so a
+        peer that hangs cannot take every thread before its reads look stuck;
+        all peers together at most ``max_reads - 1`` stuck ones.
+        """
         now = self.clock.monotonic()
 
         def stuck(p: _Peer) -> int:
@@ -300,8 +304,8 @@ class PeerSet:
 
         with self._lock:
             if (
-                sum(map(stuck, self._peers)) >= self._max_reads
-                or stuck(peer) >= self._max_peer_reads
+                len(peer.reads) >= self._max_reads
+                or sum(map(stuck, self._peers)) >= self._max_reads
             ):
                 return None
             peer.reads.append(now)
@@ -417,12 +421,14 @@ class PeerSet:
         # hard mount.
         new = fmt.open_file(os.path.join(peer.dir, fmt.seg_name(seg)), os.O_RDONLY)
         with peer.lock:
-            closed = self._stop.is_set()
-            fd = new if closed else peer.data_fds.setdefault(seg, new)
-        if closed or fd != new:
+            # Closed, or its DROP was applied while it was opened: keeping
+            # the fd would pin an unlinked file.
+            gone = self._stop.is_set() or seg not in peer.table.by_seg
+            fd = new if gone else peer.data_fds.setdefault(seg, new)
+        if gone or fd != new:
             os.close(new)
-        if closed:
-            raise OSError(errno.EBADF, "peer set is closed")
+        if gone:
+            raise OSError(errno.EBADF, "peer set is closed or segment dropped")
         return fd
 
     def _fail(self, peer: _Peer, why: str) -> None:
