@@ -205,6 +205,11 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         # The pool evicts by itself (whole segments), so LMCache's eviction
         # controller is given no capacity to drive; it learns of drops here.
         super().__init__(max_capacity_bytes=0)
+        # Both come from the pool in index order: a segment drops only after
+        # the stores into it were reported.
+        self._pool.on_stored = lambda skeys, sizes: self._notify_keys_stored(
+            [decode_storage_key(s) for s in skeys], sizes
+        )
         self._pool.on_dropped = lambda skeys, sizes: self._notify_keys_deleted(
             [decode_storage_key(s) for s in skeys], sizes
         )
@@ -282,11 +287,12 @@ class PosixDfsL2Adapter(L2AdapterInterface):
     def submit_lookup_and_lock_task(
         self, keys: list[ObjectKey], group_layout_descs: dict[int, MemoryLayoutDesc]
     ) -> L2TaskId:
-        """Look keys up; an own hit is pinned (kept if its segment drops) until unlock.
+        """Look keys up in the own pool, then in the other pools' indexes.
 
         Lookups touch memory only, so they run inline: a store stuck on a
-        hung mount cannot delay them. A key found only in a peer pool is a
-        hint: nothing is pinned, and the load validates it.
+        hung mount cannot delay them. Nothing is locked: a key can still drop
+        before its load, which then misses. A key found only in a peer pool
+        is a hint that the load validates.
         """
         tid = self._new_task_id()
         self._run_lookup(tid, keys)
@@ -298,16 +304,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
             return self._completed_lookup.pop(task_id, None)
 
     def submit_unlock(self, keys: list[ObjectKey]) -> None:
-        """Drop the pins taken by lookups; never fails.
-
-        Pins are counted per key, not per request. The prefetch controller
-        unlocks every key it planned, including peer hits that were never
-        pinned; if this server stored the same key meanwhile, that unlock
-        drops another request's pin. Bytes stay safe (every read is
-        validated); only the keep-on-drop of the pin is advisory.
-        """
-        for key in keys:
-            self._pool.unpin(_hash(key))
+        """Do nothing: lookups take no locks."""
 
     # ------------------------------------------------------------------
     # Load
@@ -526,12 +523,8 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 items.append(
                     (fmt.key_hash(skey), skey, view, fmt.fmt_fingerprint(obj.metadata))
                 )
-            stored, ok = self._pool.store(items)
-            if stored:
-                self._notify_keys_stored(
-                    [keys[i] for i, _ in stored], [e.alloc for _, e in stored]
-                )
-                nbytes = sum(e.length for _, e in stored)
+            stored, ok = self._pool.store(items)  # reports them via on_stored
+            nbytes = sum(e.length for _, e in stored)
         except Exception:
             logger.exception("posix_dfs store task %d failed", tid)
         with self._lock:
@@ -544,7 +537,7 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         try:
             for i, key in enumerate(keys):
                 khash = _hash(key)
-                if self._pool.lookup(khash, pin=True) is not None:
+                if self._pool.lookup(khash) is not None:
                     bitmap.set(i)
                 elif self._peers.lookup(khash):
                     bitmap.set(i)

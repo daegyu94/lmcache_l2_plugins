@@ -79,19 +79,19 @@ def main(fs):
         rows.append(
             (
                 "5 capacity",
-                "pool 1 stored %d, used %d of %d, dropped segments %d, copied "
-                "forward %d, hot reads own %s peer %s; usage ok %s, hot kept %s; "
-                "wrong %d"
+                "pool 1 stored %d, then %d in one batch; used %d (%d before the "
+                "batch) of %d, dropped segments %d, newest reads own %s peer %s; "
+                "usage ok %s; wrong %d"
                 % (
                     f["stored"],
+                    f["big_batch_stored"],
                     f["used_bytes"],
+                    f["used_after_single"],
                     d["capacity_bytes"],
                     f["dropped_segments"],
-                    f["copied_forward"],
-                    f["hot_reads"],
-                    d["peer_hot_reads"]["1"],
+                    f["newest_reads"],
+                    d["peer_newest_reads"]["1"],
                     d["usage_ok"],
-                    d.get("hot_kept"),
                     d["wrong"],
                 ),
             )

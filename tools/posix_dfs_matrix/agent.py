@@ -352,15 +352,7 @@ class Node:
             if not ok:
                 time.sleep(0.01)
         st = self.pool.status()
-        stats.update(
-            {
-                k: st.get(k)
-                for k in (
-                    "dropped_segments",
-                    "copied_forward",
-                )
-            }
-        )
+        stats.update({k: st.get(k) for k in ("dropped_segments",)})
         stats["final_v"] = v
         stats["log_error"] = st["log_error"]
         return stats

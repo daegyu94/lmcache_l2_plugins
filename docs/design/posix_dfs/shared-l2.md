@@ -47,7 +47,7 @@ single-process tier, and sharing it would tie a POSIX DFS tier to NIXL.
 |---|---|
 | CRC on every store and load | the main client CPU cost: 83 to 90 % of the CPU difference to `fs_native` at 16 MiB objects, 64 to 73 % at 4 MiB; client CPU per GiB is 1.3 to 2.0x `fs_native`'s |
 | Manifest polling | `N x (2 x min(N, 16) + 1)` small reads per `refresh_ms` over N servers |
-| Whole-segment eviction | copy-forward rewrites 3 to 12 % of the bytes stored (write amplification 1.03 to 1.12, simulation, §7) |
+| Whole-segment FIFO eviction | L2 token hit rate 0.1 to 1.8 points below per-object LRU, up to 3.6 with 8x larger segments (simulation, §7) |
 | One synced 4 KiB manifest append per group commit | within noise on NFS 4.2 and GlusterFS |
 | Copies | one per owner, no dedup |
 
@@ -159,34 +159,40 @@ Own reads are validated the same way; an own object that fails with `short`,
   for them at most `refresh_ms` and skips a peer whose last refresh has not
   returned, so a peer whose files block (a partitioned owner's caps, a hung
   `hard` mount) delays only itself.
-- **Peer reads** run on their own executor, and a read in flight for longer
-  than `refresh_ms` counts as stuck: a new read is refused (`busy`) while
-  `max_reads // 2` stuck reads sit on its peer or `max_reads - 1` on all
-  peers, so reads blocked on one pool cannot take every I/O thread.
+- **Peer reads** run on their own executor (own-pool loads never use it): a
+  new read is refused (`busy`) while `max_reads - 1` reads are in flight on
+  its peer, so reads blocked on one pool cannot take every I/O thread.
 - Peer files are opened read-only (no write caps held by readers). The index
   stores one packed entry per key (about 170 bytes).
 
 ## 7. Eviction
 
-- When the segments' sizes exceed 90 % of `capacity`, the oldest segment that
-  is not open is dropped: objects hit by own loads since they were written,
-  and pinned ones, are read (validated), stored again at the head and kept;
-  then DROP is appended, the owner closes its fd and unlinks the file, and the
-  dropped keys are reported to LMCache.
-- This is FIFO with reinsertion at segment granularity (as CLOCK, or the
-  region eviction of flash caches). In a trace simulation of 4 servers with
-  random routing, owners seeing only their own hits (simulation script and
+- Before a store places its objects, the oldest segments that are neither
+  open nor being written are dropped until the batch fits under 90 % of
+  `capacity`: DROP is appended, the owner closes its fd and unlinks the file,
+  and the dropped keys are reported to LMCache. A store never creates a
+  segment beyond `capacity`; objects that do not fit fail the task (LMCache
+  retries them later).
+- A store reports its keys to LMCache before its segments can drop, and a
+  drop reports its keys after DROP, so LMCache never sees a drop before the
+  store of the same object.
+- This is FIFO at segment granularity, and hits do not keep an object. In a
+  trace simulation of 4 servers with random routing (simulation script and
   results in the PR; Mooncake toolagent and conversation, Bailian traceA and
-  coder; L2 capacity 5
-  to 40 % of the unique chunks), its L2 token hit rate was within -0.28 to
-  +0.15 points of per-object LRU when a pool had 60 or more segments, at write
-  amplification 1.03 to 1.12. With fewer than about 20 segments per pool it
-  fell up to 2.8 points below LRU, hence the segment-size rule of §3.
+  coder; L2 capacity 5 to 40 % of the unique chunks), its L2 token hit rate
+  was 0.1 to 1.8 points below per-object LRU with segments of 32 chunks, and
+  up to 3.6 points below with segments of 256 chunks (fewer per pool). Copying objects hit since they
+  were written forward before a drop brought it within -0.28 to +0.15 points
+  at 60 or more segments per pool, at write amplification 1.03 to 1.12; it
+  is left for a follow-up, as it adds a read and a nested store to every
+  drop and races with deletes.
 - Space: `capacity` counts whole segments, including the open ones and the
-  bytes of deleted or copied-forward objects until their segment drops. An
-  unlinked segment still open on a reader (a partitioned or stuck one) holds
-  its space on the filesystem until that reader closes it or is evicted, so
-  leave free space for `store bandwidth x eviction time of a lost client`.
+  bytes of deleted objects until their segment drops. A segment left with
+  nothing published (failed writes) is removed when its last writer returns.
+  An unlinked segment still open on a reader (a partitioned or stuck one)
+  holds its space on the filesystem until that reader closes it or is
+  evicted, so leave free space for `store bandwidth x eviction time of a
+  lost client`.
 
 ## 8. Start, restart and failures
 
@@ -196,8 +202,8 @@ Own reads are validated the same way; an own object that fails with `short`,
   nonce (above every epoch named on disk, also when both `super` copies are
   torn), replay the newest log by `(epoch, seq)` (PUT, DEL, DROP), keep
   entries whose segment file exists, write a compacted log and a `super`
-  naming it, unlink older logs and segments the log does not name. The
-  plugin itself never waits.
+  naming it, unlink segments the log does not name and every log except the
+  new one and the replayed one. The plugin itself never waits.
 - **kill -9:** the dead process's lock goes with it; the next start replays
   the synced log at once. Writes that never got a PUT are lost.
 - **Node loss:** the dead client's lock stays until the filesystem expires it
@@ -218,27 +224,30 @@ Own reads are validated the same way; an own object that fails with `short`,
 - **Zombie owner** (stopped, then resumed after another start took over): it
   appends to its own segments and old log, which readers no longer follow;
   its new objects are lost, not mixed. Before it writes `super` it reads it,
-  and if a later epoch is there it stops storing for good, so it never
-  overwrites its successor's `super`.
+  and if a later epoch is there it stops storing for good. That narrows but
+  does not close the window: a successor that starts between the read and
+  the write can have its `super` copy overwritten; readers and the next
+  start then follow the zombie's log, which costs misses, never wrong bytes.
 - **Hung peer pool:** only the reads of that pool fail (§6). A hang of the
   own pool's files blocks its stores. Adapter `close()` waits `CLOSE_WAIT_S`
   for stuck tasks, then raises; a store still writing keeps its segment's fd
-  open until it returns and publishes nothing, and a log write stuck past
-  `CLOSE_LOG_WAIT_S` keeps the log and `super` fds open.
+  open until it returns and publishes nothing. A log write stuck past
+  `CLOSE_LOG_WAIT_S` keeps the log and `super` fds, and with them the pool,
+  until it returns: a new owner in the same process gets `PoolBusyError`
+  until then.
 - **Log errors:** after a failed append the log is never appended to again
   (its next block may have landed); each commit first tries to start a new
   log (at most once a second), and stores fail until one does (`log_error` in
   the status). A failure while writing `super` during a rotation leaves it
   unknown which log a restart follows, so the new log is kept and stores fail
-  until a later rotation succeeds. A segment is never dropped while a store
-  between placement and publish uses it, and eviction runs again when a
-  store releases its segments, so a large batch cannot leave the pool above
-  its capacity.
-- **Notification order:** dropped keys are reported to LMCache from the
-  evicting thread. In a pool with only a few segments, a just-published
-  segment can be the oldest one and be dropped before its store has been
-  reported, so LMCache would see the delete first; at 128 segments per pool
-  a new segment is never the oldest.
+  until a later rotation succeeds. Each rotation keeps the previous log, as
+  the other `super` copy names it: a start that cannot read the newer copy
+  replays that log instead of starting empty.
+- **Delete errors:** a DEL that cannot be written is logged; after a restart
+  the key is back with its own valid bytes.
+- **Concurrent stores of one key:** the first publishes it; the others leave
+  it out and fail their task until then, so a store is never acknowledged
+  before its object is published.
 
 ## 9. Filesystem requirements
 
@@ -283,9 +292,9 @@ disable client caching, Lustre `flock`).
   bounds for the manifest, writer fencing by lock, lease and epoch, a wait of
   half a lease before replaying after an unclean stop, and runtime checks of
   those filesystem properties. On the same host and bench its throughput and
-  CPU were equal to this design's, and object LRU was within 0.3 points of
-  segment FIFO with copy-forward at 60+ segments per pool (§7); it was
-  dropped for its protocol, about 1.7x the code.
+  CPU were equal to this design's, and its object LRU was 0.1 to 1.8 points
+  above segment FIFO (§7); it was dropped for its protocol, about 1.7x
+  the code.
 - **Drop the CRC, sync data before the PUT and delay first use by δ:**
   rejected, as S would then rest on filesystem behaviour that is commonly
   violated (§5).

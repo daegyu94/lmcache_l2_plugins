@@ -315,8 +315,9 @@ def test_oversized_object_fails_the_task(root):
 
 
 def test_delete_notifies_each_deleted_key_once(root):
-    """Delete forgets own keys, also pinned ones (their bytes stay until the
-    segment drops, so a load already in flight still validates)."""
+    """Delete forgets own keys, also ones a lookup just found: lookups lock
+    nothing, and the bytes stay until the segment drops, so a load already
+    in flight still validates."""
     arena = Arena()
     adapter = make_adapter(root, arena.desc())
     rec = Recorder()
@@ -326,12 +327,12 @@ def test_delete_notifies_each_deleted_key_once(root):
         keys = [key(1), key(2)]
         assert store(adapter, keys, [arena.obj((4, 1024)), arena.obj((4, 1024))])
         assert adapter.get_usage().total_bytes_used == 2 * 3 * 4096
-        assert lookup(adapter, [key(1)]) == [True]  # pins key 1
+        assert lookup(adapter, [key(1)]) == [True]
         adapter.delete(keys + [key(3)])
         assert rec.deleted == keys
         adapter.delete(keys)
         assert rec.deleted == keys
-        adapter.submit_unlock([key(1)])
+        adapter.submit_unlock([key(1)])  # a no-op
         assert adapter.get_usage().total_bytes_used == 0
         assert lookup(adapter, keys) == [False, False]
     finally:
@@ -357,7 +358,7 @@ def test_dropped_segments_are_reported_and_usage_follows_the_pool(root):
         listed = list_all(adapter)
         assert len(listed) == status["objects"] == len(keys) - len(rec.deleted)
         assert adapter.get_usage().total_bytes_used == sum(e.size_bytes for e in listed)
-        assert status["used_bytes"] <= 0.9 * 6 * 1024 * 1024
+        assert status["used_bytes"] <= 6 * 1024 * 1024  # never above capacity
         assert lookup(adapter, rec.deleted[:1]) == [False]
     finally:
         adapter.close()

@@ -250,7 +250,7 @@ def test_a_stale_entry_after_a_drop_misses_or_reads_the_right_bytes(root, clock)
     seg1 = fmt.seg_name(a.lookup(first[0][0]).seg)
     _settle(peers)
     assert _read(peers, first[0]) == (None, bytes(first[0][2]))  # opens seg1
-    for i in range(4, 9):
+    for i in range(4, 10):  # the tenth makes room: the oldest drops
         assert a.store([item(i, QUARTER)])[1]
     assert a.lookup(first[2][0]) is None  # seg1 dropped and unlinked
     reason, data = _read(peers, first[2])
@@ -673,9 +673,8 @@ def test_blocked_first_open_does_not_stall_the_others(root, clock, monkeypatch):
 
 def test_blocked_peer_reads_are_capped(root, clock, monkeypatch):
     """One peer may have at most max_reads - 1 reads in flight, of any age,
-    so a peer that hangs cannot take every I/O thread before its reads look
-    stuck; and all peers together at most max_reads - 1 reads older than
-    refresh_s. Past a cap a load misses as busy at once."""
+    so a peer that hangs leaves a thread for the others: past the cap its
+    loads miss as busy at once, and a healthy peer still reads."""
     blk, good = _owner(root, "blk"), _owner(root, "good")
     x, y = item(1, 9000), item(2, 9000)
     good.store([x])
@@ -694,34 +693,24 @@ def test_blocked_peer_reads_are_capped(root, clock, monkeypatch):
 
     monkeypatch.setattr(peers_mod, "read_object", hang)
     results = []
-
-    def reader(it):
-        results.append(_read(peers, it))
-
     hung = []
-
-    def hang_one(it):
+    for i in range(3):
         hung.append(
-            threading.Thread(target=reader, args=(it,), name="hang-%d" % len(hung))
+            threading.Thread(
+                target=lambda: results.append(_read(peers, y)), name="hang-%d" % i
+            )
         )
         hung[-1].start()
         assert entered.acquire(timeout=WAIT_S)
-
-    hang_one(y)
-    hang_one(x)
-    hang_one(y)  # two on blk, one on good: no peer at 3, none stuck
-    assert _read(peers, y) == (None, bytes(y[2]))
-    hang_one(y)
-    assert _read(peers, y)[0] == "busy"  # 3 in flight on blk, none stuck yet
-    assert _read(peers, x) == (None, bytes(x[2]))  # good has one
-    clock.advance(0.06)  # > refresh_s: all four are stuck now
-    assert _read(peers, x)[0] == "busy"  # 4 stuck over all peers >= 3
+    assert _read(peers, y)[0] == "busy"  # 3 in flight on blk: the cap
+    clock.advance(10)  # long stuck: still only blk's cap applies
+    assert _read(peers, y)[0] == "busy"
+    assert _read(peers, x) == (None, bytes(x[2]))  # a healthy peer reads
     release.set()
     for t in hung:
         t.join()
-    assert sorted(results) == sorted([(None, bytes(y[2]))] * 3 + [(None, bytes(x[2]))])
+    assert results == [(None, bytes(y[2]))] * 3
     assert _read(peers, y) == (None, bytes(y[2]))
-    assert _read(peers, x) == (None, bytes(x[2]))
     peers.close()
     blk.close()
     good.close()
@@ -743,7 +732,7 @@ def test_a_segment_dropped_while_its_file_opens_is_not_kept_open(
     def drop_meanwhile(path, flags):
         fd = real(path, flags)
         if path.endswith(seg1):
-            for i in range(4, 9):  # the owner drops seg1 ...
+            for i in range(4, 10):  # the owner drops seg1 ...
                 a.store([item(i, QUARTER)])
             _settle(peers)  # ... and this reader applies the DROP
         return fd

@@ -183,8 +183,6 @@ for i in range(%(nops)d):
     if pool.store([item(i, size_of(i))])[1]:
         print("put", i, flush=True)
     alive.append(i)
-    if i %% 3 == 2:
-        read_back(pool, item(i - 1, size_of(i - 1)))  # a hit: copied forward
     if len(alive) > 6:
         j = alive.pop(rng.randrange(len(alive)))
         pool.delete([item(j, 1)[0]])
@@ -254,7 +252,7 @@ def power_loss_child(root: str, journal: str, point: str, nth: int, nops: int):
     """Run the power-loss workload in a child that journals every write.
 
     The child stores ``nops`` keys (sizes ``size_of``) in a ``make_pool``
-    pool, so old segments drop (hit keys are copied forward), deletes, and
+    pool, so old segments drop, deletes, and
     rotates its log every few appends; before each ``pwrite_full`` it appends
     the pre-image to ``journal``, after each returned ``fdatasync`` a sync
     record. It dies at the ``nth`` hit of fault ``point`` (or at the end).

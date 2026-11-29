@@ -5,11 +5,11 @@ One LMCache server owns one pool and is its only writer. Objects are appended
 to segment files; a byte range is written once, by the start whose epoch and
 nonce the segment's name carries, and never rewritten. A PUT record is
 appended (and synced, group commit) only after the object's write returned.
-Space comes back only by dropping a whole segment, oldest first: objects hit
-since they were written are copied forward, the DROP record is appended, then
-the file is unlinked. Nothing is reused, so a reader with an old index reads
-that object's bytes or gets an error; every read checks the header and the
-payload CRC (design ``docs/design/posix_dfs/shared-l2.md``).
+Space comes back only by dropping a whole segment, oldest first: the DROP
+record is appended, then the file is unlinked. Nothing is reused, so a
+reader with an old index reads that object's bytes or gets an error; every
+read checks the header and the payload CRC (design
+``docs/design/posix_dfs/shared-l2.md``).
 """
 
 # Future
@@ -221,29 +221,28 @@ class OwnerPool:
         self._superseded = 0  # epoch of a later start found in super
         self._unsettled: list[str] = []  # logs a failed super write may name
         self._rotate_after = 0.0
+        self._prev_log = ""  # named by the other super copy: kept one rotation
+        # Called with (storage keys, sizes) of published objects while their
+        # segments cannot drop yet, so a drop is never reported before them.
+        self.on_stored: Optional[Callable[[list[str], list[int]], None]] = None
         self.on_dropped: Optional[Callable[[list[str], list[int]], None]] = None
         self._lock = threading.Lock()  # index, segments, placement, fds
         self._log_lock = threading.Lock()  # appends and rotation
         self._pending_lock = threading.Lock()
-        # One evictor at a time; also stops copy-forward's nested store() from
-        # evicting again.
-        self._evict_lock = threading.Lock()
+        self._evict_lock = threading.Lock()  # one evictor at a time
         self._pending: list[_Batch] = []
         self._index: dict[bytes, tuple[Entry, str]] = {}
         self._segs: OrderedDict[SegId, list[bytes]] = OrderedDict()  # oldest first
         self._seg_size: dict[SegId, int] = {}
         self._seg_fds: dict[SegId, int] = {}
-        self._hot: set[bytes] = set()  # hit since written: copied forward on drop
-        self._pins: dict[bytes, int] = {}
         self._open: list[Optional[list]] = [None] * streams  # [segment, next offset]
         # Segments with a store between placement and publish: never dropped.
         self._writing: dict[SegId, int] = {}
         self._placing: set[bytes] = set()  # keys between placement and publish
-        self._sealed: set[SegId] = set()  # failed writes; removed if left empty
         self._rr = 0
         self._seg_n = 0
         self._closed = False
-        self.counts = {"dropped_segments": 0, "copied_forward": 0, "sealed": 0}
+        self.counts = {"dropped_segments": 0, "sealed": 0}
         os.makedirs(self.dir, exist_ok=True)
         # fcntl locks never conflict within a process: guard a second owner here.
         self._real_dir = os.path.realpath(self.dir)
@@ -251,16 +250,16 @@ class OwnerPool:
             if self._real_dir in _owned:
                 raise PoolBusyError("%s is owned in this process" % self.dir)
             _owned.add(self._real_dir)
-        # Opened once: closing any fd of the file would drop this process's lock.
-        self._super_fd = fmt.open_file(
-            os.path.join(self.dir, "super"), os.O_RDWR | os.O_CREAT
-        )
+        self._super_fd = self._log_fd = -1
+        self._released = False
         try:
+            # Opened once: closing any fd of the file would drop the lock.
+            self._super_fd = fmt.open_file(
+                os.path.join(self.dir, "super"), os.O_RDWR | os.O_CREAT
+            )
             self._start()
         except BaseException:
-            os.close(self._super_fd)
-            with _owned_lock:
-                _owned.discard(self._real_dir)
+            self._release_ownership()
             raise
 
     # ------------------------------------------------------------------
@@ -277,13 +276,18 @@ class OwnerPool:
     ) -> tuple[list[tuple[int, Entry]], bool]:
         """Write a batch, then publish it with one synced append (group commit).
 
+        Old segments are dropped first to make room; the batch never takes the
+        pool above ``capacity_bytes``.
+
         Args:
             items: ``(key_hash, storage_key, payload, fmt_fp)`` per object;
-                indexed keys are skipped.
+                indexed keys are skipped (they count as stored).
 
         Returns:
             ``(stored, ok)``: indices and entries of the published objects;
-            ``ok`` is False if a write or the publish failed.
+            ``ok`` is False if an object was not published: a write or the
+            publish failed, the pool is full of segments still being written,
+            or a concurrent store of the same key has not published it yet.
 
         Raises:
             ValueError: An object exceeds ``max_object_bytes`` or a key
@@ -297,19 +301,31 @@ class OwnerPool:
                 )
             if len(skey.encode()) > fmt.MAX_KEY_BYTES:
                 raise ValueError("storage key longer than %d bytes" % fmt.MAX_KEY_BYTES)
+        self._evict(sum(BLOCK + fmt.round_up(it[2].nbytes, BLOCK) for it in items))
         placed = []
+        ok = True
         with self._lock:
             if self._closed or self._superseded:
                 return [], False
             for i, (khash, skey, src, fp) in enumerate(items):
-                if khash not in self._index and khash not in self._placing:
-                    self._placing.add(khash)  # a concurrent store of it skips it
-                    placed.append((i, khash, skey, src, self._place(src.nbytes, fp)))
+                if khash in self._index:
+                    continue
+                at = None if khash in self._placing else self._place(src.nbytes, fp)
+                if at is None:  # in a concurrent store, or no room
+                    ok = False
+                    continue
+                self._placing.add(khash)
+                placed.append((i, khash, skey, src, at))
         try:
-            return self._write_and_publish(placed)
+            stored, published = self._write_and_publish(placed)
+            if stored and self.on_stored is not None:
+                skeys = {i: skey for i, _, skey, _, _ in placed}
+                self.on_stored(
+                    [skeys[i] for i, _ in stored], [e.alloc for _, e in stored]
+                )
+            return stored, ok and published
         finally:
             self._release(placed)
-            self._maybe_evict()  # also over segments this batch held
 
     def _release(self, placed: list[tuple[int, bytes, str, memoryview, Entry]]) -> None:
         """End a store's hold on its segments and keys."""
@@ -317,17 +333,17 @@ class OwnerPool:
         with self._lock:  # their segments may drop from now on
             for _, khash, _, _, _ in placed:
                 self._placing.discard(khash)
+            open_segs = {c[0] for c in self._open if c is not None}
             for *_, at in placed:
                 seg = at.seg
                 self._writing[seg] -= 1
                 if self._writing[seg]:
                     continue
                 del self._writing[seg]
-                if seg in self._sealed and not self._segs.get(seg):
-                    # Sealed with nothing published (a full filesystem):
-                    # remove it now, or every failed store would keep one
-                    # and push published segments out.
-                    self._sealed.discard(seg)
+                if seg not in open_segs and not self._segs.get(seg):
+                    # Left behind with nothing published (failed writes, a
+                    # full filesystem): remove it now, or it would count
+                    # against the capacity and push published segments out.
                     self._segs.pop(seg, None)
                     self._seg_size.pop(seg, None)
                     empty.append(seg)
@@ -367,36 +383,21 @@ class OwnerPool:
         stored = [(i, e) for i, _, _, e in written] if batch.ok else []
         return stored, ok and (batch.ok or not written)
 
-    def lookup(self, khash: bytes, pin: bool = False) -> Optional[Entry]:
-        """The entry of an own key; ``pin`` copies it forward if its segment drops."""
+    def lookup(self, khash: bytes) -> Optional[Entry]:
+        """The entry of an own key, or None."""
         with self._lock:
             got = self._index.get(khash)
-            if got is not None and pin:
-                self._pins[khash] = self._pins.get(khash, 0) + 1
             return got[0] if got else None
-
-    def unpin(self, khash: bytes) -> None:
-        """Release one ``lookup(pin=True)``."""
-        with self._lock:
-            n = self._pins.get(khash, 0) - 1
-            if n > 0:
-                self._pins[khash] = n
-            else:
-                self._pins.pop(khash, None)
 
     def read(
         self, khash: bytes, e: Entry, dst: memoryview, fmt_fp: int
     ) -> Optional[str]:
-        """Read an own object (see ``read_object``); a hit is kept on a drop."""
+        """Read an own object (see ``read_object``)."""
         try:
             fd = self._seg_fd(e.seg)
         except (OSError, KeyError):
             return "errno"  # its segment dropped meanwhile
-        reason = read_object(fd, khash, e, dst, fmt_fp)
-        if reason is None:
-            with self._lock:
-                self._hot.add(khash)
-        return reason
+        return read_object(fd, khash, e, dst, fmt_fp)
 
     def discard(self, khash: bytes, e: Entry) -> Optional[str]:
         """Delete entry ``e`` of ``khash`` if it is still current (self-heal).
@@ -409,12 +410,14 @@ class OwnerPool:
             if got is None or got[0] != e:
                 return None
             del self._index[khash]
-            self._hot.discard(khash)
         self._commit(_Batch([fmt.encode_del(khash, e)]))
         return got[1]
 
     def delete(self, khashes: list[bytes]) -> list[tuple[bytes, Entry, str]]:
         """Forget keys; their space comes back when their segment drops.
+
+        A DEL that cannot be written is only logged: after a restart the key
+        is back, with its own valid bytes.
 
         Returns:
             ``(key_hash, entry, storage_key)`` of each key that was indexed.
@@ -425,7 +428,6 @@ class OwnerPool:
                 got = self._index.pop(k, None)
                 if got is not None:
                     gone.append((k, got[0], got[1]))
-                    self._hot.discard(k)
         if gone:
             self._commit(_Batch([fmt.encode_del(k, e) for k, e, _ in gone]))
         return gone
@@ -465,20 +467,16 @@ class OwnerPool:
             }
         for fd in fds:
             os.close(fd)
-        # A commit stuck in the filesystem holds _log_lock: then leave the log
-        # and super fds open (closing them under it could hand the numbers to
-        # other files); when it returns it can only reach this start's own log.
+        # A commit stuck in the filesystem holds _log_lock: then that commit
+        # closes the log and super fds and releases the pool when it returns
+        # (closing them under it could hand the numbers to other files).
         if self._log_lock.acquire(timeout=CLOSE_LOG_WAIT_S):
             try:
-                os.close(self._log_fd)
-                self._log_fd = -1
-                os.close(self._super_fd)
+                self._release_ownership()
             finally:
                 self._log_lock.release()
         else:
-            logger.warning("posix_dfs: a log write is stuck; its fds stay open")
-        with _owned_lock:
-            _owned.discard(self._real_dir)
+            logger.warning("posix_dfs: a log write is stuck; the pool stays owned")
 
     # ------------------------------------------------------------------
     # Start and replay
@@ -517,7 +515,8 @@ class OwnerPool:
             seq=prev.seq if prev else 0,
             epoch=max([prev.epoch if prev else 0] + epochs) + 1,
             nonce=secrets.randbits(63),
-            log_name="",
+            # The replayed log: the first rotation keeps it as the previous one.
+            log_name=prev.log_name if prev else "",
         )
         if prev is not None and prev.log_name:
             self._replay(prev)
@@ -525,11 +524,12 @@ class OwnerPool:
             for n in names:
                 if fmt.SEG_NAME.fullmatch(n):
                     _unlink(os.path.join(self.dir, n))
-        self._log_fd, self._log_n = -1, -1
+        self._log_n = -1
         with self._log_lock:
             self._rotate()
+        keep = {self._sb.log_name, self._prev_log}
         for n in os.listdir(self.dir):
-            if fmt.LOG_NAME.fullmatch(n) and n != self._sb.log_name:
+            if fmt.LOG_NAME.fullmatch(n) and n not in keep:
                 _unlink(os.path.join(self.dir, n))  # its readers see no more appends
         logger.info(
             "posix_dfs: pool %s epoch %d: %d objects in %d segments",
@@ -578,19 +578,25 @@ class OwnerPool:
     # Placement and segment files
     # ------------------------------------------------------------------
 
-    def _place(self, length: int, fp: int) -> Entry:
-        """Next offset in the next open segment; caller holds ``_lock``."""
+    def _place(self, length: int, fp: int) -> Optional[Entry]:
+        """Next offset in the next open segment; caller holds ``_lock``.
+
+        Returns None if that needs a new segment beyond ``capacity_bytes``.
+        """
         size = BLOCK + fmt.round_up(length, BLOCK)
         slot = self._rr % len(self._open)
-        self._rr += 1
         cur = self._open[slot]
         if cur is None or cur[1] + size > self._seg_size[cur[0]]:
+            want = min(max(self.segment_bytes, 4 * size), self.max_segment_bytes)
+            want = fmt.round_up(max(want, size), BLOCK)
+            if sum(self._seg_size.values()) + want > self.capacity_bytes:
+                return None
             self._seg_n += 1
             seg = (self._sb.epoch, self._sb.nonce, self._seg_n)
-            want = min(max(self.segment_bytes, 4 * size), self.max_segment_bytes)
-            self._seg_size[seg] = fmt.round_up(max(want, size), BLOCK)
+            self._seg_size[seg] = want
             self._segs[seg] = []
             cur = self._open[slot] = [seg, 0]
+        self._rr += 1
         e = Entry(cur[0], cur[1], length, fp, 0)
         cur[1] += size
         self._writing[cur[0]] = self._writing.get(cur[0], 0) + 1
@@ -603,7 +609,6 @@ class OwnerPool:
                     self._open[i] = None
                     # It counts only what was placed in it from now on.
                     self._seg_size[seg] = max(cur[1], BLOCK)
-                    self._sealed.add(seg)
                     self.counts["sealed"] += 1
 
     def _seg_fd(self, seg: SegId) -> int:
@@ -675,6 +680,8 @@ class OwnerPool:
                         logger.exception("posix_dfs: log compaction failed")
             for b in group:
                 b.ok, b.done = ok, True
+            if self._closed:  # close() may have timed out waiting for this
+                self._release_ownership()
 
     def _try_rotate(self) -> bool:
         """Start a new log (caller holds ``_log_lock``); False if that failed.
@@ -756,8 +763,12 @@ class OwnerPool:
         self._log_fd, self._log_next, self._log_cap = fd, len(data) // BLOCK, cap
         if old >= 0:
             os.close(old)
-            _unlink(os.path.join(self.dir, old_name))
-        for n in self._unsettled:  # super now names a newer log than all of them
+        # The other super copy names old_name: a restart that cannot read the
+        # new copy replays it, so only the log before it goes.
+        if self._prev_log:
+            _unlink(os.path.join(self.dir, self._prev_log))
+        self._prev_log = old_name
+        for n in self._unsettled:  # no super copy names them any more
             _unlink(os.path.join(self.dir, n))
         self._unsettled = []
 
@@ -765,15 +776,18 @@ class OwnerPool:
     # Eviction
     # ------------------------------------------------------------------
 
-    def _maybe_evict(self) -> None:
-        if not self._evict_lock.acquire(blocking=False):
-            return  # another thread is evicting
-        try:
+    def _evict(self, need: int) -> None:
+        """Drop the oldest segments until ``need`` more bytes fit the watermark.
+
+        Segments still open or being written are never dropped.
+        """
+        with self._evict_lock:
             while True:
                 with self._lock:
                     if self._closed:
                         return  # a store that outlived close(): leave the files
-                    if sum(self._seg_size.values()) <= WATERMARK * self.capacity_bytes:
+                    used = sum(self._seg_size.values())
+                    if used + need <= WATERMARK * self.capacity_bytes:
                         return
                     busy = {c[0] for c in self._open if c is not None} | set(
                         self._writing
@@ -781,56 +795,37 @@ class OwnerPool:
                     victim = next((s for s in self._segs if s not in busy), None)
                     if victim is None:
                         return
-                    keys = [
-                        k
-                        for k in self._segs[victim]
-                        if k in self._index and self._index[k][0].seg == victim
-                    ]
-                    again = [k for k in keys if k in self._hot or k in self._pins]
-                self._drop(victim, keys, again)
-        finally:
-            self._evict_lock.release()
+                self._drop(victim)
 
-    def _drop(self, victim: SegId, keys: list[bytes], again: list[bytes]) -> None:
-        """Copy hit objects forward (validated first), publish the drop, unlink."""
-        copied = set()
-        for k in again:
-            with self._lock:
-                got = self._index.get(k)
-            if got is None:
-                continue
-            e, skey = got
-            buf = fmt.aligned_buffer(fmt.round_up(e.length, BLOCK))
-            dst = memoryview(buf)[: e.length]
-            try:
-                fd = self._seg_fd(victim)
-            except OSError:  # the file is gone (a second owner, cleanup): drop on
-                break
-            if read_object(fd, k, e, dst, e.fmt_fp) is not None:
-                continue  # never copy a bad object under a fresh header
-            with self._lock:
-                if self._index.get(k) != got:
-                    continue  # deleted or replaced meanwhile
-                del self._index[k]  # store() skips indexed keys
-            stored, _ = self.store([(k, skey, dst, e.fmt_fp)])
-            if stored:
-                copied.add(k)
-            else:
-                with self._lock:
-                    self._index.setdefault(k, (e, skey))
+    def _release_ownership(self) -> None:
+        """Close the log and super fds once, then let this process reopen the pool.
+
+        Caller holds ``_log_lock`` (or is the constructor).
+        """
+        if self._released:
+            return
+        self._released = True
+        if self._log_fd >= 0:
+            os.close(self._log_fd)
+            self._log_fd = -1
+        if self._super_fd >= 0:
+            os.close(self._super_fd)
+            self._super_fd = -1
+        with _owned_lock:
+            _owned.discard(self._real_dir)
+
+    def _drop(self, victim: SegId) -> None:
+        """Forget the segment's objects, publish the drop, unlink the file."""
         gone = []
         with self._lock:
-            for k in keys:
+            for k in self._segs.pop(victim, []):
                 got = self._index.get(k)
-                if k not in copied and got is not None and got[0].seg == victim:
+                if got is not None and got[0].seg == victim:
                     del self._index[k]
                     gone.append((got[1], got[0].alloc))
-                self._hot.discard(k)
-            self._segs.pop(victim, None)
             self._seg_size.pop(victim, None)
             fd = self._seg_fds.pop(victim, None)
             self.counts["dropped_segments"] += 1
-            self.counts["copied_forward"] += len(copied)
         self._commit(_Batch([fmt.encode_drop(victim)]))
         fault("drop.after_record")
         if fd is not None:

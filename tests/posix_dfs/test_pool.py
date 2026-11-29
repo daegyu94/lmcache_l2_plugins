@@ -372,53 +372,29 @@ def test_failed_write_seals_its_segment(root, monkeypatch):
     pool.close()
 
 
-def test_oldest_segment_drops_and_hit_objects_are_copied_forward(root):
+def test_the_oldest_segment_drops_first_whatever_was_read(root):
+    """Eviction is FIFO by segment and runs when a store needs room: reads
+    keep nothing, and the store that opened the third segment drops none."""
     pool = make_pool(root)
     dropped = []
     pool.on_dropped = lambda ks, ns: dropped.extend(zip(ks, ns, strict=True))
     first = [item(i, QUARTER) for i in range(4)]
     assert pool.store(first)[1]
     seg1 = pool.lookup(first[0][0]).seg
-    assert read_back(pool, first[1])[0] is None  # a hit: kept when seg1 drops
-    _fill(pool, 4, 4)  # the second segment
+    for _ in range(3):
+        assert read_back(pool, first[1]) == (None, bytes(first[1][2]))
+    _fill(pool, 4, 5)  # the second segment, then a third: 6 MiB of segments
     assert pool.status()["dropped_segments"] == 0
-    _fill(pool, 8, 1)  # a third: 6 MiB > 90 % of capacity
+    _fill(pool, 9, 1)  # needs room first: the oldest segment goes
     st = pool.status()
-    assert (st["dropped_segments"], st["copied_forward"], st["segments"]) == (1, 1, 2)
+    assert (st["dropped_segments"], st["segments"]) == (1, 2)
     assert st["used_bytes"] <= 0.9 * pool.capacity_bytes
-    assert sorted(key_index(s) for s, _ in dropped) == [0, 2, 3]
+    assert sorted(key_index(s) for s, _ in dropped) == [0, 1, 2, 3]
     assert {n for _, n in dropped} == {QUARTER + BLOCK}
     assert fmt.seg_name(seg1) not in pool_files(root)
-    moved = pool.lookup(first[1][0])
-    assert moved.seg != seg1 and read_back(pool, first[1]) == (None, bytes(first[1][2]))
-    for i in (0, 2, 3):
-        assert pool.lookup(first[i][0]) is None
     pool.close()
-    pool = make_pool(root)  # the DROP and the copy are replayed
-    assert pool.lookup(first[1][0]) == moved
-    assert {key_index(s) for _, s, _ in pool.live()} == {1, *range(4, 9)}
-    pool.close()
-
-
-def test_pinned_object_is_copied_forward_until_unpinned(root):
-    pool = make_pool(root)
-    first = [item(i, QUARTER) for i in range(4)]
-    pool.store(first)
-    assert pool.lookup(first[2][0], pin=True) is not None
-    seg1 = pool.lookup(first[0][0]).seg
-    _fill(pool, 4, 5)  # seg1 drops
-    assert pool.lookup(first[0][0]) is None
-    moved = pool.lookup(first[2][0])
-    assert moved.seg != seg1
-    dst = payload(QUARTER, 0)
-    fd = os.open(seg_path(pool, moved), os.O_RDONLY)
-    assert pool_mod.read_object(fd, first[2][0], moved, dst, 7) is None  # not a hit
-    os.close(fd)
-    assert bytes(dst) == bytes(first[2][2])
-    pool.unpin(first[2][0])
-    pool.unpin(first[2][0])  # an extra unpin is harmless
-    _fill(pool, 9, 8)  # the segment it was copied to drops as well
-    assert pool.lookup(first[2][0]) is None
+    pool = make_pool(root)  # the DROP is replayed
+    assert {key_index(s) for _, s, _ in pool.live()} == set(range(4, 10))
     pool.close()
 
 
@@ -430,7 +406,7 @@ def test_deleted_space_returns_only_when_its_segment_drops(root):
     used = pool.status()["used_bytes"]
     pool.delete([item(0, 1)[0]])
     assert pool.status()["used_bytes"] == used
-    _fill(pool, 4, 5)
+    _fill(pool, 4, 6)
     assert sorted(key_index(s) for s in dropped) == [1, 2, 3]  # 0 was deleted
     assert pool.status()["used_bytes"] < 3 * SEG
     pool.close()
@@ -586,6 +562,7 @@ def test_start_writes_a_compacted_log_and_removes_what_it_does_not_name(root):
     pool.close()
     pdir = os.path.join(root, "pools", "a")
     sb = read_super_of(root)
+    replayed = sb.log_name
     stray_nonce = secrets.randbits(63)
     orphan_seg = fmt.seg_name((sb.epoch, stray_nonce, 1))
     with open(os.path.join(pdir, orphan_seg), "wb") as f:
@@ -601,7 +578,8 @@ def test_start_writes_a_compacted_log_and_removes_what_it_does_not_name(root):
         f.write(b"\xff" * BLOCK)
     pool = make_pool(root)
     sb = read_super_of(root)
-    assert pool_files(root) == sorted([named, sb.log_name])
+    # The replayed log stays one rotation: the other super copy names it.
+    assert pool_files(root) == sorted([named, replayed, sb.log_name])
     assert pool.lookup(other[0]) is None
     assert read_back(pool, keep) == (None, bytes(keep[2]))
     fd = os.open(os.path.join(pdir, sb.log_name), os.O_RDONLY)
@@ -887,8 +865,9 @@ def test_rotations_keep_every_published_key_under_concurrent_stores(root, monkey
 
 
 def test_size_rotation_replaces_the_log_and_names_increase(root, monkeypatch):
-    """The log rotates once it holds 4x its live records; the old log is
-    unlinked at once, and log names never go back."""
+    """The log rotates once it holds 4x its live records; the previous log
+    stays (the other super copy names it), the one before goes, and log
+    names never go back."""
     monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 4)
     pool = make_pool(root)
     names = [read_super_of(root).log_name]
@@ -898,7 +877,7 @@ def test_size_rotation_replaces_the_log_and_names_increase(root, monkeypatch):
         name = read_super_of(root).log_name
         if name != names[-1]:
             names.append(name)
-        assert pool_files(root, kind="log.") == [name]
+        assert pool_files(root, kind="log.") == sorted(set(names[-2:]))
     assert len(names) >= 3
     nums = [int(fmt.LOG_NAME.fullmatch(n)[3]) for n in names]
     assert nums == sorted(set(nums))
@@ -1025,7 +1004,7 @@ def test_stores_fail_until_a_rotation_works(root, monkeypatch, where):
     pool.close()
     pool = make_pool(root)
     assert {key_index(s) for _, s, _ in pool.live()} == live
-    assert pool_files(root, kind="log.") == [read_super_of(root).log_name]
+    _at_most_two_logs(root)
     pool.close()
 
 
@@ -1087,7 +1066,7 @@ def test_a_super_write_that_landed_but_failed_loses_no_acknowledged_put(
     pool.close()
     pool = make_pool(root)
     assert {key_index(s) for _, s, _ in pool.live()} == acked
-    assert pool_files(root, kind="log.") == [read_super_of(root).log_name]
+    _at_most_two_logs(root)
     pool.close()
 
 
@@ -1153,8 +1132,8 @@ def test_an_unlink_error_on_a_dropped_segment_does_not_fail_the_store(
         return real(path)
 
     monkeypatch.setattr(os, "unlink", busy)
-    _fill(pool, 0, 8)
-    assert pool.store([item(8, QUARTER)])[1]  # drops the first segment
+    _fill(pool, 0, 9)
+    assert pool.store([item(9, QUARTER)])[1]  # drops the first segment
     assert sorted(key_index(s) for s in dropped) == [0, 1, 2, 3]
     pool.close()
 
@@ -1270,44 +1249,6 @@ def test_a_malformed_log_refuses_to_start(root):
         make_pool(root)
 
 
-def test_a_missing_segment_during_copy_forward_does_not_wedge_eviction(root):
-    """A pinned object whose segment file is gone (a second owner, manual
-    cleanup) cannot be copied; the segment drops anyway and eviction goes on."""
-    pool = make_pool(root)
-    _fill(pool, 0, 4)
-    pool.close()
-    pool = make_pool(root)  # no segment fd is open yet
-    victim = pool.lookup(item(0, 1)[0], pin=True)
-    os.unlink(seg_path(pool, victim))
-    _fill(pool, 10, 20)
-    st = pool.status()
-    assert st["dropped_segments"] >= 3 and st["copied_forward"] == 0
-    assert st["used_bytes"] <= pool.capacity_bytes
-    assert pool.lookup(item(0, 1)[0]) is None
-    pool.close()
-
-
-@pytest.mark.parametrize("how", ["delete", "discard"])
-def test_a_forgotten_hit_is_not_copied_forward_after_a_new_store(root, how):
-    """A hit is forgotten on delete and discard: the key stored again later
-    is not kept when its new segment drops."""
-    pool = make_pool(root)
-    x = item(0, QUARTER)
-    pool.store([x])
-    assert read_back(pool, x)[0] is None  # a hit
-    if how == "delete":
-        pool.delete([x[0]])
-    else:
-        assert pool.discard(x[0], pool.lookup(x[0])) == x[1]
-    pool.store([x])
-    e = pool.lookup(x[0])
-    assert pool.read(x[0], e, payload(QUARTER, 0), 99) == "fmt"  # not a hit
-    _fill(pool, 1, 12)
-    assert pool.status()["dropped_segments"] >= 2
-    assert pool.lookup(x[0]) is None and pool.status()["copied_forward"] == 0
-    pool.close()
-
-
 def test_a_segment_with_a_store_in_flight_is_never_dropped(root, monkeypatch):
     """A store placed in a segment that then stops being open (full, or sealed
     after a failed write) must publish into it, not into a dropped file."""
@@ -1335,6 +1276,12 @@ def test_a_segment_with_a_store_in_flight_is_never_dropped(root, monkeypatch):
     assert ok and stored
     assert read_back(pool, item(0, big)) == (None, bytes(item(0, big)[2]))
     pool.close()
+
+
+def _at_most_two_logs(root):
+    """The super's log and at most the previous one (the other copy's)."""
+    logs = pool_files(root, kind="log.")
+    assert read_super_of(root).log_name in logs and len(logs) <= 2, logs
 
 
 def _fail_segment_writes(monkeypatch, err=errno.ENOSPC):
@@ -1383,14 +1330,27 @@ def test_a_long_enospc_keeps_every_published_object(root, monkeypatch):
     pool.close()
 
 
+def _fds_in(path):
+    """This process's fds on files under ``path``."""
+    out = []
+    for fd in os.listdir("/proc/self/fd"):
+        try:
+            if os.readlink("/proc/self/fd/" + fd).startswith(path + "/"):
+                out.append(fd)
+        except OSError:
+            pass
+    return out
+
+
 def test_close_does_not_wait_for_a_hung_log_write(root, monkeypatch):
     """A commit stuck in the log write holds the log lock; close() gives up
-    after CLOSE_LOG_WAIT_S and leaves the log and super fds open, so the
-    late write lands in this pool's own (by then unlinked) log and never in
-    a file of the next owner."""
+    after CLOSE_LOG_WAIT_S. The pool stays owned (its log and super fds open,
+    so their numbers go to no other file) until the stuck commit returns and
+    releases it; then a new owner opens and finds every acknowledged key."""
     monkeypatch.setattr(pool_mod, "CLOSE_LOG_WAIT_S", 0.2)
     pool = make_pool(root)
-    x, y, z = item(1, 9000), item(2, 9000), item(3, 9000)
+    pdir = os.path.realpath(pool.dir)
+    x, z = item(1, 9000), item(3, 9000)
     pool.store([x])
     entered, release = threading.Event(), threading.Event()
     real = fmt.pwrite_full
@@ -1409,16 +1369,16 @@ def test_close_does_not_wait_for_a_hung_log_write(root, monkeypatch):
     t0 = time.monotonic()
     pool.close()
     assert time.monotonic() - t0 < 5
-    nxt = make_pool(root)
-    assert nxt.store([y])[1]
+    with pytest.raises(PoolBusyError):
+        make_pool(root)
+    assert _fds_in(pdir)  # the log and super stay open
     release.set()
     t.join(10)
-    assert not t.is_alive()
-    assert nxt.store([item(4, 9000)])[1]
-    nxt.close()
+    assert not t.is_alive() and _fds_in(pdir) == []
     pool = make_pool(root)
-    for it in (x, y, item(4, 9000)):
-        assert read_back(pool, it) == (None, bytes(it[2]))
+    assert read_back(pool, x) == (None, bytes(x[2]))
+    if result[0][1]:  # acknowledged: it must be there
+        assert read_back(pool, z) == (None, bytes(z[2]))
     pool.close()
 
 
@@ -1448,34 +1408,13 @@ def test_a_store_that_outlives_close_drops_nothing(root, monkeypatch):
     pool.close()
 
 
-def test_a_key_deleted_during_its_copy_forward_stays_deleted(root, monkeypatch):
-    pool = make_pool(root)
-    _fill(pool, 0, 4)
-    k = item(1, QUARTER)
-    assert read_back(pool, k)[0] is None  # a hit: copied forward on the drop
-    real, deleted = pool_mod.read_object, []
-
-    def delete_first(fd, khash, *args):
-        if khash == k[0] and not deleted:  # the copy-forward's validation read
-            deleted.append(pool.delete([khash]))
-        return real(fd, khash, *args)
-
-    monkeypatch.setattr(pool_mod, "read_object", delete_first)
-    _fill(pool, 4, 5)  # drops the first segment
-    assert deleted and pool.status()["dropped_segments"] == 1
-    assert pool.status()["copied_forward"] == 0 and pool.lookup(k[0]) is None
-    pool.close()
-    pool = make_pool(root)
-    assert pool.lookup(k[0]) is None
-    pool.close()
-
-
 def test_a_superseded_owner_never_overwrites_the_new_super(root, monkeypatch):
     """Two owners of one pool (a lock that does not reach): the earlier one,
     when it next starts a log, finds the later start's epoch in super, leaves
     it alone (its new log is removed) and stores nothing from then on."""
     monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # 4-block logs
     a = make_pool(root)
+    a_log = read_super_of(root).log_name  # b replays it and keeps it
     with monkeypatch.context() as m:  # as on two clients: no in-process guard
         m.setattr(pool_mod, "_owned", set())
         b = make_pool(root)
@@ -1485,7 +1424,7 @@ def test_a_superseded_owner_never_overwrites_the_new_super(root, monkeypatch):
     assert not all(results) and not results[-1]  # once it tried to rotate
     assert a.store([item(50, 100)]) == ([], False)
     assert read_super_of(root) == sb
-    assert pool_files(root, kind="log.") == [sb.log_name]
+    assert pool_files(root, kind="log.") == sorted([a_log, sb.log_name])
     y = item(99, 9000)
     assert b.store([y])[1]
     a.close()
@@ -1533,11 +1472,11 @@ def test_a_second_owner_in_this_process_is_busy_until_close(root):
     make_pool(root).close()  # ... and close() released it
 
 
-def test_concurrent_stores_of_one_key_publish_it_once(root, monkeypatch):
-    """A key between placement and publish is skipped by a concurrent store
-    of it: one PUT, listed once."""
-    pool = make_pool(root)
-    x = item(1, 9000)
+def _store_blocked(pool, monkeypatch, items):
+    """Start ``pool.store(items)`` in a thread held at ``store.after_data``.
+
+    Returns ``(release, thread, result)``; ``result`` gets the store's return.
+    """
     entered, release = threading.Event(), threading.Event()
 
     def hang(point):
@@ -1547,14 +1486,26 @@ def test_concurrent_stores_of_one_key_publish_it_once(root, monkeypatch):
 
     monkeypatch.setattr(pool_mod, "fault_hook", hang)
     result = []
-    t = threading.Thread(target=lambda: result.append(pool.store([x])), name="s")
+    t = threading.Thread(target=lambda: result.append(pool.store(items)), name="s")
     t.start()
     assert entered.wait(10)
-    assert pool.store([x, item(2, 100)]) == ([(1, pool.lookup(item(2, 1)[0]))], True)
+    return release, t, result
+
+
+def test_concurrent_stores_of_one_key_publish_it_once(root, monkeypatch):
+    """A key between placement and publish is left out of a concurrent store
+    of it, which returns ok=False (it did not publish it): one PUT, listed
+    once."""
+    pool = make_pool(root)
+    x, other = item(1, 9000), item(2, 100)
+    release, t, result = _store_blocked(pool, monkeypatch, [x])
+    stored, ok = pool.store([x, other])
+    assert stored == [(1, pool.lookup(other[0]))] and not ok
     release.set()
     t.join(10)
     assert result[0][1] and len(result[0][0]) == 1
     assert [k for k, _, _ in pool.live()].count(x[0]) == 1
+    assert pool.store([x]) == ([], True)  # indexed now: counts as stored
     pool.close()
     pool = make_pool(root)
     assert [k for k, _, _ in pool.live()].count(x[0]) == 1
@@ -1562,16 +1513,88 @@ def test_concurrent_stores_of_one_key_publish_it_once(root, monkeypatch):
     pool.close()
 
 
-def test_a_batch_larger_than_the_free_space_ends_under_the_watermark(root):
-    """Eviction runs once the batch released its segments, so even one
-    store() spanning several segments returns with the pool under 90 %."""
+def test_a_key_whose_first_store_fails_is_acknowledged_by_nobody(root, monkeypatch):
+    pool = make_pool(root)
+    x = item(1, 9000)
+    real = fmt.pwrite_full
+
+    def fail_seg(fd, bufs, off, n):
+        if threading.current_thread().name == "s" and "/seg." in os.readlink(
+            "/proc/self/fd/%d" % fd
+        ):
+            raise OSError(errno.ENOSPC, "full")
+        return real(fd, bufs, off, n)
+
+    monkeypatch.setattr(fmt, "pwrite_full", fail_seg)
+    entered, release = threading.Event(), threading.Event()
+    real_write = pool_mod.write_object
+
+    def slow_write(*args):  # hold the first store between placement and write
+        if threading.current_thread().name == "s":
+            entered.set()
+            release.wait(30)
+        return real_write(*args)
+
+    monkeypatch.setattr(pool_mod, "write_object", slow_write)
+    result = []
+    t = threading.Thread(target=lambda: result.append(pool.store([x])), name="s")
+    t.start()
+    assert entered.wait(10)
+    assert pool.store([x]) == ([], False)
+    release.set()
+    t.join(10)
+    assert result == [([], False)] and pool.lookup(x[0]) is None
+    assert pool.store([x])[1] and read_back(pool, x) == (None, bytes(x[2]))
+    pool.close()
+
+
+def test_a_batch_larger_than_the_free_space_stores_a_prefix(root):
+    """No new segment takes the pool above capacity_bytes: a batch larger
+    than the free space publishes what fits and returns ok=False; the next
+    store makes room by dropping the oldest segments and succeeds."""
     pool = make_pool(root)
     batch = [item(i, QUARTER) for i in range(20)]  # 10 MiB into a 6 MiB pool
     stored, ok = pool.store(batch)
-    assert ok and len(stored) == 20
+    assert not ok and [i for i, _ in stored] == list(range(12))
+    assert pool.status()["used_bytes"] == pool.capacity_bytes
+    assert pool.lookup(batch[12][0]) is None
+    assert pool.store([item(50, QUARTER)])[1]
     st = pool.status()
-    assert st["used_bytes"] <= 0.9 * pool.capacity_bytes
-    assert st["dropped_segments"] > 0
+    assert st["dropped_segments"] == 1 and st["used_bytes"] <= pool.capacity_bytes
+    pool.close()
+
+
+def test_used_bytes_never_exceed_the_capacity(root, monkeypatch):
+    """Sampled at every store's data point and by a watcher thread, with
+    batches and concurrent stores over a small pool."""
+    pool = make_pool(root, capacity_bytes=5 * SEG, streams=3)
+    peak = [0]
+
+    def sample(point=None):
+        peak[0] = max(peak[0], pool.status()["used_bytes"])
+
+    monkeypatch.setattr(pool_mod, "fault_hook", sample)
+    stop = threading.Event()
+
+    def watch():
+        while not stop.is_set():
+            sample()
+
+    def writer(base):
+        for j in range(15):
+            pool.store([item(base + 10 * j + k, QUARTER + k) for k in range(1 + j % 5)])
+
+    ts = [threading.Thread(target=watch)] + [
+        threading.Thread(target=writer, args=(b,)) for b in (0, 10_000, 20_000)
+    ]
+    for t in ts:
+        t.start()
+    for t in ts[1:]:
+        t.join(60)
+    stop.set()
+    ts[0].join(10)
+    assert 0 < peak[0] <= pool.capacity_bytes
+    assert pool.status()["dropped_segments"] > 0
     pool.close()
 
 
@@ -1620,4 +1643,100 @@ def test_a_segment_dropped_while_its_file_opens_is_not_cached(root, monkeypatch)
         for fd in os.listdir("/proc/self/fd")
         if os.path.islink("/proc/self/fd/" + fd)
     )
+    pool.close()
+
+
+def test_a_transient_super_open_error_does_not_leave_the_pool_owned(root, monkeypatch):
+    real, failed = fmt.open_file, []
+
+    def fail_once(path, flags):
+        if path.endswith("/super") and not failed:
+            failed.append(path)
+            raise OSError(errno.EIO, "transient")
+        return real(path, flags)
+
+    monkeypatch.setattr(fmt, "open_file", fail_once)
+    with pytest.raises(OSError):
+        make_pool(root)
+    make_pool(root).close()  # not PoolBusyError
+
+
+def test_a_drop_is_never_reported_before_its_stores(root):
+    """on_stored runs before the batch's segments can drop, so with
+    concurrent stores in a tiny pool, every key on_dropped reports was
+    reported by on_stored first."""
+    pool = make_pool(root)
+    lock, stored, early = threading.Lock(), set(), []
+
+    def on_stored(skeys, sizes):
+        with lock:
+            stored.update(skeys)
+
+    def on_dropped(skeys, sizes):
+        with lock:
+            early.extend(k for k in skeys if k not in stored)
+
+    pool.on_stored, pool.on_dropped = on_stored, on_dropped
+
+    def writer(base):
+        for j in range(40):
+            pool.store([item(base + j, SEG // 8)])
+
+    ts = [threading.Thread(target=writer, args=(b,)) for b in (0, 1000, 2000)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(60)
+    assert pool.status()["dropped_segments"] > 3
+    assert early == []
+    pool.close()
+
+
+def test_a_batch_whose_every_write_fails_leaves_no_segment_behind(root, monkeypatch):
+    """Segments a failed batch placed into and left (all its writes failed,
+    nothing published) are removed: used bytes and files are as before."""
+    pool = make_pool(root)
+    _fill(pool, 0, 4)  # one full segment
+    used, files = pool.status()["used_bytes"], pool_files(root, kind="seg.")
+    _fail_segment_writes(monkeypatch)
+    batch = [item(100 + i, QUARTER) for i in range(8)]  # would span 2 segments
+    assert pool.store(batch) == ([], False)
+    monkeypatch.undo()
+    assert pool.status()["used_bytes"] == used
+    assert pool_files(root, kind="seg.") == files
+    assert pool.store(batch)[1]
+    pool.close()
+
+
+def test_a_restart_that_cannot_read_the_newest_super_replays_the_previous_log(
+    root, monkeypatch
+):
+    """Each rotation keeps the log the other super copy names; with the
+    newest copy torn, a restart replays that one and finds its keys."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)
+    pool = make_pool(root)
+    keys = [item(i, 9000) for i in range(3)]
+    pool.store(keys)
+    for n in range(2):
+        name = read_super_of(root).log_name
+        for i in range(50):  # until the log rotates
+            pool.store([item(1000 * (n + 1) + i, 100)])
+            pool.delete([item(1000 * (n + 1) + i, 1)[0]])
+            if read_super_of(root).log_name != name:
+                break
+    sb = read_super_of(root)
+    pool.close()
+    monkeypatch.undo()
+    with open(os.path.join(root, "pools", "a", "super"), "r+b") as f:
+        f.seek((sb.seq % 2) * BLOCK + 100)
+        f.write(b"\xff" * 16)
+    older = read_super_of(root)
+    assert older.seq < sb.seq and older.log_name in pool_files(root, kind="log.")
+    pool = make_pool(root)
+    live = {key_index(s) for _, s, _ in pool.live()}
+    # Records only the newest log holds are lost: a churn key whose DEL went
+    # there may come back (with its own valid bytes).
+    assert {0, 1, 2} <= live and all(i < 3 or i >= 1000 for i in live)
+    for it in keys:
+        assert read_back(pool, it) == (None, bytes(it[2]))
     pool.close()

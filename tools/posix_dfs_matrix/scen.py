@@ -552,9 +552,9 @@ def scen_3() -> dict:
 
 # ---------------------------------------------------------------- 5
 def scen_5() -> dict:
-    """Capacity: each pool stores 3x its capacity while re-reading 8 hot
-    objects now and then; usage stays under the capacity, the oldest segments
-    go, and the hot objects are copied forward instead of dropped."""
+    """Capacity: each pool stores 3x its capacity one object at a time, then
+    half its capacity in one batch; usage never exceeds the capacity, the
+    oldest segments go, and the newest objects read back."""
     r = Run("s5_capacity")
     ags = {i: r.agent(i) for i in (1, 2, 3, 4)}
     cap = 64
@@ -562,38 +562,46 @@ def scen_5() -> dict:
         a.call(
             "open", root=root(i, r.ns), pool_id="n%d" % i, **pool_args(capacity_mb=cap)
         )
-    hot = {i: ["n%d:c:%d" % (i, k) for k in range(8)] for i in ags}
     res = {}
     for i, a in ags.items():
-        a.call("store", names=hot[i], sizes=[1 << 20] * 8)
-        stored = 0
-        for chunk in range(3 * cap // 8):
-            a.call("read", names=hot[i], sizes=[1 << 20] * 8)
-            names = ["n%d:f:%d" % (i, 8 * chunk + k) for k in range(8)]
-            stored += a.call("store", names=names, sizes=[1 << 20] * 8)["stored"]
+        names = ["n%d:f:%d" % (i, k) for k in range(3 * cap)]
+        stored = a.call("store", names=names, sizes=[1 << 20] * len(names))["stored"]
+        used_single = a.call("status")["used_bytes"]
+        big = ["n%d:b:%d" % (i, k) for k in range(cap // 2)]
+        got = a.call("store", names=big, sizes=[1 << 20] * len(big), batch=len(big))
         st = a.call("status")
         res[i] = {
             "stored": stored,
+            "big_batch_stored": got["stored"],
+            "used_after_single": used_single,
             "used_bytes": st["used_bytes"],
             "dropped_segments": st["dropped_segments"],
-            "copied_forward": st["copied_forward"],
-            "hot_reads": a.call("read", names=hot[i], sizes=[1 << 20] * 8)["counts"],
+            "newest_reads": a.call("read", names=big[-8:], sizes=[1 << 20] * 8)[
+                "counts"
+            ],
         }
     time.sleep(1)
     peers = {
-        i: ags[1 if i != 1 else 2].call("read", names=hot[i], sizes=[1 << 20] * 8)[
-            "counts"
-        ]
+        i: ags[1 if i != 1 else 2].call(
+            "read",
+            names=["n%d:b:%d" % (i, cap // 2 - 1 - k) for k in range(8)],
+            sizes=[1 << 20] * 8,
+        )["counts"]
         for i in ags
     }
+    usage_ok = all(
+        max(v["used_bytes"], v["used_after_single"]) <= cap << 20 for v in res.values()
+    )
+    w = sum(wrong(v["newest_reads"]) for v in res.values()) + sum(
+        wrong(c) for c in peers.values()
+    )
     r.out.update(
         fill=res,
-        peer_hot_reads=peers,
+        peer_newest_reads=peers,
         capacity_bytes=cap << 20,
-        usage_ok=all(v["used_bytes"] <= cap << 20 for v in res.values()),
-        hot_kept=all(v["hot_reads"].get("own_ok") == 8 for v in res.values()),
-        wrong=sum(wrong(v["hot_reads"]) for v in res.values())
-        + sum(wrong(c) for c in peers.values()),
+        usage_ok=usage_ok,
+        wrong=w,
+        passed=usage_ok and w == 0,
     )
     return r.finish()
 
@@ -1113,6 +1121,18 @@ def scen_ops() -> dict:
     return r.finish()
 
 
+def _passed(out: object) -> bool:
+    """A scenario fails if it raised, read wrong bytes or failed a check."""
+    if not isinstance(out, dict):
+        return True
+    return not (
+        "driver_exc" in out
+        or out.get("wrong", 0) > 0
+        or out.get("passed") is False
+        or out.get("usage_ok") is False
+    )
+
+
 def main() -> None:
     global ARGS
     ap = argparse.ArgumentParser()
@@ -1135,11 +1155,9 @@ def main() -> None:
             traceback.print_exc()
             summary[s] = {"driver_exc": repr(err)}
         print("=== %s done in %.0fs" % (s, time.time() - t0), flush=True)
-    failed = [
-        s for s, v in summary.items() if isinstance(v, dict) and "driver_exc" in v
-    ]
+    failed = [s for s, v in summary.items() if not _passed(v)]
     if failed:
-        print("scenarios that raised: %s" % ", ".join(failed), flush=True)
+        print("scenarios that failed: %s" % ", ".join(failed), flush=True)
         sys.exit(1)
 
 

@@ -27,9 +27,10 @@ import pytest
 
 
 def _named_files_only(root, pool):
-    """Right after a start: one log (the super's) and only the segments the
-    replayed log names."""
-    assert pool_files(root, kind="log.") == [read_super_of(root).log_name]
+    """Right after a start: the new log (the super's) and at most the replayed
+    one, and only the segments the replayed log names."""
+    logs = pool_files(root, kind="log.")
+    assert read_super_of(root).log_name in logs and len(logs) <= 2
     assert len(pool_files(root, kind="seg.")) == pool.status()["segments"]
 
 
@@ -134,25 +135,24 @@ def test_crash_at_each_ordering_step(root, point, action, b_survives):
 
 def test_crash_after_a_drop_record_finishes_the_drop_at_start(root):
     """The DROP is durable but the segment was not unlinked: the next start
-    unlinks it, its objects stay gone, the copied object and the rest load."""
+    unlinks it, its objects stay gone, the rest load."""
     crash_child(
         root,
         """
         pool = make_pool(root)
-        for i in range(8):
+        for i in range(9):  # the ninth opens a third segment
             pool.store([item(i, QUARTER)])
-        read_back(pool, item(1, QUARTER))  # a hit: copied forward
         def die(p):
             if p == "drop.after_record":
                 os._exit(9)
         pool_mod.fault_hook = die
-        pool.store([item(8, QUARTER)])
+        pool.store([item(9, QUARTER)])  # makes room first: drops the oldest
         """,
     )
     assert len(pool_files(root, kind="seg.")) == 3  # the dropped one is still there
     pool = make_pool(root)
-    assert {key_index(s) for _, s, _ in pool.live()} == {1, *range(4, 9)}
-    for i in (1, *range(4, 9)):
+    assert {key_index(s) for _, s, _ in pool.live()} == set(range(4, 9))
+    for i in range(4, 9):
         assert read_back(pool, item(i, QUARTER)) == (None, bytes(item(i, QUARTER)[2]))
     assert len(pool_files(root, kind="seg.")) == 2
     _named_files_only(root, pool)

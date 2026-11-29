@@ -96,9 +96,9 @@ Settings that keep hits high:
   the pools directory is listed every 10 ticks). A key
   found in another pool is a lookup hint; the load reads that pool's segment
   and validates it.
-- **Evict**: beyond 90 % of `capacity_gb` the owner drops its oldest segment;
-  objects it served since they were written are copied to the newest one
-  first. Segment size is automatic (about capacity / 128).
+- **Evict**: before a store, the owner drops its oldest segments until the
+  new objects fit under 90 % of `capacity_gb` (FIFO; hits do not keep an
+  object). Segment size is automatic (about capacity / 128).
 - **Restart**: the pool is replayed from its manifest at once; nothing in the
   plugin waits.
 - Each server indexes the first 32 other pools it finds in the namespace.

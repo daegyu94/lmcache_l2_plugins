@@ -127,10 +127,9 @@ class PeerSet:
             clock: Clock source; tests pass a fake.
             start: Start the refresh thread (tests call ``tick`` by hand).
             max_reads: The caller's I/O threads for peer loads. A new read is
-                refused while ``max_reads - 1`` reads are in flight on its
-                peer, or as many reads older than ``refresh_s`` on all peers
-                (at least 1), so reads blocked on one peer's files cannot take
-                every thread.
+                refused while ``max_reads - 1`` reads (at least 1) are in
+                flight on its peer, so reads blocked on one peer's files
+                cannot take every thread.
         """
         self.root = root
         self.own = own_pool_id
@@ -294,19 +293,11 @@ class PeerSet:
         """Register a peer read; None if a cap is reached.
 
         One peer may have at most ``max_reads - 1`` reads in flight, so a
-        peer that hangs cannot take every thread before its reads look stuck;
-        all peers together at most ``max_reads - 1`` stuck ones.
+        peer that hangs leaves a thread for the others.
         """
         now = self.clock.monotonic()
-
-        def stuck(p: _Peer) -> int:
-            return sum(now - t > self.refresh_s for t in p.reads)
-
         with self._lock:
-            if (
-                len(peer.reads) >= self._max_reads
-                or sum(map(stuck, self._peers)) >= self._max_reads
-            ):
+            if len(peer.reads) >= self._max_reads:
                 return None
             peer.reads.append(now)
             return now
