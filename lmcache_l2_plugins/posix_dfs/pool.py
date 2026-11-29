@@ -46,6 +46,10 @@ MIN_SEGMENT_BYTES = 64 << 20
 MAX_SEGMENT_BYTES = 1 << 30
 LOG_MIN_BLOCKS = 1024
 WATERMARK = 0.9
+# close() waits this long for a log write in progress before leaving its fds.
+CLOSE_LOG_WAIT_S = 5.0
+# After a failed append or rotation, a new log is tried at most this often.
+ROTATE_RETRY_S = 1.0
 
 # Test-only seam, never set in production: called with a crash-point name at
 # each ordering step. Tests set it (in a subprocess) to kill the process there.
@@ -138,6 +142,15 @@ def read_object(
     return None
 
 
+def _fsync_dir(path: str) -> None:
+    """Make the names in directory ``path`` durable."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _unlink(path: str) -> None:
     """Unlink a file that is no longer needed; a failure only leaks space."""
     try:
@@ -172,7 +185,6 @@ class OwnerPool:
         pool_id: str,
         capacity_bytes: int,
         streams: int = 4,
-        clock: Optional[Clock] = None,
     ) -> None:
         """Open or create the pool and replay its newest manifest.
 
@@ -183,7 +195,6 @@ class OwnerPool:
             streams: Segments open for appends at once; objects go round-robin,
                 so concurrent stores write different files (a server may
                 serialize writes to one file).
-            clock: Clock source; tests pass a fake.
 
         Raises:
             ValueError: The capacity is too small for ``streams``.
@@ -201,14 +212,17 @@ class OwnerPool:
         self.root, self.pool_id = root, pool_id
         self.dir = os.path.join(root, "pools", pool_id)
         self.capacity_bytes = capacity_bytes
-        self.clock = clock or Clock()
         # Set while the manifest log cannot be written; stores fail until a
         # later commit manages to start a new log.
         self.log_error: Optional[str] = None
+        self._superseded = 0  # epoch of a later start found in super
+        self._rotate_after = 0.0
         self.on_dropped: Optional[Callable[[list[str], list[int]], None]] = None
         self._lock = threading.Lock()  # index, segments, placement, fds
         self._log_lock = threading.Lock()  # appends and rotation
         self._pending_lock = threading.Lock()
+        # One evictor at a time; also stops copy-forward's nested store() from
+        # evicting again.
         self._evict_lock = threading.Lock()
         self._pending: list[_Batch] = []
         self._index: dict[bytes, tuple[Entry, str]] = {}
@@ -220,6 +234,7 @@ class OwnerPool:
         self._open: list[Optional[list]] = [None] * streams  # [segment, next offset]
         # Segments with a store between placement and publish: never dropped.
         self._writing: dict[SegId, int] = {}
+        self._sealed: set[SegId] = set()  # failed writes; removed if left empty
         self._rr = 0
         self._seg_n = 0
         self._closed = False
@@ -271,7 +286,7 @@ class OwnerPool:
                 raise ValueError("storage key longer than %d bytes" % fmt.MAX_KEY_BYTES)
         placed = []
         with self._lock:
-            if self._closed:
+            if self._closed or self._superseded:
                 return [], False
             for i, (khash, skey, src, fp) in enumerate(items):
                 if khash not in self._index:
@@ -279,16 +294,30 @@ class OwnerPool:
         try:
             return self._write_and_publish(placed)
         finally:
-            late = []
+            late, empty = [], []
             with self._lock:  # their segments may drop from now on
                 for *_, at in placed:
-                    self._writing[at.seg] -= 1
-                    if not self._writing[at.seg]:
-                        del self._writing[at.seg]
-                        if self._closed and at.seg in self._seg_fds:
-                            late.append(self._seg_fds.pop(at.seg))
+                    seg = at.seg
+                    self._writing[seg] -= 1
+                    if self._writing[seg]:
+                        continue
+                    del self._writing[seg]
+                    if seg in self._sealed and not self._segs.get(seg):
+                        # Sealed with nothing published (a full filesystem):
+                        # remove it now, or every failed store would keep one
+                        # and push published segments out.
+                        self._sealed.discard(seg)
+                        self._segs.pop(seg, None)
+                        self._seg_size.pop(seg, None)
+                        empty.append(seg)
+                        if seg in self._seg_fds:
+                            late.append(self._seg_fds.pop(seg))
+                    elif self._closed and seg in self._seg_fds:
+                        late.append(self._seg_fds.pop(seg))
             for fd in late:
                 os.close(fd)
+            for seg in empty:
+                _unlink(os.path.join(self.dir, fmt.seg_name(seg)))
 
     def _write_and_publish(
         self, placed: list[tuple[int, bytes, str, memoryview, Entry]]
@@ -414,11 +443,20 @@ class OwnerPool:
             self._seg_fds = {
                 s: fd for s, fd in self._seg_fds.items() if s in self._writing
             }
-        with self._log_lock:
-            for fd in fds + [self._log_fd]:
-                os.close(fd)
-            self._log_fd = -1
-        os.close(self._super_fd)
+        for fd in fds:
+            os.close(fd)
+        # A commit stuck in the filesystem holds _log_lock: then leave the log
+        # and super fds open (closing them under it could hand the numbers to
+        # other files); when it returns it can only reach this start's own log.
+        if self._log_lock.acquire(timeout=CLOSE_LOG_WAIT_S):
+            try:
+                os.close(self._log_fd)
+                self._log_fd = -1
+                os.close(self._super_fd)
+            finally:
+                self._log_lock.release()
+        else:
+            logger.warning("posix_dfs: a log write is stuck; its fds stay open")
 
     # ------------------------------------------------------------------
     # Start and replay
@@ -541,6 +579,9 @@ class OwnerPool:
             for i, cur in enumerate(self._open):
                 if cur is not None and cur[0] == seg:
                     self._open[i] = None
+                    # It counts only what was placed in it from now on.
+                    self._seg_size[seg] = max(cur[1], BLOCK)
+                    self._sealed.add(seg)
                     self.counts["sealed"] += 1
 
     def _seg_fd(self, seg: SegId) -> int:
@@ -608,7 +649,14 @@ class OwnerPool:
                 b.ok, b.done = ok, True
 
     def _try_rotate(self) -> bool:
-        """Start a new log (caller holds ``_log_lock``); False if that failed."""
+        """Start a new log (caller holds ``_log_lock``); False if that failed.
+
+        Each try rewrites the compacted index, so tries are rate-limited.
+        """
+        now = time.monotonic()
+        if self._superseded or now < self._rotate_after:
+            return False
+        self._rotate_after = now + ROTATE_RETRY_S
         try:
             self._rotate()
         except OSError as err:
@@ -654,10 +702,18 @@ class OwnerPool:
                 fmt.pwrite_full(fd, [buf], 0, len(data))
             os.ftruncate(fd, cap * BLOCK)
             os.fdatasync(fd)
+            _fsync_dir(self.dir)  # the name, before super points at it
             fault("rotate.log_written")
+            cur = fmt.read_super(self._super_fd)
+            if cur is not None and cur.epoch > self._sb.epoch:
+                # A later start owns the pool (our lock did not hold): never
+                # overwrite its super; this owner stores nothing any more.
+                self._superseded = cur.epoch
+                raise OSError(errno.ESTALE, "superseded by epoch %d" % cur.epoch)
             fmt.write_super(self._super_fd, sb)
         except BaseException:
             os.close(fd)
+            _unlink(os.path.join(self.dir, name))
             raise
         old, old_name = self._log_fd, self._sb.log_name
         self._sb = sb
@@ -676,6 +732,8 @@ class OwnerPool:
         try:
             while True:
                 with self._lock:
+                    if self._closed:
+                        return  # a store that outlived close(): leave the files
                     if sum(self._seg_size.values()) <= WATERMARK * self.capacity_bytes:
                         return
                     busy = {c[0] for c in self._open if c is not None} | set(
@@ -712,6 +770,8 @@ class OwnerPool:
             if read_object(fd, k, e, dst, e.fmt_fp) is not None:
                 continue  # never copy a bad object under a fresh header
             with self._lock:
+                if self._index.get(k) != got:
+                    continue  # deleted or replaced meanwhile
                 del self._index[k]  # store() skips indexed keys
             stored, _ = self.store([(k, skey, dst, e.fmt_fp)])
             if stored:
@@ -730,12 +790,15 @@ class OwnerPool:
             self._segs.pop(victim, None)
             self._seg_size.pop(victim, None)
             fd = self._seg_fds.pop(victim, None)
+            self.counts["dropped_segments"] += 1
+            self.counts["copied_forward"] += len(copied)
         self._commit(_Batch([fmt.encode_drop(victim)]))
         fault("drop.after_record")
         if fd is not None:
-            os.close(fd)  # before the unlink: no NFS silly rename of our own file
+            try:
+                os.close(fd)  # before the unlink: no NFS silly rename of our own file
+            except OSError:
+                logger.exception("posix_dfs: closing a dropped segment failed")
         _unlink(os.path.join(self.dir, fmt.seg_name(victim)))
-        self.counts["dropped_segments"] += 1
-        self.counts["copied_forward"] += len(copied)
         if gone and self.on_dropped is not None:
             self.on_dropped([s for s, _ in gone], [n for _, n in gone])

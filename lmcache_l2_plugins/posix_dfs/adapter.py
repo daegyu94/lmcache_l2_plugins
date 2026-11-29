@@ -208,7 +208,6 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         self._pool.on_dropped = lambda skeys, sizes: self._notify_keys_deleted(
             [decode_storage_key(s) for s in skeys], sizes
         )
-        self._announce_lock = threading.Lock()
         self._announced = False  # recovered objects, once the identity is set
         self._tags = MemoryTags(MemorySegment.STORAGE, MemoryResidency.LOCAL)
         self._store_efd = create_event_notifier()
@@ -351,11 +350,10 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         super().set_backend_identity(name, shared)
         residency = MemoryResidency.REMOTE if shared else MemoryResidency.LOCAL
         self._tags = MemoryTags(MemorySegment.STORAGE, residency)
-        with self._announce_lock:
-            if self._announced:
-                return
-            self._announced = True
-            keys, sizes = self._live_keys()
+        if self._announced:  # LMCache sets the identity once; guard a repeat
+            return
+        self._announced = True
+        keys, sizes = self._live_keys()
         if keys:
             self._notify_keys_stored(keys, sizes)
 

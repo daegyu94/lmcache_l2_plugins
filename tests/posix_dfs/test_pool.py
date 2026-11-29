@@ -988,6 +988,7 @@ def test_stores_fail_until_a_rotation_works(root, monkeypatch, where):
     EIO on the super), and stores fail with ``log_error`` set until one
     works; then they succeed and a restart recovers every published key."""
     monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # 4-block logs
+    monkeypatch.setattr(pool_mod, "ROTATE_RETRY_S", 0.0)  # retry on every commit
     pool = make_pool(root)
     assert pool.store([item(0, 100)])[1]
     current = read_super_of(root).log_name
@@ -1013,6 +1014,7 @@ def test_stores_fail_until_a_rotation_works(root, monkeypatch, where):
     assert pool.log_error and pool.status()["log_error"] == pool.log_error
     assert len(to_current) == len(set(to_current)) == 3  # no block twice
     assert read_super_of(root).log_name == current
+    assert pool_files(root, kind="log.") == [current]  # failed logs removed
     monkeypatch.setattr(fmt, "write_super", real_super)
     monkeypatch.setattr(fmt, "pwrite_full", real_write)
     assert pool.store([item(10, 100)])[1]  # its commit starts a new log first
@@ -1293,4 +1295,181 @@ def test_a_segment_with_a_store_in_flight_is_never_dropped(root, monkeypatch):
     stored, ok = result["r"]
     assert ok and stored
     assert read_back(pool, item(0, big)) == (None, bytes(item(0, big)[2]))
+    pool.close()
+
+
+def _fail_segment_writes(monkeypatch, err=errno.ENOSPC):
+    real = fmt.pwrite_full
+
+    def fail(fd, bufs, off, n):
+        if "/seg." in os.readlink("/proc/self/fd/%d" % fd):
+            raise OSError(err, os.strerror(err))
+        return real(fd, bufs, off, n)
+
+    monkeypatch.setattr(fmt, "pwrite_full", fail)
+
+
+def test_failed_writes_count_only_what_they_placed(root, monkeypatch):
+    """A store failing with ENOSPC seals a segment that holds next to
+    nothing; it must not count as a full segment and evict published ones."""
+    pool = make_pool(root)
+    _fill(pool, 0, 5)  # one full segment, one open with one object
+    _fail_segment_writes(monkeypatch)
+    for i in range(100, 103):
+        assert pool.store([item(i, 9000)]) == ([], False)
+    monkeypatch.undo()
+    st = pool.status()
+    assert st["dropped_segments"] == 0 and st["sealed"] == 3
+    assert pool.store([item(200, QUARTER)])[1]  # writes work again
+    assert pool.status()["dropped_segments"] == 0
+    for i in [*range(5), 200]:
+        assert read_back(pool, item(i, QUARTER)) == (None, bytes(item(i, QUARTER)[2]))
+    pool.close()
+
+
+def test_a_long_enospc_keeps_every_published_object(root, monkeypatch):
+    pool = make_pool(root)
+    _fill(pool, 0, 7)  # 3.5 MiB published
+    _fail_segment_writes(monkeypatch)
+    for i in range(100, 120):
+        assert pool.store([item(i, QUARTER)]) == ([], False)
+    monkeypatch.undo()
+    st = pool.status()
+    assert st["dropped_segments"] == 0 and st["segments"] == 2  # empty ones went
+    for i in range(7):
+        assert read_back(pool, item(i, QUARTER))[0] is None
+    names = os.listdir(pool.dir)
+    assert sum(1 for n in names if fmt.SEG_NAME.fullmatch(n)) == 2
+    assert pool.store([item(200, 9000)])[1]  # writes work again
+    pool.close()
+
+
+def test_close_does_not_wait_for_a_hung_log_write(root, monkeypatch):
+    """A commit stuck in the log write holds the log lock; close() gives up
+    after CLOSE_LOG_WAIT_S and leaves the log and super fds open, so the
+    late write lands in this pool's own (by then unlinked) log and never in
+    a file of the next owner."""
+    monkeypatch.setattr(pool_mod, "CLOSE_LOG_WAIT_S", 0.2)
+    pool = make_pool(root)
+    x, y, z = item(1, 9000), item(2, 9000), item(3, 9000)
+    pool.store([x])
+    entered, release = threading.Event(), threading.Event()
+    real = fmt.pwrite_full
+
+    def hang(fd, bufs, off, n):
+        if threading.current_thread().name == "s" and _is_log(fd):
+            entered.set()
+            release.wait(30)
+        return real(fd, bufs, off, n)
+
+    monkeypatch.setattr(fmt, "pwrite_full", hang)
+    result = []
+    t = threading.Thread(target=lambda: result.append(pool.store([z])), name="s")
+    t.start()
+    assert entered.wait(10)
+    t0 = time.monotonic()
+    pool.close()
+    assert time.monotonic() - t0 < 5
+    nxt = make_pool(root)
+    assert nxt.store([y])[1]
+    release.set()
+    t.join(10)
+    assert not t.is_alive()
+    assert nxt.store([item(4, 9000)])[1]
+    nxt.close()
+    pool = make_pool(root)
+    for it in (x, y, item(4, 9000)):
+        assert read_back(pool, it) == (None, bytes(it[2]))
+    pool.close()
+
+
+def test_a_store_that_outlives_close_drops_nothing(root, monkeypatch):
+    """Its placement may push the pool past the watermark; a closed pool
+    leaves every segment for the next owner."""
+    pool = make_pool(root)
+    _fill(pool, 0, 8)  # two full segments
+    entered, release = threading.Event(), threading.Event()
+
+    def hang(point):
+        if point == "store.after_data" and threading.current_thread().name == "s":
+            entered.set()
+            release.wait(30)
+
+    monkeypatch.setattr(pool_mod, "fault_hook", hang)
+    t = threading.Thread(target=lambda: pool.store([item(8, QUARTER)]), name="s")
+    t.start()  # places into a third segment: 6 MiB > 90 %
+    assert entered.wait(10)
+    pool.close()
+    release.set()
+    t.join(10)
+    assert pool.status()["dropped_segments"] == 0
+    pool = make_pool(root)
+    for i in range(8):
+        assert read_back(pool, item(i, QUARTER)) == (None, bytes(item(i, QUARTER)[2]))
+    pool.close()
+
+
+def test_a_key_deleted_during_its_copy_forward_stays_deleted(root, monkeypatch):
+    pool = make_pool(root)
+    _fill(pool, 0, 4)
+    k = item(1, QUARTER)
+    assert read_back(pool, k)[0] is None  # a hit: copied forward on the drop
+    real, deleted = pool_mod.read_object, []
+
+    def delete_first(fd, khash, *args):
+        if khash == k[0] and not deleted:  # the copy-forward's validation read
+            deleted.append(pool.delete([khash]))
+        return real(fd, khash, *args)
+
+    monkeypatch.setattr(pool_mod, "read_object", delete_first)
+    _fill(pool, 4, 5)  # drops the first segment
+    assert deleted and pool.status()["dropped_segments"] == 1
+    assert pool.status()["copied_forward"] == 0 and pool.lookup(k[0]) is None
+    pool.close()
+    pool = make_pool(root)
+    assert pool.lookup(k[0]) is None
+    pool.close()
+
+
+def test_a_superseded_owner_never_overwrites_the_new_super(root, monkeypatch):
+    """Two owners of one pool (a lock that does not reach): the earlier one,
+    when it next starts a log, finds the later start's epoch in super, leaves
+    it alone (its new log is removed) and stores nothing from then on."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # 4-block logs
+    a = make_pool(root)
+    b = make_pool(root)  # same process: the fcntl lock does not conflict
+    sb = read_super_of(root)
+    assert sb.epoch == b.epoch > a.epoch
+    results = [a.store([item(i, 100)])[1] for i in range(8)]
+    assert not all(results) and not results[-1]  # once it tried to rotate
+    assert a.store([item(50, 100)]) == ([], False)
+    assert read_super_of(root) == sb
+    assert pool_files(root, kind="log.") == [sb.log_name]
+    y = item(99, 9000)
+    assert b.store([y])[1]
+    a.close()
+    b.close()
+    pool = make_pool(root)
+    assert read_back(pool, y) == (None, bytes(y[2]))
+    pool.close()
+
+
+def test_a_new_log_name_is_synced_before_super_names_it(root, monkeypatch):
+    order = []
+    real_fsync, real_super = os.fsync, fmt.write_super
+
+    def spy_fsync(fd):
+        order.append(("fsync", os.readlink("/proc/self/fd/%d" % fd)))
+        real_fsync(fd)
+
+    def spy_super(fd, sb):
+        order.append(("super", sb.log_name))
+        real_super(fd, sb)
+
+    monkeypatch.setattr(os, "fsync", spy_fsync)
+    monkeypatch.setattr(fmt, "write_super", spy_super)
+    pool = make_pool(root)
+    pdir = os.path.realpath(pool.dir)
+    i = order.index(("super", read_super_of(root).log_name))
+    assert ("fsync", pdir) in order[:i]
     pool.close()

@@ -34,7 +34,6 @@ _ENT = struct.Struct("<IQIQQQI")  # segment, offset, length, fmt_fp, crc
 
 PEERS_PER_TICK = 16
 MAX_PEERS = 32
-INODE_CHECK_TICKS = 50
 # The pools directory is listed on the first tick and every this many after.
 DISCOVER_TICKS = 10
 REOPEN_ERRNOS = frozenset({errno.ESTALE, errno.ENOENT, errno.EBADF})
@@ -99,7 +98,6 @@ class _Peer:
         self.idle.set()
         self.reads: list[float] = []  # start times of loads in flight
         self.failed: Optional[str] = None
-        self.refreshes = 0
         self.last_error = ""
 
 
@@ -346,26 +344,26 @@ class PeerSet:
                 known.add(pid)
 
     def _refresh(self, peer: _Peer) -> None:
-        if peer.failed:
-            return
         try:
             if peer.super_fd < 0:
                 path = os.path.join(peer.dir, "super")
                 peer.super_fd = fmt.open_file(path, os.O_RDONLY)
-            peer.refreshes += 1
-            if peer.refreshes % INODE_CHECK_TICKS == 0 and peer.log_fd >= 0:
-                path = os.path.join(peer.dir, "super")
-                if os.fstat(peer.super_fd).st_ino != os.stat(path).st_ino:
-                    raise OSError(errno.ESTALE, "super was replaced")
             sb = fmt.read_super(peer.super_fd)
+            if peer.failed is not None:
+                if sb is None or (sb.epoch, sb.seq) <= peer.seq_seen:
+                    return
+                # The owner wrote a newer super (a restart or a new log): retry.
+                logger.info("posix_dfs: reading peer %s again", peer.pool_id)
+                peer.failed = None
+                peer.log_name = ""
             if sb is None or not sb.log_name or (sb.epoch, sb.seq) < peer.seq_seen:
                 # Torn, no log yet, or a late write of an older start: an old
                 # log only gets no more records, so keep the current one.
                 return
+            peer.seq_seen = (sb.epoch, sb.seq)
             if sb.version != fmt.FORMAT_VERSION:
                 self._fail(peer, "unknown format version %d" % sb.version)
                 return
-            peer.seq_seen = (sb.epoch, sb.seq)
             if sb.log_name != peer.log_name:
                 self._rebuild(peer, sb)
                 return

@@ -37,11 +37,11 @@ class FakeClock:
         self.t += seconds
 
 
-def make_pool(root: str, clock=None, pool_id: str = "a", **kw) -> OwnerPool:
+def make_pool(root: str, pool_id: str = "a", **kw) -> OwnerPool:
     """Open a small pool: one stream, 6 MiB in 2 MiB segments (see ``SEG``)."""
     args = dict(capacity_bytes=3 * SEG, streams=1)
     args.update(kw)
-    return OwnerPool(root, pool_id, clock=clock or FakeClock(), **args)
+    return OwnerPool(root, pool_id, **args)
 
 
 def payload(n: int, seed: int, aligned: bool = True) -> memoryview:

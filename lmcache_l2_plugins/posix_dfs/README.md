@@ -111,10 +111,11 @@ Settings that keep hits high:
   lock (the NFSv4 lease, a CephFS session timeout, a Lustre eviction); until
   then a start elsewhere fails with `PoolBusyError`.
 - **Power loss**: recently stored objects can be lost; they come back as
-  misses.
-- **Hung pool or mount**: only the reads of that pool fail. Loads stuck on it
-  are capped so that I/O threads stay free; further loads miss as `busy`.
-  Adapter `close()` waits 30 s for stuck tasks, then raises.
+  misses (on a filesystem that loses even synced names, the whole pool).
+- **Hung peer pool or mount**: only the reads of that pool fail. Loads stuck
+  on it are capped so that I/O threads stay free; further loads miss as
+  `busy`. A hang of the own pool blocks its stores. Adapter `close()` waits
+  30 s for stuck tasks, then raises.
 - **Log write errors**: stores fail (`log_error` in the status) until a new
   manifest log can be started; reads go on.
 - **Two owners of one pool** (locks that do not reach between clients): misses
@@ -127,6 +128,13 @@ Settings that keep hits high:
   segments that were dropped while a lost client still had them open (until
   the filesystem evicts that client).
 - **Memory**: about 170 bytes per indexed object of the other pools.
+
+## Operations
+
+- Pools are directories under `<root>/pools`. Remove the directory of a pool
+  id that will not come back: its files and its index slot stay otherwise.
+- After removing and recreating a pool directory under the same id, restart
+  the readers (on NFS they notice by themselves).
 
 ## Limitations
 
@@ -144,9 +152,8 @@ Settings that keep hits high:
 pytest tests/posix_dfs
 ```
 
-The unit tests need no services. CI runs them and a single-server e2e on a
-local filesystem only. Behaviour on a real DFS (cross-client hits, kill -9
-and restart, store/drop races, partitions) is covered by the multi-client
-harness in
-[`tools/posix_dfs_matrix/`](https://github.com/LMCache/lmcache_l2_plugins/tree/main/tools/posix_dfs_matrix),
-run by hand: it needs root and changes host state.
+The unit tests need no services. CI runs them and an e2e with one and two
+LMCache servers on a local filesystem. Behaviour on real DFS mounts
+(cross-client hits, kill -9 and restart, store/drop races, partitions) was
+checked by hand with a multi-client harness kept outside this repository;
+the results are in the PR.

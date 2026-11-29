@@ -446,6 +446,7 @@ def test_log_error_reports_unhealthy_until_a_new_log_works(root, monkeypatch):
     """A pool whose manifest log cannot be written stops storing and says
     so; once a new log can be started, it stores and is healthy again."""
     monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # 4-block logs
+    monkeypatch.setattr(pool_mod, "ROTATE_RETRY_S", 0.0)
     arena = Arena()
     adapter = make_adapter(root, arena.desc(), num_workers=1)
 

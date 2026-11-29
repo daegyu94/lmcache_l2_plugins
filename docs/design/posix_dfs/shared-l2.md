@@ -91,17 +91,20 @@ single-process tier, and sharing it would tie a POSIX DFS tier to NIXL.
 1. Place each object of the batch at the next offset of the next open
    segment (under the pool lock; no allocator, no free list).
 2. Compute the seeded payload CRC and write the object. A failed or short
-   write **seals** its segment: nothing is written into it again, and its
-   objects of this batch are not published.
+   write **seals** its segment: nothing new is placed in it (objects already
+   placed there still finish), the failed object is not published, and the
+   segment counts only the bytes placed in it, so a full filesystem that
+   fails every store does not evict published segments.
 3. Append PUT records for the written objects and `fdatasync` the log, one
    append for every batch waiting (group commit).
 4. Index the objects; the store is acknowledged.
 
 Data is never synced: a reader that sees a PUT before the data landed reads
 an invalid header or CRC (a miss, §5), and a power loss under a synced PUT
-leaves a key whose first load fails and deletes it. A failed log append starts
-a new log (no block number is ever written twice); if that fails too, the pool
-stops storing.
+leaves a key whose first load fails and deletes it. A failed log append is
+never followed by another append to that log (its next block may have
+landed): commits try to start a new log, at most once a second, and fail
+until one is written (§8).
 
 ## 5. Validated read and why S holds
 
@@ -146,9 +149,10 @@ Own reads are validated the same way; an own object that fails with `short`,
   first invalid one and apply them (PUT adds; DEL removes the entry it names,
   so it cannot remove a later copy of the key; DROP removes the segment's keys
   and closes its fd, since an unlinked file holds space while open). A
-  malformed valid block fails that peer closed. Every 50 refreshes the reader
-  compares the inode of `super` with the path's, so a pool directory that was
-  removed and recreated is reopened (ESTALE does that on NFS).
+  malformed valid block fails that peer until its owner writes a newer
+  `super`. A pool directory removed and recreated under the same id is
+  picked up by readers that get ESTALE (NFS) or restart; others keep missing
+  its keys.
 - **One refresh thread per peer.** The tick kicks up to 16 idle peers, waits
   for them at most `refresh_ms` and skips a peer whose last refresh has not
   returned, so a peer whose files block (a partitioned owner's caps, a hung
@@ -200,18 +204,23 @@ Own reads are validated the same way; an own object that fails with `short`,
   `PoolBusyError` and is retried by whatever restarts the server.
 - **Power loss:** synced log records survive; unsynced data may not. A
   surviving PUT over lost data fails validation on its first load and is
-  deleted.
+  deleted. The pool directory is synced after a new log is created, before
+  `super` names it; if the filesystem still loses that name, the next start
+  finds no log and starts empty.
 - **Two owners of one pool** (fcntl locks that do not reach between clients):
   each writes its own segments and logs; readers follow whichever `super`
   is newer, and either may drop the other's segments. That costs misses and
   space, never wrong bytes (§5).
 - **Zombie owner** (stopped, then resumed after another start took over): it
   appends to its own segments and old log, which readers no longer follow;
-  its new objects are lost, not mixed.
-- **Hung pool or mount:** only the reads of that pool fail (§6). Adapter
-  `close()` waits `CLOSE_WAIT_S` for stuck tasks, then raises; a store still
-  writing keeps its segment's fd open until it returns, and publishes
-  nothing.
+  its new objects are lost, not mixed. Before it writes `super` it reads it,
+  and if a later epoch is there it stops storing for good, so it never
+  overwrites its successor's `super`.
+- **Hung peer pool:** only the reads of that pool fail (§6). A hang of the
+  own pool's files blocks its stores. Adapter `close()` waits `CLOSE_WAIT_S`
+  for stuck tasks, then raises; a store still writing keeps its segment's fd
+  open until it returns and publishes nothing, and a log write stuck past
+  `CLOSE_LOG_WAIT_S` keeps the log and `super` fds open.
 - **Log errors:** after a failed append the log is never appended to again
   (its next block may have landed); each commit first tries to start a new
   log, and stores fail until one does (`log_error` in the status). A segment
@@ -278,13 +287,13 @@ disable client caching, Lustre `flock`).
 
 - Unit tests (`tests/posix_dfs`), including crash at each ordering step,
   simulated power loss, two owners, store/drop races with real threads, and
-  hung-peer isolation; CI runs them and a single-server e2e on a local
-  filesystem.
+  hung-peer isolation; CI runs them and an e2e with one and two LMCache
+  servers on a local filesystem.
 - Throughput and CPU, one host, NFS 4.2 knfsd on tmpfs, 4 stores in flight,
   medians of 3 (this design vs the best-fit design): store 3.99 vs 3.79 GiB/s
   (4 MiB) and 4.44 vs 4.50 (16 MiB) at RTT 0; 2.14 vs 2.15 and 2.79 vs 2.82 at
   RTT 1 ms; loads and CPU per GiB equal within noise.
-- Multi-client correctness on one host (four clients in network namespaces,
-  `tools/posix_dfs_matrix/`; Lustre with one server and four client VMs,
-  set up outside the repo): see the PR for the per-filesystem table.
+- Multi-client correctness on one host (four clients in network namespaces;
+  Lustre with one server and four client VMs), run by hand with a harness
+  kept outside this repository: see the PR for the per-filesystem table.
 - Everything was measured on one host; multi-node behaviour is not measured.
