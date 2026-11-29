@@ -23,6 +23,7 @@ from typing import Any, Callable, Optional, Union
 import errno
 import hashlib
 import mmap
+import re
 import os
 import struct
 import zlib
@@ -68,6 +69,9 @@ _CRC = struct.Struct("<I")
 _BODY_END = BLOCK - _CRC.size
 # Longest storage key a PUT can carry: a record never spans blocks.
 MAX_KEY_BYTES = _BODY_END - _BLK.size - _PUT.size - _EXT.size - _KEYLEN.size
+
+
+LOG_NAME = re.compile(r"log\.(\d+)\.(\d+)")
 
 
 class PoolBusyError(RuntimeError):
@@ -136,6 +140,18 @@ def aligned_buffer(size: int) -> mmap.mmap:
 def round_up(n: int, unit: int) -> int:
     """Round ``n`` up to a multiple of ``unit``."""
     return -(-n // unit) * unit
+
+
+def log_id(name: str) -> tuple[int, int]:
+    """``(epoch, n)`` of a log named ``log.<epoch>.<n>``.
+
+    Raises:
+        PoolCorruptError: ``name`` is not a log name.
+    """
+    m = LOG_NAME.fullmatch(name)
+    if m is None:
+        raise PoolCorruptError("bad log name %r" % name)
+    return int(m.group(1)), int(m.group(2))
 
 
 def seal(body: bytes) -> bytes:

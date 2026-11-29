@@ -127,15 +127,6 @@ def fresh_log_has_block(path: str, epoch: int, block_no: int) -> bool:
         os.close(fd)
 
 
-def _epoch(log_name: str) -> int:
-    return int(log_name.split(".")[1])
-
-
-def _log_id(log_name: str) -> tuple[int, int]:
-    epoch, n = log_name.split(".")[1:3]
-    return int(epoch), int(n)
-
-
 def encode_registry(pool_id: str) -> bytes:
     """Return the sealed registry block for ``pool_id``."""
     raw = pool_id.encode()
@@ -623,7 +614,7 @@ class PeerSet:
                     grace,
                     need,
                 )
-            log_id = _log_id(sb.log_name)
+            log_id = fmt.log_id(sb.log_name)
             if log_id < peer.log_seen:
                 # Names only grow (§3): a name that goes back or repeats after a
                 # newer one is not followed, so r ages and the peer fails closed.
@@ -633,7 +624,11 @@ class PeerSet:
                 self._rebuild(peer, sb.log_name, t_start, grace)
                 return
             recs, nxt, _ = fmt.read_log(
-                peer.log_fd, _epoch(peer.log_name), peer.next_block, TO_END, keys=False
+                peer.log_fd,
+                fmt.log_id(peer.log_name)[0],
+                peer.next_block,
+                TO_END,
+                keys=False,
             )
             with peer.lock:
                 peer.table.apply(recs)
@@ -672,7 +667,9 @@ class PeerSet:
             return
         try:
             table = _Table()
-            recs, block, _ = fmt.read_log(fd, _epoch(log_name), 0, TO_END, keys=False)
+            recs, block, _ = fmt.read_log(
+                fd, fmt.log_id(log_name)[0], 0, TO_END, keys=False
+            )
             table.apply(recs)
         except Exception as err:
             os.close(fd)
@@ -786,7 +783,7 @@ class PeerSet:
             name, block = peer.log_name, peer.next_block
             try:
                 path = os.path.join(peer.dir, name)
-                if fresh_log_has_block(path, _epoch(name), block):
+                if fresh_log_has_block(path, fmt.log_id(name)[0], block):
                     peer.log_ahead = (name, block, self.clock.boottime())
             except OSError as err:
                 self._check_failed(peer, "fresh log read", err)

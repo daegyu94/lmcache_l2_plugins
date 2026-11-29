@@ -190,3 +190,10 @@ def test_fmt_fingerprint_separates_layouts_of_equal_length():
     assert fmt.fmt_fingerprint(a) == fmt.fmt_fingerprint(
         _meta([torch.Size([2, 16, 8])], [torch.float16])
     )
+
+
+def test_log_id_parses_only_log_names():
+    assert fmt.log_id("log.12.3") == (12, 3)
+    for bad in ("log.12", "log.a.3", "log.1.2.tmp", "super"):
+        with pytest.raises(fmt.PoolCorruptError):
+            fmt.log_id(bad)

@@ -28,7 +28,6 @@ import heapq
 import logging
 import mmap
 import os
-import re
 import secrets
 import threading
 import time
@@ -50,7 +49,6 @@ from lmcache_l2_plugins.posix_dfs.format import (
 
 logger = logging.getLogger(__name__)
 
-LOG_NAME = re.compile(r"log\.(\d+)\.(\d+)")
 # A log is preallocated (written) to this many blocks, or 8x the live set.
 LOG_BLOCKS = 16384
 LOG_FILL_CHUNK = 4 << 20
@@ -292,17 +290,6 @@ def read_object(
     if tail:
         dst[prefix:] = memoryview(bounce)[:tail]
     return None
-
-
-def _log_epoch(name: str) -> int:
-    return _log_id_of(name)[0]
-
-
-def _log_id_of(name: str) -> tuple[int, int]:
-    m = LOG_NAME.fullmatch(name)
-    if m is None:
-        raise PoolCorruptError("bad log name %r" % name)
-    return int(m.group(1)), int(m.group(2))
 
 
 class _Batch:
@@ -817,7 +804,7 @@ class OwnerPool:
                 ) from err
             raise
         prev = fmt.read_super(self._super_fd)
-        names = [n for n in os.listdir(self.dir) if LOG_NAME.fullmatch(n)]
+        names = [n for n in os.listdir(self.dir) if fmt.LOG_NAME.fullmatch(n)]
         if prev is None:
             if names or any(n.startswith("data.") for n in os.listdir(self.dir)):
                 raise PoolCorruptError(
@@ -834,7 +821,7 @@ class OwnerPool:
                 )
         # Logs carry their writer's epoch in the name, so the new epoch needs
         # no replay; the replay checks the gens against it.
-        epoch = max([prev.epoch if prev else 0] + [_log_epoch(n) for n in names]) + 1
+        epoch = max([prev.epoch if prev else 0] + [fmt.log_id(n)[0] for n in names]) + 1
         self._sb = Super(
             align_bytes=self.align,
             slab_bytes=self.slab_bytes,
@@ -930,7 +917,7 @@ class OwnerPool:
         self._unlinks = [
             (t0 + self._quarantine_s, os.path.join(self.dir, n))
             for n in os.listdir(self.dir)
-            if LOG_NAME.fullmatch(n) and n != current
+            if fmt.LOG_NAME.fullmatch(n) and n != current
         ]
         prev = self._prev
         logger.info(
@@ -986,9 +973,9 @@ class OwnerPool:
         rotation that did not switch super. Without any complete log, the log
         super named is replayed.
         """
-        names = [n for n in os.listdir(self.dir) if LOG_NAME.fullmatch(n)]
-        older = [n for n in names if _log_epoch(n) < self._sb.epoch]
-        for name in sorted(older, key=_log_id_of, reverse=True):
+        names = [n for n in os.listdir(self.dir) if fmt.LOG_NAME.fullmatch(n)]
+        older = [n for n in names if fmt.log_id(n)[0] < self._sb.epoch]
+        for name in sorted(older, key=fmt.log_id, reverse=True):
             replayed = self._replay(name)
             if replayed[2]:
                 return name, replayed
@@ -1049,7 +1036,7 @@ class OwnerPool:
             logger.warning("posix_dfs: log %s is gone; starting empty", log_name)
             return live, max_gen, False
         try:
-            recs, _, _ = fmt.read_log(fd, _log_epoch(log_name), 0, 1 << 40)
+            recs, _, _ = fmt.read_log(fd, fmt.log_id(log_name)[0], 0, 1 << 40)
         finally:
             os.close(fd)
         complete = False
