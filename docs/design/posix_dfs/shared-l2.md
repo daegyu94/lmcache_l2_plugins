@@ -59,7 +59,7 @@ The reason for a new adapter is structural:
   needs a second on-disk format inside them, with its own index,
   single-writer fencing, grace before reuse and validated reads: in effect a
   second adapter behind one name. As a plugin it needs no core change and
-  leaves their write-once format, the better one on a node-local disk (§4.1),
+  leaves their write-once format, which needs no validation or grace,
   untouched.
 - `nixl_store`'s pool mode already avoids per-key files, but it is a
   single-process tier by design. Sharing it needs a published index, validated
@@ -356,7 +356,7 @@ append is synced.
   and on the writer side write-behind may land a header before its payload,
   which makes early reads bare CRC trials. Neither was reproduced: runs
   with the default options gave 0 wrong bytes, the contract checks (§7.1)
-  never fired and the qualification check (§10) passed with a 0.10 s worst
+  never fired and the qualification check (§7.1) passed with a 0.10 s worst
   round trip, while an unsynced O_DIRECT overwrite was invisible to another
   client in 20 of 20 probes (the plugin syncs every manifest and super
   write). The reader-side caching was not checked against the GlusterFS
@@ -551,7 +551,8 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
 - **Contract checks against live peers.** Whether locks reach other clients
   and whether a held fd sees other clients' writes cannot be tested by one
   client, so each reader tests them against every peer it indexes, on the
-  peer's first refresh and every 50th after (`CONTRACT_CHECK_TICKS`; a peer
+  peer's first refresh and every 50th after (the log probe from the 51st,
+  once the first refresh has read the log; `CONTRACT_CHECK_TICKS`; a peer
   is refreshed every `ceil(N / 16) x refresh_ms`):
   1. *Lock reach*, once per epoch of the peer. `F_GETLK` on the peer's
      `super`. The owner holds that lock from open to close, so if `F_GETLK`
@@ -586,7 +587,11 @@ nothing without a DEL, so it never starts a quarantine. Cold replay is bounded b
   clients before use) also sees staleness that a fresh open shares: each
   client echoes the other clients' `super`-sized overwrites and log-sized
   appends through held fds, so a round trip bounds visibility in both
-  directions on one clock. It tests the clients and load it runs on only.
+  directions on one clock (conservatively: it includes up to two polling
+  intervals and the echo's `fdatasync`). Every block carries a run nonce, so
+  files of an earlier run never count. It tests the clients and load it runs
+  on only, and a pass does not replace a precondition the client cannot
+  test, such as the GlusterFS volume options (§4.1).
 - **Known techniques.** The epoch in every header and `gen` is a fencing
   token: a zombie's late write is rejected by readers, not prevented. The
   wait of `lease_s / 2` after taking the lock before replay plays the role

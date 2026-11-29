@@ -113,7 +113,9 @@ python -m lmcache_l2_plugins.posix_dfs.qualify \
 It checks O_DIRECT, that each client sees the others' fcntl locks, and that
 overwrites and appends shaped like a pool's become visible through held fds
 within `0.1 x grace_s` (pass `--grace-s` if yours differs), measured by round
-trips on one clock. A pass covers those clients under that load only.
+trips on one clock. A pass covers those clients under that load only; it does
+not replace the requirements below that a client cannot test, such as the
+GlusterFS volume options.
 
 The lock lease, buffered access and requirement 4 are not checked; meeting
 them is up to the operator:
