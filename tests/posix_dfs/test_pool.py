@@ -2131,3 +2131,23 @@ def test_a_store_fails_fast_while_no_log_can_be_started(root, monkeypatch):
     assert pool.store([item(60, QUARTER)])[1]
     assert pool.log_error is None
     pool.close()
+
+
+def test_a_start_survives_another_client_creating_the_pools_dir(root, monkeypatch):
+    """Two servers starting at once in a fresh namespace: the other client's
+    mkdir of ``pools`` can make ours fail with ENOENT once (a stale cached
+    absence on NFS); the start retries and opens the pool."""
+    real, calls = os.makedirs, []
+
+    def racing(path, *args, **kwargs):
+        calls.append(path)
+        if len(calls) == 1:
+            real(os.path.join(root, "pools"), exist_ok=True)  # the other client
+            raise FileNotFoundError(2, "No such file or directory", path)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "makedirs", racing)
+    pool = make_pool(root)
+    assert len(calls) == 2
+    assert pool.store([item(1, 9000)])[1]
+    pool.close()

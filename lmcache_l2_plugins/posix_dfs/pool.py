@@ -145,6 +145,23 @@ def _fsync_dir(path: str) -> None:
         os.close(fd)
 
 
+def _makedirs(path: str) -> None:
+    """``os.makedirs`` that survives another client creating a parent first.
+
+    That client's mkdir can make ours fail with EEXIST, and then the next
+    level with ENOENT while this client still caches the parent's absence
+    (NFS); listing the parent again refreshes it.
+    """
+    for attempt in range(3):
+        try:
+            os.makedirs(path, exist_ok=True)
+            return
+        except FileNotFoundError:
+            if attempt == 2:
+                raise
+            os.listdir(os.path.dirname(os.path.dirname(path)))
+
+
 def _unlink(path: str) -> None:
     """Unlink a file that is no longer needed; a failure only leaks space."""
     try:
@@ -234,7 +251,7 @@ class OwnerPool:
         self._seg_n = 0
         self._closed = False
         self.counts = {"dropped_segments": 0, "sealed": 0}
-        os.makedirs(self.dir, exist_ok=True)
+        _makedirs(self.dir)
         # fcntl locks never conflict within a process: guard a second owner here.
         self._real_dir = os.path.realpath(self.dir)
         with _owned_lock:
