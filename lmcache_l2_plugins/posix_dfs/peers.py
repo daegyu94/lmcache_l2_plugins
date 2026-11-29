@@ -426,6 +426,9 @@ class PeerSet:
         if peer.failed is None:
             with peer.lock:
                 peer.table = _Table()  # its keys miss from now
+                fds, peer.data_fds = list(peer.data_fds.values()), {}
+            for fd in fds:  # or they would keep dropped segments on disk
+                os.close(fd)
             peer.failed = why
             logger.error("posix_dfs: peer %s fails closed: %s", peer.pool_id, why)
 

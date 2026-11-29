@@ -140,19 +140,19 @@ def test_crash_after_a_drop_record_finishes_the_drop_at_start(root):
         root,
         """
         pool = make_pool(root)
-        for i in range(9):  # the ninth opens a third segment
+        for i in range(12):  # three full segments: the capacity
             pool.store([item(i, QUARTER)])
         def die(p):
             if p == "drop.after_record":
                 os._exit(9)
         pool_mod.fault_hook = die
-        pool.store([item(9, QUARTER)])  # makes room first: drops the oldest
+        pool.store([item(12, QUARTER)])  # a fourth would not fit: drops one
         """,
     )
     assert len(pool_files(root, kind="seg.")) == 3  # the dropped one is still there
     pool = make_pool(root)
-    assert {key_index(s) for _, s, _ in pool.live()} == set(range(4, 9))
-    for i in range(4, 9):
+    assert {key_index(s) for _, s, _ in pool.live()} == set(range(4, 12))
+    for i in range(4, 12):
         assert read_back(pool, item(i, QUARTER)) == (None, bytes(item(i, QUARTER)[2]))
     assert len(pool_files(root, kind="seg.")) == 2
     _named_files_only(root, pool)

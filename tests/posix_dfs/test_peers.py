@@ -250,7 +250,7 @@ def test_a_stale_entry_after_a_drop_misses_or_reads_the_right_bytes(root, clock)
     seg1 = fmt.seg_name(a.lookup(first[0][0]).seg)
     _settle(peers)
     assert _read(peers, first[0]) == (None, bytes(first[0][2]))  # opens seg1
-    for i in range(4, 10):  # the tenth makes room: the oldest drops
+    for i in range(4, 13):  # the thirteenth needs a fourth segment: one drops
         assert a.store([item(i, QUARTER)])[1]
     assert a.lookup(first[2][0]) is None  # seg1 dropped and unlinked
     reason, data = _read(peers, first[2])
@@ -732,7 +732,7 @@ def test_a_segment_dropped_while_its_file_opens_is_not_kept_open(
     def drop_meanwhile(path, flags):
         fd = real(path, flags)
         if path.endswith(seg1):
-            for i in range(4, 10):  # the owner drops seg1 ...
+            for i in range(4, 13):  # the owner drops seg1 ...
                 a.store([item(i, QUARTER)])
             _settle(peers)  # ... and this reader applies the DROP
         return fd
@@ -1065,3 +1065,22 @@ def test_power_loss_under_a_reader_never_returns_wrong_bytes(root, tmp_path, p_l
     check(nops + 40, expect_hits=True)
     peers.close()
     owner.close()
+
+
+def test_a_failed_peer_keeps_no_segment_open(root, clock):
+    """A malformed log fails the peer and closes its segment fds, which
+    would otherwise keep dropped segments on disk."""
+    a = _owner(root, "a")
+    peers = _reader(root, clock)
+    x = item(1, 9000)
+    a.store([x])
+    seg = fmt.seg_name(a.lookup(x[0]).seg)
+    _settle(peers)
+    assert _read(peers, x) == (None, bytes(x[2]))  # opens the segment
+    a.close()  # its own fds would hide the reader's here
+    assert _fds_on(seg)
+    _append_raw(root, "a", [b"\x05" + bytes(15)])
+    _settle(peers)
+    assert peers.status()["peers_failed"] == ["a"]
+    assert _fds_on(seg) == []
+    peers.close()

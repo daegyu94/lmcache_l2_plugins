@@ -45,7 +45,6 @@ SEGMENTS_PER_POOL = 128
 MIN_SEGMENT_BYTES = 64 << 20
 MAX_SEGMENT_BYTES = 1 << 30
 LOG_MIN_BLOCKS = 1024
-WATERMARK = 0.9
 # close() waits this long for a log write in progress before leaving its fds.
 CLOSE_LOG_WAIT_S = 5.0
 # After a failed append or rotation, a new log is tried at most this often.
@@ -194,7 +193,7 @@ class OwnerPool:
         Args:
             root: Namespace directory.
             pool_id: This server's pool.
-            capacity_bytes: Bytes of segments kept; the oldest go beyond 90 %.
+            capacity_bytes: Bytes of segments kept; the oldest go to make room.
             streams: Segments open for appends at once; objects go round-robin,
                 so concurrent stores write different files (a server may
                 serialize writes to one file).
@@ -250,10 +249,14 @@ class OwnerPool:
             if self._real_dir in _owned:
                 raise PoolBusyError("%s is owned in this process" % self.dir)
             _owned.add(self._real_dir)
-        self._super_fd = self._log_fd = -1
+        self._lock_fd = self._super_fd = self._log_fd = -1
         self._released = False
         try:
-            # Opened once: closing any fd of the file would drop the lock.
+            # Readers never open this file: closing any fd of a locked file
+            # would drop this process's fcntl lock.
+            self._lock_fd = os.open(
+                os.path.join(self.dir, "lock"), os.O_RDWR | os.O_CREAT, 0o644
+            )
             self._super_fd = fmt.open_file(
                 os.path.join(self.dir, "super"), os.O_RDWR | os.O_CREAT
             )
@@ -276,8 +279,9 @@ class OwnerPool:
     ) -> tuple[list[tuple[int, Entry]], bool]:
         """Write a batch, then publish it with one synced append (group commit).
 
-        Old segments are dropped first to make room; the batch never takes the
-        pool above ``capacity_bytes``.
+        When an object needs a new segment that would take the pool above
+        ``capacity_bytes``, the oldest segment that no store is using is
+        dropped first.
 
         Args:
             items: ``(key_hash, storage_key, payload, fmt_fp)`` per object;
@@ -301,22 +305,32 @@ class OwnerPool:
                 )
             if len(skey.encode()) > fmt.MAX_KEY_BYTES:
                 raise ValueError("storage key longer than %d bytes" % fmt.MAX_KEY_BYTES)
-        self._evict(sum(BLOCK + fmt.round_up(it[2].nbytes, BLOCK) for it in items))
-        placed = []
-        ok = True
-        with self._lock:
-            if self._closed or self._superseded:
-                return [], False
-            for i, (khash, skey, src, fp) in enumerate(items):
-                if khash in self._index:
-                    continue
-                at = None if khash in self._placing else self._place(src.nbytes, fp)
-                if at is None:  # in a concurrent store, or no room
-                    ok = False
-                    continue
-                self._placing.add(khash)
-                placed.append((i, khash, skey, src, at))
+        placed: list[tuple[int, bytes, str, memoryview, Entry]] = []
+        ok, n = True, 0
         try:
+            while True:
+                with self._lock:
+                    if self._closed or self._superseded:
+                        return [], False
+                    for khash, skey, src, fp in items[n:]:
+                        if khash in self._index:
+                            n += 1
+                            continue
+                        if khash in self._placing:  # a concurrent store has it
+                            ok = False
+                            n += 1
+                            continue
+                        at = self._place(src.nbytes, fp)
+                        if at is None:  # needs a new segment beyond the capacity
+                            break
+                        self._placing.add(khash)
+                        placed.append((n, khash, skey, src, at))
+                        n += 1
+                if n == len(items):
+                    break
+                if not self._evict_one():  # nothing can drop: the rest fail
+                    ok = False
+                    break
             stored, published = self._write_and_publish(placed)
             if stored and self.on_stored is not None:
                 skeys = {i: skey for i, _, skey, _, _ in placed}
@@ -435,10 +449,11 @@ class OwnerPool:
     def live(self) -> list[tuple[bytes, str, Entry]]:
         """Every indexed object, oldest segment first."""
         with self._lock:
+            # A segment lists a key once per PUT: stored, deleted, stored again.
             return [
                 (k, self._index[k][1], self._index[k][0])
                 for seg, keys in self._segs.items()
-                for k in keys
+                for k in dict.fromkeys(keys)
                 if k in self._index and self._index[k][0].seg == seg
             ]
 
@@ -466,7 +481,10 @@ class OwnerPool:
                 s: fd for s, fd in self._seg_fds.items() if s in self._writing
             }
         for fd in fds:
-            os.close(fd)
+            try:
+                os.close(fd)
+            except OSError:
+                logger.exception("posix_dfs: closing a segment failed")
         # A commit stuck in the filesystem holds _log_lock: then that commit
         # closes the log and super fds and releases the pool when it returns
         # (closing them under it could hand the numbers to other files).
@@ -484,26 +502,32 @@ class OwnerPool:
 
     def _start(self) -> None:
         try:
-            fcntl.lockf(self._super_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.lockf(self._lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as err:
             if err.errno in (errno.EAGAIN, errno.EACCES):
                 raise PoolBusyError("%s is owned by a live server" % self.dir) from err
             # Liveness only: two owners waste space and miss, never mix bytes.
             logger.warning("posix_dfs: no fcntl lock on %s (%s)", self.dir, err)
+        if not fmt.O_DIRECT:
+            raise fmt.MountRefusedError("this platform has no O_DIRECT")
         try:
             fmt.probe_direct(self._super_fd, 2 * BLOCK)
         except OSError as err:
             if err.errno == errno.EINVAL:
                 raise fmt.MountRefusedError("%s has no O_DIRECT" % self.dir) from err
             raise
-        prev = fmt.read_super(self._super_fd)
-        if prev is not None and prev.version != fmt.FORMAT_VERSION:
-            raise fmt.PoolCorruptError(
-                "%s has format version %d" % (self.dir, prev.version)
-            )
+        copies = fmt.read_supers(self._super_fd)
+        for c in copies:
+            if c.version != fmt.FORMAT_VERSION:
+                raise fmt.PoolCorruptError(
+                    "%s has format version %d" % (self.dir, c.version)
+                )
+        names = os.listdir(self.dir)
+        # The newest copy whose log exists: the newer one may name a log that
+        # a failed super write left unsettled and that was removed since.
+        prev = next((c for c in copies if c.log_name in names), None)
         # Above every epoch on disk too: with both super copies torn, readers
         # that saw the old one still follow (they ignore an older epoch).
-        names = os.listdir(self.dir)
         epochs = [
             int(m.group(1))
             for m in (
@@ -513,7 +537,7 @@ class OwnerPool:
         ]
         self._sb = Super(
             seq=prev.seq if prev else 0,
-            epoch=max([prev.epoch if prev else 0] + epochs) + 1,
+            epoch=max([0] + [c.epoch for c in copies] + epochs) + 1,
             nonce=secrets.randbits(63),
             # The replayed log: the first rotation keeps it as the previous one.
             log_name=prev.log_name if prev else "",
@@ -524,13 +548,13 @@ class OwnerPool:
             for n in names:
                 if fmt.SEG_NAME.fullmatch(n):
                     _unlink(os.path.join(self.dir, n))
+        # Before the new log is written, so a full mount has room for it.
+        for n in os.listdir(self.dir):
+            if fmt.LOG_NAME.fullmatch(n) and n != self._sb.log_name:
+                _unlink(os.path.join(self.dir, n))  # its readers see no more appends
         self._log_n = -1
         with self._log_lock:
             self._rotate()
-        keep = {self._sb.log_name, self._prev_log}
-        for n in os.listdir(self.dir):
-            if fmt.LOG_NAME.fullmatch(n) and n not in keep:
-                _unlink(os.path.join(self.dir, n))  # its readers see no more appends
         logger.info(
             "posix_dfs: pool %s epoch %d: %d objects in %d segments",
             self.pool_id,
@@ -649,39 +673,44 @@ class OwnerPool:
         with self._pending_lock:
             self._pending.append(batch)
         with self._log_lock:
-            if batch.done:
-                return
-            with self._pending_lock:
-                group, self._pending = self._pending, []
-            # A store that outlived close() publishes nothing. After a failed
-            # append the log is never appended to again (its next block may
-            # have landed): each commit first tries to start a new one.
-            ok = not self._closed and (self.log_error is None or self._try_rotate())
-            if ok:
+            try:
+                self._commit_locked(batch)
+            finally:
+                if self._closed:  # close() may have timed out waiting for this
+                    self._release_ownership()
+
+    def _commit_locked(self, batch: _Batch) -> None:
+        if batch.done:
+            return
+        with self._pending_lock:
+            group, self._pending = self._pending, []
+        # A store that outlived close() publishes nothing. After a failed
+        # append the log is never appended to again (its next block may
+        # have landed): each commit first tries to start a new one.
+        ok = not self._closed and (self.log_error is None or self._try_rotate())
+        if ok:
+            try:
+                self._append([r for b in group for r in b.recs])
+            except OSError as err:
+                logger.exception("posix_dfs: log append failed; starting a new log")
+                ok = False
+                self.log_error = "append failed: %s" % err
+                self._try_rotate()
+        if ok:
+            # Indexed under the log lock, so a rotation never misses them.
+            with self._lock:
+                for b in group:
+                    for khash, skey, e in b.puts:
+                        self._index[khash] = (e, skey)
+                        self._segs[e.seg].append(khash)
+            live_blocks = -(-len(self._index) * 128 // BLOCK)
+            if self._log_next > max(LOG_MIN_BLOCKS, 4 * live_blocks):
                 try:
-                    self._append([r for b in group for r in b.recs])
-                except OSError as err:
-                    logger.exception("posix_dfs: log append failed; starting a new log")
-                    ok = False
-                    self.log_error = "append failed: %s" % err
-                    self._try_rotate()
-            if ok:
-                # Indexed under the log lock, so a rotation never misses them.
-                with self._lock:
-                    for b in group:
-                        for khash, skey, e in b.puts:
-                            self._index[khash] = (e, skey)
-                            self._segs[e.seg].append(khash)
-                live_blocks = -(-len(self._index) * 128 // BLOCK)
-                if self._log_next > max(LOG_MIN_BLOCKS, 4 * live_blocks):
-                    try:
-                        self._rotate()
-                    except OSError:  # the current log still works: retried later
-                        logger.exception("posix_dfs: log compaction failed")
-            for b in group:
-                b.ok, b.done = ok, True
-            if self._closed:  # close() may have timed out waiting for this
-                self._release_ownership()
+                    self._rotate()
+                except OSError:  # the current log still works: retried later
+                    logger.exception("posix_dfs: log compaction failed")
+        for b in group:
+            b.ok, b.done = ok, True
 
     def _try_rotate(self) -> bool:
         """Start a new log (caller holds ``_log_lock``); False if that failed.
@@ -755,6 +784,7 @@ class OwnerPool:
                 # acknowledge nothing until a later rotation settles it.
                 self.log_error = "super write failed; the current log is unknown"
                 self._unsettled.append(name)
+                self._prune_unsettled()
             else:
                 _unlink(os.path.join(self.dir, name))
             raise
@@ -776,26 +806,34 @@ class OwnerPool:
     # Eviction
     # ------------------------------------------------------------------
 
-    def _evict(self, need: int) -> None:
-        """Drop the oldest segments until ``need`` more bytes fit the watermark.
+    def _prune_unsettled(self) -> None:
+        """Keep only the unsettled log ``super`` names now, if it can be read.
 
-        Segments still open or being written are never dropped.
+        Failed super writes all target the same copy, so at most one of
+        their logs is named; if the read fails, all are kept.
         """
-        with self._evict_lock:
-            while True:
-                with self._lock:
-                    if self._closed:
-                        return  # a store that outlived close(): leave the files
-                    used = sum(self._seg_size.values())
-                    if used + need <= WATERMARK * self.capacity_bytes:
-                        return
-                    busy = {c[0] for c in self._open if c is not None} | set(
-                        self._writing
-                    )
-                    victim = next((s for s in self._segs if s not in busy), None)
-                    if victim is None:
-                        return
-                self._drop(victim)
+        try:
+            cur = fmt.read_super(self._super_fd)
+        except OSError:
+            return
+        named = cur.log_name if cur is not None else ""
+        for n in self._unsettled:
+            if n != named:
+                _unlink(os.path.join(self.dir, n))
+        self._unsettled = [n for n in self._unsettled if n == named]
+
+    def _evict_one(self) -> bool:
+        """Drop the oldest segment no store is using; False if there is none."""
+        with self._evict_lock:  # one drop at a time
+            with self._lock:
+                if self._closed or self._superseded:
+                    return False  # a later owner may index these segments
+                busy = {c[0] for c in self._open if c is not None} | set(self._writing)
+                victim = next((s for s in self._segs if s not in busy), None)
+            if victim is None:
+                return False
+            self._drop(victim)
+            return True
 
     def _release_ownership(self) -> None:
         """Close the log and super fds once, then let this process reopen the pool.
@@ -811,6 +849,9 @@ class OwnerPool:
         if self._super_fd >= 0:
             os.close(self._super_fd)
             self._super_fd = -1
+        if self._lock_fd >= 0:  # last: closing it drops the fcntl lock
+            os.close(self._lock_fd)
+            self._lock_fd = -1
         with _owned_lock:
             _owned.discard(self._real_dir)
 

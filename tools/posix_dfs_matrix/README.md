@@ -41,8 +41,9 @@ python3 summarize.py nfs42           # per-scenario details
 Scenarios: `probe` filesystem semantics; `1` cross-client hits (4 owners x 64
 objects); `2` join and leave; `3` kill -9 mid-store, then the pool is opened
 on another client and its published keys must hit right away; `5` capacity
-(each pool stores 1.5x its capacity; usage stays under it, objects read
-before are copied forward); `5b` ENOSPC; `6` store/drop race (a small owner pool that drops a
+(each pool stores 3x its capacity, then half of it in one batch; usage,
+also of the segment files, stays under it and the newest objects hit);
+`5b` ENOSPC (some stores fail, the published objects still hit); `6` store/drop race (a small owner pool that drops a
 segment every few stores, readers read live and dropped names; `--race-s`);
 `6l` the same race with the owner's payload landing 50 ms after its PUT.
 Every race fails unless every open succeeded and some read validated; a

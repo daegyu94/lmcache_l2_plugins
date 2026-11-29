@@ -161,6 +161,10 @@ def main() -> None:
                 lambda i=i: httpx.get(http(i) + "/healthcheck", timeout=1).is_success,
                 "ready %d" % i,
             )
+        time.sleep(2)
+        # A server left over from an earlier run answers on the same address.
+        dead = [i for i, p in procs.items() if p.poll() is not None]
+        assert not dead, "servers %s exited (port taken by an old run?)" % dead
         data = {}
         for i in procs:
             c = client(i)

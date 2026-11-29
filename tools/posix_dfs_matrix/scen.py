@@ -570,9 +570,15 @@ def scen_5() -> dict:
         big = ["n%d:b:%d" % (i, k) for k in range(cap // 2)]
         got = a.call("store", names=big, sizes=[1 << 20] * len(big), batch=len(big))
         st = a.call("status")
+        pdir = os.path.join(root(i, r.ns), "pools", "n%d" % i)
         res[i] = {
             "stored": stored,
             "big_batch_stored": got["stored"],
+            "segment_file_bytes": sum(
+                os.stat(os.path.join(pdir, n)).st_size
+                for n in os.listdir(pdir)
+                if n.startswith("seg.")
+            ),
             "used_after_single": used_single,
             "used_bytes": st["used_bytes"],
             "dropped_segments": st["dropped_segments"],
@@ -590,7 +596,12 @@ def scen_5() -> dict:
         for i in ags
     }
     usage_ok = all(
-        max(v["used_bytes"], v["used_after_single"]) <= cap << 20 for v in res.values()
+        max(v["used_bytes"], v["used_after_single"], v["segment_file_bytes"])
+        <= cap << 20
+        for v in res.values()
+    )
+    hits_ok = all(v["newest_reads"].get("own_ok") == 8 for v in res.values()) and all(
+        c.get("peer_ok") == 8 for c in peers.values()
     )
     w = sum(wrong(v["newest_reads"]) for v in res.values()) + sum(
         wrong(c) for c in peers.values()
@@ -600,8 +611,9 @@ def scen_5() -> dict:
         peer_newest_reads=peers,
         capacity_bytes=cap << 20,
         usage_ok=usage_ok,
+        hits_ok=hits_ok,
         wrong=w,
-        passed=usage_ok and w == 0,
+        passed=usage_ok and hits_ok and w == 0,
     )
     return r.finish()
 
@@ -651,6 +663,8 @@ def scen_5b() -> dict:
         status=st,
         reads=rd,
         wrong=wrong(rd),
+        # The filesystem filled up, and what was published still reads back.
+        passed=s["failed_batches"] > 0 and rd.get("own_ok", 0) > 0 and wrong(rd) == 0,
     )
     out = r.finish()
     shutil.rmtree(

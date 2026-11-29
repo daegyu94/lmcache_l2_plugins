@@ -673,3 +673,72 @@ def test_own_only_load_of_a_key_deleted_before_it_runs_misses(root, monkeypatch)
             release.set()
         a.close()
         b.close()
+
+
+def _refresh_loops():
+    return [t for t in threading.enumerate() if t.name == "posix-dfs-refresh"]
+
+
+def test_a_failed_constructor_releases_what_it_opened(root, monkeypatch):
+    """An error after the pool and peers were opened unwinds them: the pool
+    of the same id opens again and no refresh thread is left."""
+    before = len(_refresh_loops())
+    real, calls = adapter_mod.create_event_notifier, []
+
+    def second_fails():
+        calls.append(1)
+        if len(calls) == 2:
+            raise OSError(24, "too many open files")
+        return real()
+
+    monkeypatch.setattr(adapter_mod, "create_event_notifier", second_fails)
+    with pytest.raises(OSError):
+        make_adapter(root)
+    monkeypatch.undo()
+    deadline = time.monotonic() + 10
+    while len(_refresh_loops()) > before:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    make_adapter(root).close()  # the pool lock was released
+
+
+def test_close_runs_every_step_even_if_one_raises(root, monkeypatch):
+    old = set(_refresh_loops())
+    adapter = make_adapter(root)
+    (loop,) = set(_refresh_loops()) - old
+    fds = [
+        adapter.get_store_event_fd(),
+        adapter.get_lookup_and_lock_event_fd(),
+        adapter.get_load_event_fd(),
+    ]
+    real = pool_mod.OwnerPool.close
+
+    def close_then_raise(self):
+        real(self)
+        raise OSError(5, "injected")
+
+    monkeypatch.setattr(pool_mod.OwnerPool, "close", close_then_raise)
+    with pytest.raises(OSError):
+        adapter.close()
+    monkeypatch.undo()
+    for fd in fds:  # the event fds were closed
+        with pytest.raises(OSError):
+            os.fstat(fd)
+    deadline = time.monotonic() + 10
+    while loop.is_alive():  # the peers were closed too
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    make_adapter(root).close()
+
+
+def test_a_key_stored_again_after_a_delete_is_listed_once(root):
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc(), num_workers=1)
+    try:
+        for _ in range(2):
+            assert store(adapter, [key(1)], [arena.obj((4, 256))])
+            adapter.delete([key(1)])
+        assert store(adapter, [key(1)], [arena.obj((4, 256))])
+        assert [e.key for e in list_all(adapter)] == [key(1).to_encoded_object_key()]
+    finally:
+        adapter.close()

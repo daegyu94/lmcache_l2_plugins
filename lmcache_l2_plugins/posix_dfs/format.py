@@ -200,8 +200,8 @@ class Super:
         return cls(f[2], f[3], f[4], f[5].rstrip(b"\0").decode(), f[1])
 
 
-def read_super(fd: int) -> Optional[Super]:
-    """Return the newer valid copy, or None if neither is valid.
+def read_supers(fd: int) -> list[Super]:
+    """Return the valid copies, newest first.
 
     Newer is by ``(epoch, seq)``, as readers order them: a stopped owner's late
     write of a higher ``seq`` must not win over a later start.
@@ -210,7 +210,13 @@ def read_super(fd: int) -> Optional[Super]:
     n = os.preadv(fd, [buf], 0)
     copies = [Super.decode(buf[i * BLOCK : (i + 1) * BLOCK]) for i in range(n // BLOCK)]
     valid = [c for c in copies if c is not None]
-    return max(valid, key=lambda c: (c.epoch, c.seq)) if valid else None
+    return sorted(valid, key=lambda c: (c.epoch, c.seq), reverse=True)
+
+
+def read_super(fd: int) -> Optional[Super]:
+    """Return the newer valid copy, or None if neither is valid."""
+    copies = read_supers(fd)
+    return copies[0] if copies else None
 
 
 def write_super(fd: int, sb: Super) -> None:

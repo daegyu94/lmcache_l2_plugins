@@ -66,6 +66,7 @@ single-process tier, and sharing it would tie a POSIX DFS tier to NIXL.
 ## 3. Layout
 
 ```
+<root>/pools/<id>/lock                  empty; the owner's fcntl lock (readers never open it)
 <root>/pools/<id>/super                 two 4 KiB copies: version, seq, epoch, nonce, log name
 <root>/pools/<id>/seg.<e>.<nonce>.<n>   segment files, preallocated, each byte range written once
 <root>/pools/<id>/log.<e>.<nonce>.<n>   manifest: sealed 4 KiB blocks of PUT, DEL, DROP records
@@ -121,7 +122,10 @@ and names are never reused. So any version of those bytes a read can return is
 either that object's bytes or bytes that were never a complete write of them:
 zeros, a hole, a partial or late write, a reader-side stale cache, a stale
 replica, corruption. Every one of those fails the header or the CRC unless a
-2^-32 collision happens. If s was dropped, the read fails (ENOENT, ESTALE) or
+2^-32 collision happens: CRC32 detects every error burst up to 32 bits, and a
+larger one, such as a zeroed or torn block, passes with probability 2^-32 per
+bad read. That bound holds for accidental damage only (§10: the CRC is not a
+MAC). If s was dropped, the read fails (ENOENT, ESTALE) or
 returns s's bytes through a held fd; a handle that came to refer to another
 file would carry another segment's header. Hence S, with nothing assumed of
 the filesystem's visibility, ordering or locking.
@@ -159,23 +163,32 @@ Own reads are validated the same way; an own object that fails with `short`,
   for them at most `refresh_ms` and skips a peer whose last refresh has not
   returned, so a peer whose files block (a partitioned owner's caps, a hung
   `hard` mount) delays only itself.
-- **Peer reads** run on their own executor (own-pool loads never use it): a
-  new read is refused (`busy`) while `max_reads - 1` reads are in flight on
-  its peer, so reads blocked on one pool cannot take every I/O thread.
+- **Peer reads** run on their own executor (loads of own keys only never use
+  it): a new read is refused (`busy`) while `max_reads - 1` reads (at least
+  1) are in flight on its peer. One hung pool therefore leaves a thread for
+  the others, but two hung pools, or `num_workers = 1`, can take every peer
+  thread; own stores and own loads keep running either way. A peer whose log
+  fails to parse is closed: its keys miss and its segment fds are released
+  until its `super` changes.
 - Peer files are opened read-only (no write caps held by readers). The index
   stores one packed entry per key (about 170 bytes).
 
 ## 7. Eviction
 
-- Before a store places its objects, the oldest segments that are neither
-  open nor being written are dropped until the batch fits under 90 % of
-  `capacity`: DROP is appended, the owner closes its fd and unlinks the file,
-  and the dropped keys are reported to LMCache. A store never creates a
-  segment beyond `capacity`; objects that do not fit fail the task (LMCache
-  retries them later).
+- When a store needs a new segment that would take the pool above
+  `capacity`, the oldest segment that is neither open nor being written is
+  dropped first (one at a time): DROP is appended, the owner closes its fd
+  and unlinks the file, and the dropped keys are reported to LMCache. If no
+  segment can drop (all are in use by stores), the objects that do not fit
+  fail the task; LMCache retries them later. A batch of keys that are all
+  stored already drops nothing.
 - A store reports its keys to LMCache before its segments can drop, and a
   drop reports its keys after DROP, so LMCache never sees a drop before the
-  store of the same object.
+  store of the same object. Deletes and self-heal are not ordered with a
+  store of the same key that is between publish and its report: in that race
+  a listener can count a deleted key as stored (or miss a re-stored one)
+  until the next listing; loads are not affected, as they use the pool's
+  index.
 - This is FIFO at segment granularity, and hits do not keep an object. In a
   trace simulation of 4 servers with random routing (simulation script and
   results in the PR; Mooncake toolagent and conversation, Bailian traceA and
@@ -202,8 +215,9 @@ Own reads are validated the same way; an own object that fails with `short`,
   nonce (above every epoch named on disk, also when both `super` copies are
   torn), replay the newest log by `(epoch, seq)` (PUT, DEL, DROP), keep
   entries whose segment file exists, write a compacted log and a `super`
-  naming it, unlink segments the log does not name and every log except the
-  new one and the replayed one. The plugin itself never waits.
+  naming it (other logs are unlinked before it is written, so a full mount
+  has room for it), unlink segments the log does not name. The plugin itself
+  never waits.
 - **kill -9:** the dead process's lock goes with it; the next start replays
   the synced log at once. Writes that never got a PUT are lost.
 - **Node loss:** the dead client's lock stays until the filesystem expires it
@@ -223,8 +237,10 @@ Own reads are validated the same way; an own object that fails with `short`,
   space, never wrong bytes (§5).
 - **Zombie owner** (stopped, then resumed after another start took over): it
   appends to its own segments and old log, which readers no longer follow;
-  its new objects are lost, not mixed. Before it writes `super` it reads it,
-  and if a later epoch is there it stops storing for good. That narrows but
+  its new objects are lost, not mixed. Until it sees the later epoch it may
+  also drop segments the successor replayed (their keys then miss). Before
+  it writes `super` it reads it, and if a later epoch is there it stops
+  storing and dropping for good. That narrows but
   does not close the window: a successor that starts between the read and
   the write can have its `super` copy overwritten; readers and the next
   start then follow the zombie's log, which costs misses, never wrong bytes.
@@ -240,8 +256,9 @@ Own reads are validated the same way; an own object that fails with `short`,
   log (at most once a second), and stores fail until one does (`log_error` in
   the status). A failure while writing `super` during a rotation leaves it
   unknown which log a restart follows, so the new log is kept and stores fail
-  until a later rotation succeeds. Each rotation keeps the previous log, as
-  the other `super` copy names it: a start that cannot read the newer copy
+  until a later rotation succeeds; after four such logs, rotations stop
+  until a restart removes them. Each rotation keeps the previous log, as the
+  other `super` copy names it: a start that cannot read the newer copy
   replays that log instead of starting empty.
 - **Delete errors:** a DEL that cannot be written is logged; after a restart
   the key is back with its own valid bytes.

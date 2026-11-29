@@ -56,7 +56,7 @@ lmcache server ... --l2-adapter '{
 |---|---|---|
 | `root` | required | namespace directory, the same path on every server |
 | `pool_id` | required | this server's pool: unique, and stable across restarts |
-| `capacity_gb` | required | pool size; the oldest segments are dropped beyond 90 % of it |
+| `capacity_gb` | required | pool size; the oldest segment is dropped when a new one would exceed it |
 | `refresh_ms` | 200 | the reader's tick: each tick reads the new manifest records of up to 16 other pools |
 | `num_workers` | 4 | I/O threads, and as many again for loads from other pools |
 
@@ -96,9 +96,9 @@ Settings that keep hits high:
   the pools directory is listed every 10 ticks). A key
   found in another pool is a lookup hint; the load reads that pool's segment
   and validates it.
-- **Evict**: before a store, the owner drops its oldest segments until the
-  new objects fit under 90 % of `capacity_gb` (FIFO; hits do not keep an
-  object). Segment size is automatic (about capacity / 128).
+- **Evict**: when a store needs a new segment beyond `capacity_gb`, the
+  owner drops its oldest segment first (FIFO; hits do not keep an object).
+  Segment size is automatic (about capacity / 128).
 - **Restart**: the pool is replayed from its manifest at once; nothing in the
   plugin waits.
 - Each server indexes the first 32 other pools it finds in the namespace.
@@ -114,8 +114,9 @@ Settings that keep hits high:
 - **Power loss**: recently stored objects can be lost; they come back as
   misses (on a filesystem that loses even synced names, the whole pool).
 - **Hung peer pool or mount**: only the reads of that pool fail. Loads stuck
-  on it are capped so that I/O threads stay free; further loads miss as
-  `busy`. A hang of the own pool blocks its stores. Adapter `close()` waits
+  on one pool take at most `num_workers - 1` peer threads; further loads of
+  it miss as `busy`. Two hung pools, or `num_workers` 1, can take every peer
+  thread; own stores and loads keep their own threads. A hang of the own pool blocks its stores. Adapter `close()` waits
   30 s for stuck tasks, then raises.
 - **Log write errors**: stores fail (`log_error` in the status) until a new
   manifest log can be started; reads go on.

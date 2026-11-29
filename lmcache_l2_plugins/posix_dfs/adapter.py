@@ -16,6 +16,7 @@ from __future__ import annotations
 
 # Standard
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any, Callable, Optional
 import logging
 import re
@@ -142,7 +143,7 @@ class PosixDfsL2AdapterConfig(L2AdapterConfigBase):
             "- pool_id (str): this server's pool name, unique in the "
             "namespace (required)\n"
             "- capacity_gb (float): pool capacity in GiB; the oldest segments "
-            "are dropped beyond 90 %% of it (required)\n"
+            "are dropped when a new one would exceed it (required)\n"
             "- refresh_ms (int): peer refresh period (default 200)\n"
             "- num_workers (int): I/O threads for this pool, and as many "
             "again for loads from other pools (default 4)\n"
@@ -180,28 +181,32 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 or the mount has no O_DIRECT.
             OSError: The filesystem refused O_DIRECT or an I/O failed.
         """
-        self._pool = OwnerPool(
-            config.root,
-            config.pool_id,
-            capacity_bytes=int(config.capacity_gb * (1 << 30)),
-            streams=config.num_workers,
-        )
         if l1_memory_desc is not None and l1_memory_desc.align_bytes < _MIN_L1_ALIGN:
-            self._pool.close()
             raise ValueError(
                 "posix_dfs uses O_DIRECT and needs l1 align_bytes >= %d, got %d"
                 % (_MIN_L1_ALIGN, l1_memory_desc.align_bytes)
             )
-        try:
+        with ExitStack() as undo:  # releases what was opened if a step fails
+            self._pool = OwnerPool(
+                config.root,
+                config.pool_id,
+                capacity_bytes=int(config.capacity_gb * (1 << 30)),
+                streams=config.num_workers,
+            )
+            undo.callback(self._pool.close)
             self._peers = PeerSet(
                 config.root,
                 config.pool_id,
                 config.refresh_ms / 1000,
                 max_reads=config.num_workers,
             )
-        except BaseException:
-            self._pool.close()
-            raise
+            undo.callback(self._peers.close)
+            self._store_efd = create_event_notifier()
+            undo.callback(self._store_efd.close)
+            self._lookup_efd = create_event_notifier()
+            undo.callback(self._lookup_efd.close)
+            self._load_efd = create_event_notifier()
+            undo.pop_all()
         # The pool evicts by itself (whole segments), so LMCache's eviction
         # controller is given no capacity to drive; it learns of drops here.
         super().__init__(max_capacity_bytes=0)
@@ -215,9 +220,6 @@ class PosixDfsL2Adapter(L2AdapterInterface):
         )
         self._announced = False  # recovered objects, once the identity is set
         self._tags = MemoryTags(MemorySegment.STORAGE, MemoryResidency.LOCAL)
-        self._store_efd = create_event_notifier()
-        self._lookup_efd = create_event_notifier()
-        self._load_efd = create_event_notifier()
         self._lock = threading.Lock()
         self._next_task_id: L2TaskId = 0
         self._completed_store: dict[L2TaskId, L2StoreResult] = {}
@@ -463,11 +465,16 @@ class PosixDfsL2Adapter(L2AdapterInterface):
                 with self._lock:  # after shutdown: no task can be added any more
                     running = list(self._tasks)
                 self._stuck = wait(running, timeout=CLOSE_WAIT_S).not_done
-                self._peers.close()
-                self._pool.close()
-                self._store_efd.close()
-                self._lookup_efd.close()
-                self._load_efd.close()
+                # Each step runs even if an earlier one raised.
+                with ExitStack() as steps:
+                    for step in (
+                        self._load_efd.close,
+                        self._lookup_efd.close,
+                        self._store_efd.close,
+                        self._pool.close,
+                        self._peers.close,
+                    ):
+                        steps.callback(step)
             stuck = [f for f in self._stuck if not f.done()]
         if stuck:
             raise RuntimeError(
