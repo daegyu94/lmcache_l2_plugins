@@ -115,6 +115,9 @@ def session(kind: str, fracs: list, block: int, a, logdir: str, emit) -> None:
         if len(read_offs) != len(NODES) * a.preload:
             raise RuntimeError("preload stored %d of %d batches" % (len(read_offs), len(NODES) * a.preload))
         rdy = each(lambda i: agents[i].call("ready", offs=read_offs))
+        if a.read_pools:  # skew: every instance reads only these pools' batches
+            pools = {int(x) for x in a.read_pools.split(",")}
+            read_offs = [o for o in read_offs if o // SPAN in pools]
         if any(r["missing"] for r in rdy.values()):
             raise RuntimeError("preloaded batches not visible: %s" % rdy)
         if a.diag_nocheck:  # diagnostics: reads skip the payload checks
@@ -167,6 +170,7 @@ def main() -> None:
     ap.add_argument("--cap-gb", type=float, default=200.0)
     ap.add_argument("--no-repeat", action="store_true")
     ap.add_argument("--diag-nocheck", action="store_true")
+    ap.add_argument("--read-pools", default="", help="e.g. 1: read only n1's batches")
     ap.add_argument("--quota-gb", type=float, default=0.0)
     ap.add_argument("--quota-lift-s", type=float, default=0.0)
     ap.add_argument("--srvstats", default="none", choices=["none", "nfs", "ceph", "lattice", "gluster"])
