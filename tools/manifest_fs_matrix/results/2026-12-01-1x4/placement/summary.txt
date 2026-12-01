@@ -1,0 +1,24 @@
+=== skewdiag
+fs_native b0 load 19.99 ds1 7.43 (47%) ds2 8.41 (53%)
+mfs4 b0 load 20.61 ds1 8.74 (51%) ds2 8.56 (49%)
+mfs16 b0 load 18.82 ds1 8.89 (56%) ds2 7.02 (44%)
+fs_native b1 load 19.81 ds1 8.13 (53%) ds2 7.31 (47%)
+mfs4 b1 load 14.25 ds1 2.76 (23%) ds2 9.23 (77%)
+mfs16 b1 load 18.78 ds1 8.97 (57%) ds2 6.83 (43%)
+fs_native b2 load 20.51 ds1 7.84 (50%) ds2 7.90 (50%)
+mfs4 b2 load 14.26 ds1 2.77 (23%) ds2 9.04 (77%)
+mfs16 b2 load 18.75 ds1 8.06 (54%) ds2 6.80 (46%)
+=== glusterbal
+GB_OPT cluster.read-hash-mode                   1 (DEFAULT)
+mfs4 b0 load 4.25 ds1 3.22 (88%) ds2 0.45 (12%)
+mfs16 b0 load 8.55 ds1 4.99 (70%) ds2 2.14 (30%)
+fs_native b0 load 8.46 ds1 4.02 (66%) ds2 2.11 (34%)
+mfs4 b1 load 6.18 ds1 3.02 (60%) ds2 2.02 (40%)
+mfs16 b1 load 8.64 ds1 5.11 (70%) ds2 2.15 (30%)
+fs_native b1 load 7.79 ds1 3.53 (64%) ds2 1.98 (36%)
+mfs4 b2 load 8.86 ds1 2.79 (38%) ds2 4.49 (62%)
+mfs16 b2 load 9.93 ds1 5.14 (62%) ds2 3.17 (38%)
+mfs4 b3 load 6.79 ds1 3.18 (56%) ds2 2.48 (44%)
+mfs16 b3 load 9.72 ds1 4.94 (61%) ds2 3.15 (39%)
+
+[exited with code 0]

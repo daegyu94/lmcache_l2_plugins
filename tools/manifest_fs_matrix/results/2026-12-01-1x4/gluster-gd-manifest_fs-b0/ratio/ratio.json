@@ -1,0 +1,82 @@
+{
+ "args": {
+  "fs": "gluster-gd-manifest_fs-b0",
+  "kinds": "manifest_fs",
+  "fracs": "0",
+  "blocks": 1,
+  "secs": 20.0,
+  "keys": 32,
+  "size_kb": 4096,
+  "align": 4096,
+  "workers": 2,
+  "preload": 8,
+  "cap_gb": 200.0,
+  "no_repeat": true,
+  "diag_nocheck": false,
+  "quota_gb": 0.0,
+  "quota_lift_s": 0.0,
+  "srvstats": "gluster"
+ },
+ "runs": [
+  {
+   "kind": "manifest_fs",
+   "frac": 0.0,
+   "block": 0,
+   "store_gibps": 0.0,
+   "load_gibps": 7.3,
+   "store_p50_ms": null,
+   "store_p99_ms": null,
+   "store_n": 0,
+   "load_p50_ms": 132.24,
+   "load_p99_ms": 234.07,
+   "load_n": 1168,
+   "hit": 1.0,
+   "store_share": 0.0,
+   "counts": {
+    "store_tries": 0,
+    "store_ok_keys": 0,
+    "store_fail": 0,
+    "load_tries": 1168,
+    "keys_asked": 37376,
+    "lookup_hits": 37376,
+    "loaded": 37376
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "brick_meta": 0,
+    "brick_data": 0
+   },
+   "total_gibps": 7.3,
+   "cpu_s_per_gib": 0.32,
+   "cores_per_node": 0.58,
+   "preload_batches": 32,
+   "ready_s": 0.074
+  }
+ ],
+ "summary": {
+  "manifest_fs@0": {
+   "total_gibps": [
+    7.3,
+    7.3,
+    7.3
+   ],
+   "store_gibps": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "load_gibps": [
+    7.3,
+    7.3,
+    7.3
+   ],
+   "hit": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ }
+}
