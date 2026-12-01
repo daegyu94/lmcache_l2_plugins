@@ -1,0 +1,902 @@
+{
+ "args": {
+  "fs": "nfs42",
+  "reps": 3,
+  "rounds": 32,
+  "size_kb": 16384,
+  "in_flight": 4,
+  "num_keys": 1,
+  "mfs_workers": 4,
+  "mfs_io": 64,
+  "ceph_object_size": 0,
+  "ceph_stripe_unit": 0,
+  "ceph_stripe_count": 0,
+  "kinds": "fs_native,manifest_fs",
+  "align": 1048576,
+  "clients": "1,4",
+  "mode": "tput",
+  "srvstats": "none"
+ },
+ "runs": {
+  "fs_native_c1": {
+   "summary": {
+    "store": {
+     "per_client_gibps_med": 1.253,
+     "aggregate_gibps_med": 1.253
+    },
+    "load": {
+     "per_client_gibps_med": 2.916,
+     "aggregate_gibps_med": 2.916
+    },
+    "cpu_s_per_gib_med": 0.7351,
+    "failed": 0
+   },
+   "reps": [
+    {
+     "1": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 47.11,
+       "ms_p50": 49.77,
+       "mbps": 1381.07
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.43,
+       "ms_p50": 0.4,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 23.25,
+       "ms_p50": 22.82,
+       "mbps": 2828.67
+      },
+      "cpu_s": 3.147,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7405
+     },
+     "srv": {}
+    },
+    {
+     "1": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 50.12,
+       "ms_p50": 49.89,
+       "mbps": 1280.73
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.41,
+       "ms_p50": 0.35,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 22.34,
+       "ms_p50": 21.48,
+       "mbps": 2985.95
+      },
+      "cpu_s": 3.124,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7351
+     },
+     "srv": {}
+    },
+    {
+     "1": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 49.9,
+       "ms_p50": 49.84,
+       "mbps": 1282.69
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.44,
+       "ms_p50": 0.41,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 19.61,
+       "ms_p50": 18.35,
+       "mbps": 3331.49
+      },
+      "cpu_s": 3.114,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7327
+     },
+     "srv": {}
+    }
+   ]
+  },
+  "manifest_fs_c1": {
+   "summary": {
+    "store": {
+     "per_client_gibps_med": 1.122,
+     "aggregate_gibps_med": 1.122
+    },
+    "load": {
+     "per_client_gibps_med": 2.742,
+     "aggregate_gibps_med": 2.742
+    },
+    "cpu_s_per_gib_med": 0.8435,
+    "failed": 0
+   },
+   "reps": [
+    {
+     "1": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 56.1,
+       "ms_p50": 56.27,
+       "mbps": 1149.01
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.02,
+       "ms_p50": 0.01,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 23.64,
+       "ms_p50": 24.57,
+       "mbps": 2807.68
+      },
+      "cpu_s": 3.585,
+      "rc": 0,
+      "cpu_s_per_gib": 0.8435
+     },
+     "srv": {}
+    },
+    {
+     "1": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 57.64,
+       "ms_p50": 56.03,
+       "mbps": 1118.04
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.01,
+       "ms_p50": 0.01,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 21.17,
+       "ms_p50": 19.96,
+       "mbps": 3080.78
+      },
+      "cpu_s": 3.567,
+      "rc": 0,
+      "cpu_s_per_gib": 0.8393
+     },
+     "srv": {}
+    },
+    {
+     "1": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 52.32,
+       "ms_p50": 50.79,
+       "mbps": 1234.08
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.02,
+       "ms_p50": 0.02,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 24.04,
+       "ms_p50": 23.22,
+       "mbps": 2784.58
+      },
+      "cpu_s": 3.586,
+      "rc": 0,
+      "cpu_s_per_gib": 0.8438
+     },
+     "srv": {}
+    }
+   ]
+  },
+  "fs_native_c4": {
+   "summary": {
+    "store": {
+     "per_client_gibps_med": 0.749,
+     "aggregate_gibps_med": 2.996
+    },
+    "load": {
+     "per_client_gibps_med": 2.846,
+     "aggregate_gibps_med": 11.334
+    },
+    "cpu_s_per_gib_med": 0.6174,
+    "failed": 0
+   },
+   "reps": [
+    {
+     "1": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 88.1,
+       "ms_p50": 89.94,
+       "mbps": 739.76
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.31,
+       "ms_p50": 0.29,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 23.57,
+       "ms_p50": 23.39,
+       "mbps": 2799.88
+      },
+      "cpu_s": 2.67,
+      "rc": 0,
+      "cpu_s_per_gib": 0.6282
+     },
+     "2": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 88.09,
+       "ms_p50": 90.83,
+       "mbps": 739.66
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.46,
+       "ms_p50": 0.33,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 20.96,
+       "ms_p50": 20.9,
+       "mbps": 3078.79
+      },
+      "cpu_s": 2.48,
+      "rc": 0,
+      "cpu_s_per_gib": 0.5835
+     },
+     "3": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 86.09,
+       "ms_p50": 89.77,
+       "mbps": 766.38
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.48,
+       "ms_p50": 0.4,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 22.37,
+       "ms_p50": 20.46,
+       "mbps": 3026.37
+      },
+      "cpu_s": 2.582,
+      "rc": 0,
+      "cpu_s_per_gib": 0.6075
+     },
+     "4": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 85.89,
+       "ms_p50": 90.52,
+       "mbps": 767.26
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.4,
+       "ms_p50": 0.33,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 25.45,
+       "ms_p50": 24.34,
+       "mbps": 2582.11
+      },
+      "cpu_s": 2.599,
+      "rc": 0,
+      "cpu_s_per_gib": 0.6115
+     },
+     "srv": {}
+    },
+    {
+     "1": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 87.36,
+       "ms_p50": 91.36,
+       "mbps": 756.61
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.39,
+       "ms_p50": 0.35,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 23.23,
+       "ms_p50": 23.63,
+       "mbps": 2828.97
+      },
+      "cpu_s": 2.404,
+      "rc": 0,
+      "cpu_s_per_gib": 0.5656
+     },
+     "2": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 85.67,
+       "ms_p50": 90.67,
+       "mbps": 766.85
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.31,
+       "ms_p50": 0.3,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 20.25,
+       "ms_p50": 19.61,
+       "mbps": 3209.08
+      },
+      "cpu_s": 2.681,
+      "rc": 0,
+      "cpu_s_per_gib": 0.6308
+     },
+     "3": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 83.64,
+       "ms_p50": 90.91,
+       "mbps": 792.31
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.54,
+       "ms_p50": 0.51,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 21.76,
+       "ms_p50": 21.16,
+       "mbps": 2999.33
+      },
+      "cpu_s": 2.649,
+      "rc": 0,
+      "cpu_s_per_gib": 0.6233
+     },
+     "4": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 85.28,
+       "ms_p50": 90.75,
+       "mbps": 780.07
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.54,
+       "ms_p50": 0.49,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 24.29,
+       "ms_p50": 23.03,
+       "mbps": 2713.99
+      },
+      "cpu_s": 2.592,
+      "rc": 0,
+      "cpu_s_per_gib": 0.6099
+     },
+     "srv": {}
+    },
+    {
+     "1": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 87.37,
+       "ms_p50": 92.38,
+       "mbps": 755.91
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.52,
+       "ms_p50": 0.48,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 23.61,
+       "ms_p50": 23.29,
+       "mbps": 2787.87
+      },
+      "cpu_s": 2.695,
+      "rc": 0,
+      "cpu_s_per_gib": 0.6341
+     },
+     "2": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 87.31,
+       "ms_p50": 91.74,
+       "mbps": 756.58
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.33,
+       "ms_p50": 0.3,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 20.71,
+       "ms_p50": 20.59,
+       "mbps": 3115.03
+      },
+      "cpu_s": 2.496,
+      "rc": 0,
+      "cpu_s_per_gib": 0.5873
+     },
+     "3": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 85.32,
+       "ms_p50": 91.63,
+       "mbps": 778.13
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.5,
+       "ms_p50": 0.49,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 21.57,
+       "ms_p50": 20.44,
+       "mbps": 3093.67
+      },
+      "cpu_s": 3.004,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7068
+     },
+     "4": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 85.34,
+       "ms_p50": 92.11,
+       "mbps": 777.57
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.43,
+       "ms_p50": 0.36,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 25.39,
+       "ms_p50": 25.24,
+       "mbps": 2609.56
+      },
+      "cpu_s": 2.971,
+      "rc": 0,
+      "cpu_s_per_gib": 0.6991
+     },
+     "srv": {}
+    }
+   ]
+  },
+  "manifest_fs_c4": {
+   "summary": {
+    "store": {
+     "per_client_gibps_med": 0.689,
+     "aggregate_gibps_med": 2.745
+    },
+    "load": {
+     "per_client_gibps_med": 2.618,
+     "aggregate_gibps_med": 10.393
+    },
+    "cpu_s_per_gib_med": 0.7432,
+    "failed": 0
+   },
+   "reps": [
+    {
+     "1": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 93.45,
+       "ms_p50": 95.53,
+       "mbps": 703.83
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.04,
+       "ms_p50": 0.04,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 26.11,
+       "ms_p50": 23.36,
+       "mbps": 2578.67
+      },
+      "cpu_s": 3.067,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7216
+     },
+     "2": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 94.13,
+       "ms_p50": 95.95,
+       "mbps": 693.61
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.04,
+       "ms_p50": 0.04,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 24.25,
+       "ms_p50": 23.2,
+       "mbps": 2708.51
+      },
+      "cpu_s": 3.032,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7134
+     },
+     "3": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 94.78,
+       "ms_p50": 97.26,
+       "mbps": 691.3
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.02,
+       "ms_p50": 0.02,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 22.98,
+       "ms_p50": 21.92,
+       "mbps": 2912.89
+      },
+      "cpu_s": 3.167,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7452
+     },
+     "4": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 93.99,
+       "ms_p50": 95.26,
+       "mbps": 692.23
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.02,
+       "ms_p50": 0.02,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 25.53,
+       "ms_p50": 24.49,
+       "mbps": 2567.58
+      },
+      "cpu_s": 3.146,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7402
+     },
+     "srv": {}
+    },
+    {
+     "1": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 92.04,
+       "ms_p50": 94.63,
+       "mbps": 718.13
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.02,
+       "ms_p50": 0.02,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 25.02,
+       "ms_p50": 23.48,
+       "mbps": 2660.45
+      },
+      "cpu_s": 3.018,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7101
+     },
+     "2": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 91.63,
+       "ms_p50": 95.6,
+       "mbps": 719.01
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.02,
+       "ms_p50": 0.02,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 24.27,
+       "ms_p50": 23.74,
+       "mbps": 2701.12
+      },
+      "cpu_s": 3.224,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7586
+     },
+     "3": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 91.53,
+       "ms_p50": 95.91,
+       "mbps": 719.66
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.04,
+       "ms_p50": 0.03,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 24.34,
+       "ms_p50": 22.17,
+       "mbps": 2745.97
+      },
+      "cpu_s": 3.19,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7506
+     },
+     "4": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 93.32,
+       "ms_p50": 97.8,
+       "mbps": 706.41
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.02,
+       "ms_p50": 0.02,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 25.96,
+       "ms_p50": 24.83,
+       "mbps": 2535.3
+      },
+      "cpu_s": 3.15,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7412
+     },
+     "srv": {}
+    },
+    {
+     "1": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 93.54,
+       "ms_p50": 95.09,
+       "mbps": 693.62
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.04,
+       "ms_p50": 0.04,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 25.89,
+       "ms_p50": 24.88,
+       "mbps": 2554.35
+      },
+      "cpu_s": 3.272,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7699
+     },
+     "2": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 93.57,
+       "ms_p50": 94.94,
+       "mbps": 698.01
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.04,
+       "ms_p50": 0.04,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 24.03,
+       "ms_p50": 22.69,
+       "mbps": 2748.22
+      },
+      "cpu_s": 3.017,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7099
+     },
+     "3": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 92.23,
+       "ms_p50": 94.17,
+       "mbps": 711.98
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.04,
+       "ms_p50": 0.03,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 24.28,
+       "ms_p50": 22.42,
+       "mbps": 2805.01
+      },
+      "cpu_s": 3.37,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7929
+     },
+     "4": {
+      "store": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 92.91,
+       "ms_p50": 95.09,
+       "mbps": 707.15
+      },
+      "lookup": {
+       "keys": 128.0,
+       "ok": 0.0,
+       "ms_avg": 0.02,
+       "ms_p50": 0.02,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 128.0,
+       "ok": 128.0,
+       "ms_avg": 26.05,
+       "ms_p50": 24.74,
+       "mbps": 2507.34
+      },
+      "cpu_s": 3.171,
+      "rc": 0,
+      "cpu_s_per_gib": 0.7461
+     },
+     "srv": {}
+    }
+   ]
+  }
+ }
+}

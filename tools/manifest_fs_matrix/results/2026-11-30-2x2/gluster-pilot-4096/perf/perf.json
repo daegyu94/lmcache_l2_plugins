@@ -1,0 +1,412 @@
+{
+ "args": {
+  "fs": "gluster-pilot-4096",
+  "reps": 1,
+  "rounds": 8,
+  "size_kb": 4096,
+  "in_flight": 2,
+  "num_keys": 32,
+  "mfs_workers": 4,
+  "mfs_io": 64,
+  "ceph_object_size": 0,
+  "ceph_stripe_unit": 0,
+  "ceph_stripe_count": 0,
+  "kinds": "fs_native,manifest_fs,nixl_dyn",
+  "align": 4096,
+  "clients": "4",
+  "mode": "tput",
+  "srvstats": "gluster"
+ },
+ "runs": {
+  "fs_native_c4": {
+   "summary": {
+    "store": {
+     "per_client_gibps_med": 0.269,
+     "aggregate_gibps_med": 1.072
+    },
+    "load": {
+     "per_client_gibps_med": 2.004,
+     "aggregate_gibps_med": 7.88
+    },
+    "srv_ops_med": {
+     "brick_meta": 324303,
+     "brick_data": 343040
+    },
+    "cpu_s_per_gib_med": 1.1003,
+    "failed": 0
+   },
+   "reps": [
+    {
+     "1": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 925.21,
+       "ms_p50": 916.81,
+       "mbps": 277.04
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 72.51,
+       "ms_p50": 72.79,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 125.25,
+       "ms_p50": 119.86,
+       "mbps": 2075.45
+      },
+      "cpu_s": 5.572,
+      "rc": 0,
+      "cpu_s_per_gib": 1.1144
+     },
+     "2": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 929.15,
+       "ms_p50": 930.03,
+       "mbps": 275.91
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 70.3,
+       "ms_p50": 71.95,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 127.22,
+       "ms_p50": 124.01,
+       "mbps": 2027.86
+      },
+      "cpu_s": 5.661,
+      "rc": 0,
+      "cpu_s_per_gib": 1.1322
+     },
+     "3": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 935.39,
+       "ms_p50": 941.97,
+       "mbps": 274.09
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 95.82,
+       "ms_p50": 89.84,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 124.74,
+       "ms_p50": 128.32,
+       "mbps": 2081.06
+      },
+      "cpu_s": 5.431,
+      "rc": 0,
+      "cpu_s_per_gib": 1.0862
+     },
+     "4": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 946.19,
+       "ms_p50": 942.56,
+       "mbps": 270.81
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 92.6,
+       "ms_p50": 88.4,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 136.18,
+       "ms_p50": 135.16,
+       "mbps": 1884.54
+      },
+      "cpu_s": 5.348,
+      "rc": 0,
+      "cpu_s_per_gib": 1.0696
+     },
+     "srv": {
+      "brick_meta": 324303,
+      "brick_data": 343040
+     }
+    }
+   ]
+  },
+  "manifest_fs_c4": {
+   "summary": {
+    "store": {
+     "per_client_gibps_med": 0.678,
+     "aggregate_gibps_med": 2.699
+    },
+    "load": {
+     "per_client_gibps_med": 1.663,
+     "aggregate_gibps_med": 6.495
+    },
+    "srv_ops_med": {
+     "brick_meta": 42996,
+     "brick_data": 330979
+    },
+    "cpu_s_per_gib_med": 1.2812,
+    "failed": 0
+   },
+   "reps": [
+    {
+     "1": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 363.37,
+       "ms_p50": 349.63,
+       "mbps": 716.98
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.34,
+       "ms_p50": 0.34,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 163.76,
+       "ms_p50": 143.44,
+       "mbps": 1709.03
+      },
+      "cpu_s": 6.261,
+      "rc": 0,
+      "cpu_s_per_gib": 1.2522
+     },
+     "2": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 376.59,
+       "ms_p50": 342.71,
+       "mbps": 707.28
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.17,
+       "ms_p50": 0.17,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 170.69,
+       "ms_p50": 142.57,
+       "mbps": 1700.67
+      },
+      "cpu_s": 6.436,
+      "rc": 0,
+      "cpu_s_per_gib": 1.2872
+     },
+     "3": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 407.09,
+       "ms_p50": 409.45,
+       "mbps": 657.36
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.17,
+       "ms_p50": 0.17,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 151.44,
+       "ms_p50": 151.4,
+       "mbps": 1704.61
+      },
+      "cpu_s": 6.424,
+      "rc": 0,
+      "cpu_s_per_gib": 1.2848
+     },
+     "4": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 386.09,
+       "ms_p50": 368.81,
+       "mbps": 682.06
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.17,
+       "ms_p50": 0.17,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 181.07,
+       "ms_p50": 163.18,
+       "mbps": 1536.11
+      },
+      "cpu_s": 6.388,
+      "rc": 0,
+      "cpu_s_per_gib": 1.2776
+     },
+     "srv": {
+      "brick_meta": 42996,
+      "brick_data": 330979
+     }
+    }
+   ]
+  },
+  "nixl_dyn_c4": {
+   "summary": {
+    "store": {
+     "per_client_gibps_med": 0.143,
+     "aggregate_gibps_med": 0.572
+    },
+    "load": {
+     "per_client_gibps_med": 0.716,
+     "aggregate_gibps_med": 2.865
+    },
+    "srv_ops_med": {
+     "brick_meta": 303575,
+     "brick_data": 343040
+    },
+    "cpu_s_per_gib_med": 1.1528,
+    "failed": 0
+   },
+   "reps": [
+    {
+     "1": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 1669.19,
+       "ms_p50": 1651.36,
+       "mbps": 153.47
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 70.54,
+       "ms_p50": 69.7,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 352.5,
+       "ms_p50": 346.66,
+       "mbps": 727.55
+      },
+      "cpu_s": 5.566,
+      "rc": 0,
+      "cpu_s_per_gib": 1.1132
+     },
+     "2": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 1669.24,
+       "ms_p50": 1664.98,
+       "mbps": 153.41
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 69.5,
+       "ms_p50": 68.92,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 345.65,
+       "ms_p50": 340.26,
+       "mbps": 741.2
+      },
+      "cpu_s": 5.443,
+      "rc": 0,
+      "cpu_s_per_gib": 1.0886
+     },
+     "3": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 1835.13,
+       "ms_p50": 1796.67,
+       "mbps": 139.64
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 90.34,
+       "ms_p50": 91.93,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 351.79,
+       "ms_p50": 349.18,
+       "mbps": 728.78
+      },
+      "cpu_s": 6.135,
+      "rc": 0,
+      "cpu_s_per_gib": 1.227
+     },
+     "4": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 1835.68,
+       "ms_p50": 1827.47,
+       "mbps": 139.56
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 85.43,
+       "ms_p50": 77.31,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 348.22,
+       "ms_p50": 335.42,
+       "mbps": 736.74
+      },
+      "cpu_s": 5.962,
+      "rc": 0,
+      "cpu_s_per_gib": 1.1924
+     },
+     "srv": {
+      "brick_meta": 303575,
+      "brick_data": 343040
+     }
+    }
+   ]
+  }
+ }
+}

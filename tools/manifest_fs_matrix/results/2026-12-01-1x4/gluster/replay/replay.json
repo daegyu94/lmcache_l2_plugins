@@ -1,0 +1,120 @@
+{
+ "args": {
+  "fs": "gluster",
+  "kinds": "fs_native,nixl_dyn,manifest_fs",
+  "secs": 60.0,
+  "threads": 8,
+  "prefixes": 200,
+  "zipf": 1.0,
+  "prefix_tokens": 256,
+  "suffix_tokens": 64,
+  "l1_gb": 0.25
+ },
+ "res": {
+  "fs_native": {
+   "requests": 3285,
+   "req_per_s": 54.8,
+   "errors": [],
+   "n_errors": 0,
+   "failed_transfers": 0,
+   "seen_prefix_requests": 3079,
+   "prefix_hit_seen": 0.8479,
+   "prefix_hit_other_server": 0.8022,
+   "prefix_hit_same_server": 0.984,
+   "lookup_p50_ms": 56.39,
+   "lookup_p99_ms": 577.47,
+   "retrieve_p50_ms": 34.03,
+   "retrieve_p99_ms": 97.49,
+   "req_p50_ms": 111.1,
+   "req_p99_ms": 675.85,
+   "hit_other_age_0_1": [
+    0.2564,
+    39
+   ],
+   "hit_other_age_1_5": [
+    0.4815,
+    189
+   ],
+   "hit_other_age_5_30": [
+    0.7848,
+    1063
+   ],
+   "hit_other_age_30_-1": [
+    0.9011,
+    1014
+   ]
+  },
+  "nixl_dyn": {
+   "requests": 1141,
+   "req_per_s": 19.0,
+   "errors": [
+    "MPRequestError(\"LMCache request failed (UNKNOWN): Unexpected <class 'ValueError'>: No KV cache registered for model 'test-model' with world size 1\")",
+    "MPRequestError(\"LMCache request failed (UNKNOWN): Unexpected <class 'ValueError'>: No KV cache registered for model 'test-model' with world size 1\")",
+    "MPRequestError(\"LMCache request failed (UNKNOWN): Unexpected <class 'ValueError'>: No KV cache registered for model 'test-model' with world size 1\")"
+   ],
+   "n_errors": 4,
+   "failed_transfers": 0,
+   "seen_prefix_requests": 968,
+   "prefix_hit_seen": 0.7738,
+   "prefix_hit_other_server": 0.7001,
+   "prefix_hit_same_server": 0.9841,
+   "lookup_p50_ms": 211.94,
+   "lookup_p99_ms": 2593.47,
+   "retrieve_p50_ms": 31.06,
+   "retrieve_p99_ms": 80.99,
+   "req_p50_ms": 266.75,
+   "req_p99_ms": 2637.42,
+   "hit_other_age_0_1": [
+    0.0,
+    7
+   ],
+   "hit_other_age_1_5": [
+    0.4583,
+    48
+   ],
+   "hit_other_age_5_30": [
+    0.5691,
+    311
+   ],
+   "hit_other_age_30_-1": [
+    0.8632,
+    351
+   ]
+  },
+  "manifest_fs": {
+   "requests": 4354,
+   "req_per_s": 72.6,
+   "errors": [
+    "MPRequestError(\"LMCache request failed (UNKNOWN): Unexpected <class 'ValueError'>: No KV cache registered for model 'test-model' with world size 1\")"
+   ],
+   "n_errors": 1,
+   "failed_transfers": 0,
+   "seen_prefix_requests": 4143,
+   "prefix_hit_seen": 0.9889,
+   "prefix_hit_other_server": 0.9875,
+   "prefix_hit_same_server": 0.9932,
+   "lookup_p50_ms": 7.32,
+   "lookup_p99_ms": 109.51,
+   "retrieve_p50_ms": 51.27,
+   "retrieve_p99_ms": 116.17,
+   "req_p50_ms": 102.67,
+   "req_p99_ms": 220.59,
+   "hit_other_age_0_1": [
+    0.907,
+    43
+   ],
+   "hit_other_age_1_5": [
+    0.9909,
+    219
+   ],
+   "hit_other_age_5_30": [
+    0.9876,
+    1372
+   ],
+   "hit_other_age_30_-1": [
+    0.9891,
+    1474
+   ]
+  }
+ }
+}

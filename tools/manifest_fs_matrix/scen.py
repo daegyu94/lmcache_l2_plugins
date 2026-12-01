@@ -21,7 +21,7 @@ import time
 # Third Party
 from settings import HERE, LOGS
 from settings import MNT as _MNT
-from settings import PY, SIDE, SRV
+from settings import GLUSTER, PY, SERVER_IP, SIDE, SRV, on
 
 MNT = _MNT + "/n%d"
 ARGS = None
@@ -76,7 +76,7 @@ class Agent:
         assert self.reply(self.send(cmd, bg=tag, **kw), 30).get("started") == tag
 
     def kill9(self) -> None:
-        os.kill(self.pid, 9)
+        subprocess.run(on(self.node, ["kill", "-9", str(self.pid)]), check=True)
 
     def stop(self) -> None:
         if self.p.poll() is None:
@@ -91,7 +91,7 @@ class Agent:
             try:
                 self.p.wait(30)
             except subprocess.TimeoutExpired:
-                os.kill(self.pid, 9)
+                self.kill9()
                 self.p.wait(30)
 
 
@@ -734,7 +734,14 @@ def race(name: str, late: bool = False) -> dict:
         "validated_reads": tot.get("ok", 0),
         "rejects": rejects(tot),
         "wrong": tot.get("wrong", 0) + tot.get("guard", 0),
-        "capacity_turnovers": round(own["stored"] * (262144 + 8192) / (8 << 20), 1),
+        # race objects are 262144 + (0, 1000 or 2000) bytes, padded to 4 KiB
+        "capacity_turnovers": round(
+            own["stored"]
+            * sum(-(-(262144 + k * 1000) // 4096) * 4096 for k in range(3))
+            / 3
+            / (8 << 20),
+            1,
+        ),
     }
     # A fault run without a single reject did not test what it injected:
     # neither passed nor failed (table.py shows it as not exercised).
@@ -965,7 +972,7 @@ def scen_7c() -> dict:
     ags = {3: r.agent(3)}
     ags[3].call("open", root=root(3, r.ns), pool_id="n3", **pool_args(capacity_mb=64))
     over = os.path.join(root(1, r.ns), "pools", "n3")
-    src = "10.77.0.254:%s/nfs/%s/pools/n3" % (SRV, r.ns)
+    src = "%s:%s/nfs/%s/pools/n3" % (SERVER_IP, SRV, r.ns)
     subprocess.run(
         [
             "sudo",
@@ -1042,7 +1049,7 @@ def counters(a: Agent, mnt: str) -> dict:
         return a.call("mountstats", mnt=mnt)["ops"]
     if ARGS.counters == "gluster":
         txt = subprocess.run(
-            ["sudo", "gluster", "volume", "profile", "lmc", "info", "incremental"],
+            GLUSTER + ["volume", "profile", "lmc", "info", "incremental"],
             capture_output=True,
             text=True,
         ).stdout

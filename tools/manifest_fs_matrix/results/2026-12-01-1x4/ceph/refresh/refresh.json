@@ -1,0 +1,107 @@
+[
+ {
+  "refresh_ms": 50,
+  "miss_refresh_ms": 20,
+  "idle": {
+   "srv_per_s": {
+    "mds": 0.0
+   },
+   "cpu_cores_per_node": 0.0373
+  },
+  "vis": {
+   "visible_s_med": 0.027,
+   "visible_s_max": 0.051,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 200,
+  "miss_refresh_ms": 20,
+  "idle": {
+   "srv_per_s": {
+    "mds": 0.0
+   },
+   "cpu_cores_per_node": 0.011
+  },
+  "vis": {
+   "visible_s_med": 0.0275,
+   "visible_s_max": 0.195,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 1000,
+  "miss_refresh_ms": 20,
+  "idle": {
+   "srv_per_s": {
+    "mds": 0.1
+   },
+   "cpu_cores_per_node": 0.0046
+  },
+  "vis": {
+   "visible_s_med": 0.027,
+   "visible_s_max": 0.978,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 5000,
+  "miss_refresh_ms": 20,
+  "idle": {
+   "srv_per_s": {
+    "mds": 0.0
+   },
+   "cpu_cores_per_node": 0.003
+  },
+  "vis": {
+   "visible_s_med": 0.028,
+   "visible_s_max": 4.982,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 200,
+  "miss_refresh_ms": 0,
+  "idle": {
+   "srv_per_s": {
+    "mds": 0.0
+   },
+   "cpu_cores_per_node": 0.0108
+  },
+  "vis": {
+   "visible_s_med": 0.1485,
+   "visible_s_max": 0.174,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 1000,
+  "miss_refresh_ms": 0,
+  "idle": {
+   "srv_per_s": {
+    "mds": 0.1
+   },
+   "cpu_cores_per_node": 0.0044
+  },
+  "vis": {
+   "visible_s_med": 0.951,
+   "visible_s_max": 0.975,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 5000,
+  "miss_refresh_ms": 0,
+  "idle": {
+   "srv_per_s": {
+    "mds": 0.0
+   },
+   "cpu_cores_per_node": 0.003
+  },
+  "vis": {
+   "visible_s_med": 4.949,
+   "visible_s_max": 4.976,
+   "never_visible": 0
+  }
+ }
+]

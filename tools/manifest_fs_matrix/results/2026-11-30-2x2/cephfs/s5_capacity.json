@@ -1,0 +1,72 @@
+{
+ "fs": "cephfs",
+ "scenario": "s5_capacity",
+ "ns": "cephfs_s5_capacity_1796043722",
+ "t0": 1796043722.7977526,
+ "fill": {
+  "1": {
+   "stored": 192,
+   "big_batch_stored": 32,
+   "segment_file_bytes": 67104768,
+   "used_after_single": 67104768,
+   "used_bytes": 67104768,
+   "dropped_segments": 8,
+   "newest_reads": {
+    "own_ok": 8
+   }
+  },
+  "2": {
+   "stored": 192,
+   "big_batch_stored": 32,
+   "segment_file_bytes": 67104768,
+   "used_after_single": 67104768,
+   "used_bytes": 67104768,
+   "dropped_segments": 8,
+   "newest_reads": {
+    "own_ok": 8
+   }
+  },
+  "3": {
+   "stored": 192,
+   "big_batch_stored": 32,
+   "segment_file_bytes": 67104768,
+   "used_after_single": 67104768,
+   "used_bytes": 67104768,
+   "dropped_segments": 8,
+   "newest_reads": {
+    "own_ok": 8
+   }
+  },
+  "4": {
+   "stored": 192,
+   "big_batch_stored": 32,
+   "segment_file_bytes": 67104768,
+   "used_after_single": 67104768,
+   "used_bytes": 67104768,
+   "dropped_segments": 8,
+   "newest_reads": {
+    "own_ok": 8
+   }
+  }
+ },
+ "peer_newest_reads": {
+  "1": {
+   "peer_ok": 8
+  },
+  "2": {
+   "peer_ok": 8
+  },
+  "3": {
+   "peer_ok": 8
+  },
+  "4": {
+   "peer_ok": 8
+  }
+ },
+ "capacity_bytes": 67108864,
+ "usage_ok": true,
+ "hits_ok": true,
+ "wrong": 0,
+ "passed": true,
+ "events": []
+}

@@ -1,0 +1,129 @@
+{
+ "fs": "nfs42",
+ "scenario": "s6l_late_data",
+ "ns": "nfs42_s6l_late_data_1796042615",
+ "t0": 1796042615.2809737,
+ "opens": {
+  "1": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.008558034896850586,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "2": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.007898092269897461,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "3": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.009757041931152344,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "4": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.006888389587402344,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  }
+ },
+ "late_data": true,
+ "owner": {
+  "stored": 5206,
+  "deleted": 5190,
+  "failed_batches": 0,
+  "dropped_segments": 518,
+  "final_v": 5206,
+  "log_error": null,
+  "rid": 3
+ },
+ "readers": {
+  "2": {
+   "attempts": 11679,
+   "counts": {
+    "lookup_miss": 7335,
+    "absent": 7337,
+    "ok": 3950,
+    "crc": 388,
+    "errno": 4
+   },
+   "rid": 4
+  },
+  "3": {
+   "attempts": 21435,
+   "counts": {
+    "lookup_miss": 13774,
+    "absent": 13773,
+    "crc": 430,
+    "ok": 7232
+   },
+   "rid": 4
+  },
+  "4": {
+   "attempts": 22138,
+   "counts": {
+    "lookup_miss": 14162,
+    "absent": 14162,
+    "crc": 440,
+    "ok": 7535,
+    "errno": 1
+   },
+   "rid": 4
+  }
+ },
+ "total": {
+  "lookup_miss": 35271,
+  "absent": 35272,
+  "ok": 18717,
+  "crc": 1258,
+  "errno": 5
+ },
+ "validated_reads": 18717,
+ "rejects": {
+  "crc": 1258,
+  "header": 0,
+  "short": 0,
+  "errno": 5
+ },
+ "wrong": 0,
+ "capacity_turnovers": 164.4,
+ "passed": true,
+ "events": [
+  {
+   "t": 64.608,
+   "what": "race",
+   "total": {
+    "lookup_miss": 35271,
+    "absent": 35272,
+    "ok": 18717,
+    "crc": 1258,
+    "errno": 5
+   },
+   "rejects": {
+    "crc": 1258,
+    "header": 0,
+    "short": 0,
+    "errno": 5
+   },
+   "owner": {
+    "stored": 5206,
+    "deleted": 5190,
+    "failed_batches": 0,
+    "dropped_segments": 518,
+    "final_v": 5206,
+    "log_error": null,
+    "rid": 3
+   }
+  }
+ ]
+}

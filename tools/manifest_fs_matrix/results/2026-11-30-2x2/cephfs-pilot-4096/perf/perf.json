@@ -1,0 +1,406 @@
+{
+ "args": {
+  "fs": "cephfs-pilot-4096",
+  "reps": 1,
+  "rounds": 8,
+  "size_kb": 4096,
+  "in_flight": 2,
+  "num_keys": 32,
+  "mfs_workers": 4,
+  "mfs_io": 64,
+  "ceph_object_size": 0,
+  "ceph_stripe_unit": 0,
+  "ceph_stripe_count": 0,
+  "kinds": "fs_native,manifest_fs,nixl_dyn",
+  "align": 4194304,
+  "clients": "4",
+  "mode": "tput",
+  "srvstats": "ceph"
+ },
+ "runs": {
+  "fs_native_c4": {
+   "summary": {
+    "store": {
+     "per_client_gibps_med": 0.589,
+     "aggregate_gibps_med": 2.35
+    },
+    "load": {
+     "per_client_gibps_med": 4.205,
+     "aggregate_gibps_med": 15.763
+    },
+    "srv_ops_med": {
+     "mds": 5128
+    },
+    "cpu_s_per_gib_med": 0.8639,
+    "failed": 0
+   },
+   "reps": [
+    {
+     "1": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 399.4,
+       "ms_p50": 392.08,
+       "mbps": 643.34
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.54,
+       "ms_p50": 0.41,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 90.85,
+       "ms_p50": 89.88,
+       "mbps": 2840.88
+      },
+      "cpu_s": 4.472,
+      "rc": 0,
+      "cpu_s_per_gib": 0.8944
+     },
+     "2": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 461.97,
+       "ms_p50": 442.19,
+       "mbps": 556.62
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.55,
+       "ms_p50": 0.38,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 61.59,
+       "ms_p50": 59.23,
+       "mbps": 4235.38
+      },
+      "cpu_s": 4.382,
+      "rc": 0,
+      "cpu_s_per_gib": 0.8764
+     },
+     "3": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 453.04,
+       "ms_p50": 446.54,
+       "mbps": 569.12
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.69,
+       "ms_p50": 0.43,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 55.59,
+       "ms_p50": 54.96,
+       "mbps": 4689.47
+      },
+      "cpu_s": 3.955,
+      "rc": 0,
+      "cpu_s_per_gib": 0.791
+     },
+     "4": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 403.43,
+       "ms_p50": 398.15,
+       "mbps": 637.25
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.8,
+       "ms_p50": 0.77,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 59.41,
+       "ms_p50": 60.63,
+       "mbps": 4375.46
+      },
+      "cpu_s": 4.257,
+      "rc": 0,
+      "cpu_s_per_gib": 0.8514
+     },
+     "srv": {
+      "mds": 5128
+     }
+    }
+   ]
+  },
+  "manifest_fs_c4": {
+   "summary": {
+    "store": {
+     "per_client_gibps_med": 0.788,
+     "aggregate_gibps_med": 3.122
+    },
+    "load": {
+     "per_client_gibps_med": 3.853,
+     "aggregate_gibps_med": 14.561
+    },
+    "srv_ops_med": {
+     "mds": 246
+    },
+    "cpu_s_per_gib_med": 1.01,
+    "failed": 0
+   },
+   "reps": [
+    {
+     "1": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 316.02,
+       "ms_p50": 299.08,
+       "mbps": 833.47
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.17,
+       "ms_p50": 0.17,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 102.83,
+       "ms_p50": 102.63,
+       "mbps": 2510.39
+      },
+      "cpu_s": 5.175,
+      "rc": 0,
+      "cpu_s_per_gib": 1.035
+     },
+     "2": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 401.83,
+       "ms_p50": 363.2,
+       "mbps": 693.9
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.17,
+       "ms_p50": 0.17,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 65.26,
+       "ms_p50": 60.88,
+       "mbps": 4103.57
+      },
+      "cpu_s": 5.729,
+      "rc": 0,
+      "cpu_s_per_gib": 1.1458
+     },
+     "3": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 377.32,
+       "ms_p50": 331.94,
+       "mbps": 780.77
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.35,
+       "ms_p50": 0.35,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 57.52,
+       "ms_p50": 54.55,
+       "mbps": 4509.54
+      },
+      "cpu_s": 4.925,
+      "rc": 0,
+      "cpu_s_per_gib": 0.985
+     },
+     "4": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 299.96,
+       "ms_p50": 278.76,
+       "mbps": 888.6
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.17,
+       "ms_p50": 0.17,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 68.9,
+       "ms_p50": 66.05,
+       "mbps": 3787.47
+      },
+      "cpu_s": 4.917,
+      "rc": 0,
+      "cpu_s_per_gib": 0.9834
+     },
+     "srv": {
+      "mds": 246
+     }
+    }
+   ]
+  },
+  "nixl_dyn_c4": {
+   "summary": {
+    "store": {
+     "per_client_gibps_med": 1.079,
+     "aggregate_gibps_med": 4.24
+    },
+    "load": {
+     "per_client_gibps_med": 2.628,
+     "aggregate_gibps_med": 11.228
+    },
+    "srv_ops_med": {
+     "mds": 10900
+    },
+    "cpu_s_per_gib_med": 1.0568,
+    "failed": 0
+   },
+   "reps": [
+    {
+     "1": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 204.93,
+       "ms_p50": 179.33,
+       "mbps": 1333.29
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 0.64,
+       "ms_p50": 0.65,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 95.93,
+       "ms_p50": 99.12,
+       "mbps": 2692.2
+      },
+      "cpu_s": 4.473,
+      "rc": 0,
+      "cpu_s_per_gib": 0.8946
+     },
+     "2": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 402.87,
+       "ms_p50": 303.38,
+       "mbps": 797.85
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 66.27,
+       "ms_p50": 63.42,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 98.21,
+       "ms_p50": 95.59,
+       "mbps": 2632.0
+      },
+      "cpu_s": 4.453,
+      "rc": 0,
+      "cpu_s_per_gib": 0.8906
+     },
+     "3": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 259.13,
+       "ms_p50": 256.11,
+       "mbps": 1054.69
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 25.62,
+       "ms_p50": 25.61,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 74.55,
+       "ms_p50": 72.8,
+       "mbps": 3483.86
+      },
+      "cpu_s": 6.095,
+      "rc": 0,
+      "cpu_s_per_gib": 1.219
+     },
+     "4": {
+      "store": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 229.87,
+       "ms_p50": 215.95,
+       "mbps": 1155.9
+      },
+      "lookup": {
+       "keys": 512.0,
+       "ok": 0.0,
+       "ms_avg": 45.72,
+       "ms_p50": 46.02,
+       "mbps": 0.0
+      },
+      "load": {
+       "keys": 512.0,
+       "ok": 512.0,
+       "ms_avg": 97.44,
+       "ms_p50": 95.71,
+       "mbps": 2689.7
+      },
+      "cpu_s": 6.12,
+      "rc": 0,
+      "cpu_s_per_gib": 1.224
+     },
+     "srv": {
+      "mds": 10900
+     }
+    }
+   ]
+  }
+ }
+}

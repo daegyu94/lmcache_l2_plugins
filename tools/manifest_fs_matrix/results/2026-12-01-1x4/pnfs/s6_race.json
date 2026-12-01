@@ -1,0 +1,128 @@
+{
+ "fs": "pnfs",
+ "scenario": "s6_race",
+ "ns": "pnfs_s6_race_1796069133",
+ "t0": 1796069133.7819552,
+ "opens": {
+  "1": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.038802385330200195,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "2": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.029503822326660156,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "3": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.03493332862854004,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "4": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.023324012756347656,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  }
+ },
+ "late_data": false,
+ "owner": {
+  "stored": 6048,
+  "deleted": 6032,
+  "failed_batches": 0,
+  "dropped_segments": 602,
+  "final_v": 6048,
+  "log_error": null,
+  "rid": 3
+ },
+ "readers": {
+  "2": {
+   "attempts": 19414,
+   "counts": {
+    "lookup_miss": 12230,
+    "absent": 12231,
+    "ok": 7182,
+    "short": 1
+   },
+   "rid": 4
+  },
+  "3": {
+   "attempts": 18927,
+   "counts": {
+    "lookup_miss": 11891,
+    "absent": 11890,
+    "ok": 7031,
+    "errno": 6
+   },
+   "rid": 4
+  },
+  "4": {
+   "attempts": 18209,
+   "counts": {
+    "lookup_miss": 11427,
+    "absent": 11430,
+    "ok": 6777,
+    "short": 1,
+    "errno": 1
+   },
+   "rid": 4
+  }
+ },
+ "total": {
+  "lookup_miss": 35548,
+  "absent": 35551,
+  "ok": 20990,
+  "short": 2,
+  "errno": 7
+ },
+ "validated_reads": 20990,
+ "rejects": {
+  "crc": 0,
+  "header": 0,
+  "short": 2,
+  "errno": 7
+ },
+ "wrong": 0,
+ "capacity_turnovers": 191.0,
+ "passed": true,
+ "events": [
+  {
+   "t": 64.865,
+   "what": "race",
+   "total": {
+    "lookup_miss": 35548,
+    "absent": 35551,
+    "ok": 20990,
+    "short": 2,
+    "errno": 7
+   },
+   "rejects": {
+    "crc": 0,
+    "header": 0,
+    "short": 2,
+    "errno": 7
+   },
+   "owner": {
+    "stored": 6048,
+    "deleted": 6032,
+    "failed_batches": 0,
+    "dropped_segments": 602,
+    "final_v": 6048,
+    "log_error": null,
+    "rid": 3
+   }
+  }
+ ]
+}

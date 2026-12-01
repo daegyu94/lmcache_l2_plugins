@@ -1,0 +1,120 @@
+{
+ "args": {
+  "fs": "pnfs",
+  "kinds": "fs_native,nixl_dyn,manifest_fs",
+  "secs": 60.0,
+  "threads": 8,
+  "prefixes": 200,
+  "zipf": 1.0,
+  "prefix_tokens": 256,
+  "suffix_tokens": 64,
+  "l1_gb": 0.25
+ },
+ "res": {
+  "fs_native": {
+   "requests": 4151,
+   "req_per_s": 69.2,
+   "errors": [
+    "MPRequestError(\"LMCache request failed (UNKNOWN): Unexpected <class 'ValueError'>: No KV cache registered for model 'test-model' with world size 1\")"
+   ],
+   "n_errors": 1,
+   "failed_transfers": 0,
+   "seen_prefix_requests": 3944,
+   "prefix_hit_seen": 0.8775,
+   "prefix_hit_other_server": 0.8389,
+   "prefix_hit_same_server": 0.9929,
+   "lookup_p50_ms": 55.75,
+   "lookup_p99_ms": 105.9,
+   "retrieve_p50_ms": 34.7,
+   "retrieve_p99_ms": 95.61,
+   "req_p50_ms": 107.32,
+   "req_p99_ms": 181.66,
+   "hit_other_age_0_1": [
+    0.15,
+    40
+   ],
+   "hit_other_age_1_5": [
+    0.4952,
+    210
+   ],
+   "hit_other_age_5_30": [
+    0.8159,
+    1336
+   ],
+   "hit_other_age_30_-1": [
+    0.9342,
+    1368
+   ]
+  },
+  "nixl_dyn": {
+   "requests": 2904,
+   "req_per_s": 48.4,
+   "errors": [
+    "MPRequestError(\"LMCache request failed (UNKNOWN): Unexpected <class 'ValueError'>: No KV cache registered for model 'test-model' with world size 1\")"
+   ],
+   "n_errors": 1,
+   "failed_transfers": 0,
+   "seen_prefix_requests": 2701,
+   "prefix_hit_seen": 0.8604,
+   "prefix_hit_other_server": 0.8135,
+   "prefix_hit_same_server": 1.0,
+   "lookup_p50_ms": 58.51,
+   "lookup_p99_ms": 682.0,
+   "retrieve_p50_ms": 30.06,
+   "retrieve_p99_ms": 91.32,
+   "req_p50_ms": 120.71,
+   "req_p99_ms": 729.29,
+   "hit_other_age_0_1": [
+    0.2593,
+    27
+   ],
+   "hit_other_age_1_5": [
+    0.4526,
+    137
+   ],
+   "hit_other_age_5_30": [
+    0.7659,
+    880
+   ],
+   "hit_other_age_30_-1": [
+    0.9222,
+    977
+   ]
+  },
+  "manifest_fs": {
+   "requests": 4326,
+   "req_per_s": 72.1,
+   "errors": [
+    "MPRequestError(\"LMCache request failed (UNKNOWN): Unexpected <class 'ValueError'>: No KV cache registered for model 'test-model' with world size 1\")"
+   ],
+   "n_errors": 1,
+   "failed_transfers": 0,
+   "seen_prefix_requests": 4119,
+   "prefix_hit_seen": 0.9813,
+   "prefix_hit_other_server": 0.981,
+   "prefix_hit_same_server": 0.9821,
+   "lookup_p50_ms": 6.74,
+   "lookup_p99_ms": 112.77,
+   "retrieve_p50_ms": 50.28,
+   "retrieve_p99_ms": 122.45,
+   "req_p50_ms": 103.29,
+   "req_p99_ms": 229.74,
+   "hit_other_age_0_1": [
+    0.8409,
+    44
+   ],
+   "hit_other_age_1_5": [
+    0.9952,
+    207
+   ],
+   "hit_other_age_5_30": [
+    0.9861,
+    1371
+   ],
+   "hit_other_age_30_-1": [
+    0.9785,
+    1489
+   ]
+  }
+ }
+}

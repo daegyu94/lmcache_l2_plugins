@@ -1,0 +1,619 @@
+{
+ "fs": "cephfs",
+ "scenario": "s7b_partition_bystander",
+ "ns": "cephfs_s7b_partition_bystander_1796047891",
+ "t0": 1796047891.0948877,
+ "samples": [
+  {
+   "t": 3.0,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.012,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 6.1,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.008,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 1
+  },
+  {
+   "t": 9.1,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 12.1,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.012,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 15.1,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 18.1,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 21.1,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.01,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 24.2,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.012,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 27.2,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 30.2,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 33.2,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.008,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 36.2,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.012,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 39.2,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 42.2,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 45.3,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.009,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 48.3,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 51.3,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.012,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 54.3,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.012,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 57.3,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.009,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 60.3,
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.01,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  }
+ ],
+ "wrong": 0,
+ "events": [
+  {
+   "t": 3.845,
+   "what": "before_cut",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.019,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   }
+  },
+  {
+   "t": 3.0,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.012,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 6.1,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.008,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 1
+  },
+  {
+   "t": 9.1,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 12.1,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.012,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 15.1,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 18.1,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 21.1,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.01,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 24.2,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.012,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 27.2,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 30.2,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 33.2,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.008,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 36.2,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.012,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 39.2,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 42.2,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 45.3,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.009,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 48.3,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.011,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 51.3,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.012,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 54.3,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.012,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 57.3,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.009,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 60.3,
+   "what": "sample",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 0.01,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.002
+   },
+   "peers_refreshing": 0
+  },
+  {
+   "t": 72.689,
+   "what": "after_heal",
+   "reads": {
+    "2": {
+     "peer_ok": 8
+    },
+    "2_s": 2.617,
+    "3": {
+     "peer_absent": 8
+    },
+    "3_s": 0.001
+   }
+  }
+ ]
+}

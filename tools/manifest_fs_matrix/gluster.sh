@@ -34,14 +34,18 @@ up)
 mount)
   extra=${2:-}
   for i in 1 2 3 4; do
-    m=$LMC_MNT/n$i; mkdir -p $m
-    mountpoint -q $m && umount $m
-    nsenter --net=/run/netns/lmcn$i mount -t glusterfs ${extra:+-o $extra} 10.77.0.254:/lmc $m || exit 1
+    m=$LMC_MNT/n$i
+    on_node $i "mkdir -p $m; mountpoint -q $m && umount $m; nsenter --net=/run/netns/lmcn$i mount -t glusterfs ${extra:+-o $extra} $LMC_SERVER_IP:/lmc $m" || exit 1
   done
-  grep lmcdfs /proc/mounts
+  chown $LMC_UID:$LMC_GID $LMC_MNT/n1
+  view_mounts $LMC_SERVER_IP:/lmc glusterfs $extra || exit 1
+  grep " $LMC_MNT/" /proc/mounts
   ;;
 umount)
-  for i in 1 2 3 4; do umount $LMC_MNT/n$i 2>/dev/null || umount -l $LMC_MNT/n$i 2>/dev/null; done
+  for i in 1 2 3 4; do
+    on_node $i "for k in 1 2 3 4 5; do grep -q \" $LMC_MNT/n$i \" /proc/mounts || break; umount $LMC_MNT/n$i 2>/dev/null || umount -f -l $LMC_MNT/n$i; done"
+    umount $LMC_MNT/n$i 2>/dev/null || umount -l $LMC_MNT/n$i 2>/dev/null
+  done
   ;;
 down)
   bash "$0" umount

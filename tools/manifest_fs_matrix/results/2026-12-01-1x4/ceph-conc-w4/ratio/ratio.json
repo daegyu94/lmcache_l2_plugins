@@ -1,0 +1,299 @@
+{
+ "args": {
+  "fs": "ceph-conc-w4",
+  "kinds": "fs_native,nixl_dyn,manifest_fs",
+  "fracs": "0.5",
+  "blocks": 2,
+  "secs": 20.0,
+  "keys": 32,
+  "size_kb": 4096,
+  "align": 4194304,
+  "workers": 4,
+  "preload": 8,
+  "cap_gb": 200.0,
+  "no_repeat": true,
+  "quota_gb": 0.0,
+  "quota_lift_s": 0.0,
+  "srvstats": "ceph"
+ },
+ "runs": [
+  {
+   "kind": "fs_native",
+   "frac": 0.5,
+   "block": 0,
+   "store_gibps": 2.025,
+   "load_gibps": 1.969,
+   "store_p50_ms": 958.27,
+   "store_p99_ms": 1248.24,
+   "store_n": 324,
+   "load_p50_ms": 43.79,
+   "load_p99_ms": 134.4,
+   "load_n": 315,
+   "hit": 1.0,
+   "store_share": 0.507,
+   "counts": {
+    "store_tries": 324,
+    "store_ok_keys": 10368,
+    "store_fail": 0,
+    "load_tries": 315,
+    "keys_asked": 10080,
+    "lookup_hits": 10080,
+    "loaded": 10080
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "mds": 34115
+   },
+   "total_gibps": 3.994,
+   "cpu_s_per_gib": 0.092,
+   "cores_per_node": 0.09,
+   "preload_batches": 32,
+   "ready_s": 0.268
+  },
+  {
+   "kind": "nixl_dyn",
+   "frac": 0.5,
+   "block": 0,
+   "store_gibps": 2.65,
+   "load_gibps": 2.575,
+   "store_p50_ms": 482.75,
+   "store_p99_ms": 1250.35,
+   "store_n": 424,
+   "load_p50_ms": 180.97,
+   "load_p99_ms": 718.91,
+   "load_n": 412,
+   "hit": 1.0,
+   "store_share": 0.507,
+   "counts": {
+    "store_tries": 424,
+    "store_ok_keys": 13568,
+    "store_fail": 0,
+    "load_tries": 412,
+    "keys_asked": 13184,
+    "lookup_hits": 13184,
+    "loaded": 13184
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "mds": 44101
+   },
+   "total_gibps": 5.225,
+   "cpu_s_per_gib": 0.183,
+   "cores_per_node": 0.24,
+   "preload_batches": 32,
+   "ready_s": 0.957
+  },
+  {
+   "kind": "manifest_fs",
+   "frac": 0.5,
+   "block": 0,
+   "store_gibps": 2.619,
+   "load_gibps": 2.513,
+   "store_p50_ms": 542.66,
+   "store_p99_ms": 1645.43,
+   "store_n": 419,
+   "load_p50_ms": 112.07,
+   "load_p99_ms": 664.02,
+   "load_n": 402,
+   "hit": 1.0,
+   "store_share": 0.51,
+   "counts": {
+    "store_tries": 419,
+    "store_ok_keys": 13408,
+    "store_fail": 0,
+    "load_tries": 402,
+    "keys_asked": 12864,
+    "lookup_hits": 12864,
+    "loaded": 12864
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "mds": 48
+   },
+   "total_gibps": 5.132,
+   "cpu_s_per_gib": 0.243,
+   "cores_per_node": 0.31,
+   "preload_batches": 32,
+   "ready_s": 0.194
+  },
+  {
+   "kind": "nixl_dyn",
+   "frac": 0.5,
+   "block": 1,
+   "store_gibps": 2.575,
+   "load_gibps": 2.737,
+   "store_p50_ms": 513.02,
+   "store_p99_ms": 1232.66,
+   "store_n": 412,
+   "load_p50_ms": 161.59,
+   "load_p99_ms": 1156.8,
+   "load_n": 438,
+   "hit": 1.0,
+   "store_share": 0.485,
+   "counts": {
+    "store_tries": 412,
+    "store_ok_keys": 13184,
+    "store_fail": 0,
+    "load_tries": 438,
+    "keys_asked": 14016,
+    "lookup_hits": 14016,
+    "loaded": 14016
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "mds": 42909
+   },
+   "total_gibps": 5.312,
+   "cpu_s_per_gib": 0.18,
+   "cores_per_node": 0.24,
+   "preload_batches": 32,
+   "ready_s": 0.923
+  },
+  {
+   "kind": "manifest_fs",
+   "frac": 0.5,
+   "block": 1,
+   "store_gibps": 2.581,
+   "load_gibps": 2.719,
+   "store_p50_ms": 538.44,
+   "store_p99_ms": 1719.3,
+   "store_n": 413,
+   "load_p50_ms": 91.51,
+   "load_p99_ms": 639.02,
+   "load_n": 435,
+   "hit": 1.0,
+   "store_share": 0.487,
+   "counts": {
+    "store_tries": 413,
+    "store_ok_keys": 13216,
+    "store_fail": 0,
+    "load_tries": 435,
+    "keys_asked": 13920,
+    "lookup_hits": 13920,
+    "loaded": 13920
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "mds": 48
+   },
+   "total_gibps": 5.3,
+   "cpu_s_per_gib": 0.239,
+   "cores_per_node": 0.32,
+   "preload_batches": 32,
+   "ready_s": 0.422
+  },
+  {
+   "kind": "fs_native",
+   "frac": 0.5,
+   "block": 1,
+   "store_gibps": 1.95,
+   "load_gibps": 2.112,
+   "store_p50_ms": 995.25,
+   "store_p99_ms": 1357.11,
+   "store_n": 312,
+   "load_p50_ms": 44.86,
+   "load_p99_ms": 97.0,
+   "load_n": 338,
+   "hit": 1.0,
+   "store_share": 0.48,
+   "counts": {
+    "store_tries": 312,
+    "store_ok_keys": 9984,
+    "store_fail": 0,
+    "load_tries": 338,
+    "keys_asked": 10816,
+    "lookup_hits": 10816,
+    "loaded": 10816
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "mds": 32900
+   },
+   "total_gibps": 4.062,
+   "cpu_s_per_gib": 0.084,
+   "cores_per_node": 0.09,
+   "preload_batches": 32,
+   "ready_s": 0.227
+  }
+ ],
+ "summary": {
+  "fs_native@0.5": {
+   "total_gibps": [
+    4.0280000000000005,
+    3.994,
+    4.062
+   ],
+   "store_gibps": [
+    1.9874999999999998,
+    1.95,
+    2.025
+   ],
+   "load_gibps": [
+    2.0405,
+    1.969,
+    2.112
+   ],
+   "hit": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "nixl_dyn@0.5": {
+   "total_gibps": [
+    5.2684999999999995,
+    5.225,
+    5.312
+   ],
+   "store_gibps": [
+    2.6125,
+    2.575,
+    2.65
+   ],
+   "load_gibps": [
+    2.656,
+    2.575,
+    2.737
+   ],
+   "hit": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "manifest_fs@0.5": {
+   "total_gibps": [
+    5.215999999999999,
+    5.132,
+    5.3
+   ],
+   "store_gibps": [
+    2.6,
+    2.581,
+    2.619
+   ],
+   "load_gibps": [
+    2.6159999999999997,
+    2.513,
+    2.719
+   ],
+   "hit": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ }
+}

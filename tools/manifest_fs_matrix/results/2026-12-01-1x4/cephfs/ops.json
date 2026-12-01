@@ -1,0 +1,142 @@
+{
+ "fs": "cephfs",
+ "scenario": "ops",
+ "ns": "cephfs_ops_1796047964",
+ "t0": 1796047964.508712,
+ "ops": {
+  "store_batch1_x8": {
+   "units": 8,
+   "ops": {
+    "CREATE": 1,
+    "LOOKUP": 1
+   },
+   "per_unit": {
+    "CREATE": 0.12,
+    "LOOKUP": 0.12
+   },
+   "res": "{'stored': 8, 't': {'s1:0': 1796047968.202731, 's1:1': 1796047968.2136898, 's1:2': 1796047968.2249365, 's1:3': 1796047968.2349005, 's1:4': 1796047968.2490513, 's1:5': 1796047968.2665076, 's1:6': 17960"
+  },
+  "store_batch8_x1": {
+   "units": 1,
+   "ops": {},
+   "per_unit": {},
+   "res": "{'stored': 8, 't': {'s8:0': 1796047971.1193864, 's8:1': 1796047971.1193864, 's8:2': 1796047971.1193864, 's8:3': 1796047971.1193864, 's8:4': 1796047971.1193864, 's8:5': 1796047971.1193864, 's8:6': 1796"
+  },
+  "own_load_x8": {
+   "units": 8,
+   "ops": {},
+   "per_unit": {},
+   "res": "{'counts': {'own_ok': 8}, 'rid': 5}"
+  },
+  "peer_tick_idle_x20": {
+   "units": 20,
+   "ops": {},
+   "per_unit": {},
+   "res": "{'ok': True, 'rid': 4}"
+  },
+  "peer_load_x8": {
+   "units": 8,
+   "ops": {
+    "OPEN": 1
+   },
+   "per_unit": {
+    "OPEN": 0.12
+   },
+   "res": "{'counts': {'peer_ok': 8}, 'rid': 5}"
+  },
+  "delete_x1": {
+   "units": 1,
+   "ops": {},
+   "per_unit": {},
+   "res": "{'deleted': 1, 'rid': 6}"
+  },
+  "delete_batch8_x1": {
+   "units": 1,
+   "ops": {},
+   "per_unit": {},
+   "res": "{'deleted': 8, 'rid': 7}"
+  },
+  "peer_tick_after_dels_x1": {
+   "units": 1,
+   "ops": {},
+   "per_unit": {},
+   "res": "{'ok': True, 'rid': 6}"
+  }
+ },
+ "events": [
+  {
+   "t": 5.154,
+   "what": "store_batch1_x8",
+   "units": 8,
+   "ops": {
+    "CREATE": 1,
+    "LOOKUP": 1
+   },
+   "per_unit": {
+    "CREATE": 0.12,
+    "LOOKUP": 0.12
+   },
+   "res": "{'stored': 8, 't': {'s1:0': 1796047968.202731, 's1:1': 1796047968.2136898, 's1:2': 1796047968.2249365, 's1:3': 1796047968.2349005, 's1:4': 1796047968.2490513, 's1:5': 1796047968.2665076, 's1:6': 17960"
+  },
+  {
+   "t": 7.992,
+   "what": "store_batch8_x1",
+   "units": 1,
+   "ops": {},
+   "per_unit": {},
+   "res": "{'stored': 8, 't': {'s8:0': 1796047971.1193864, 's8:1': 1796047971.1193864, 's8:2': 1796047971.1193864, 's8:3': 1796047971.1193864, 's8:4': 1796047971.1193864, 's8:5': 1796047971.1193864, 's8:6': 1796"
+  },
+  {
+   "t": 10.805,
+   "what": "own_load_x8",
+   "units": 8,
+   "ops": {},
+   "per_unit": {},
+   "res": "{'counts': {'own_ok': 8}, 'rid': 5}"
+  },
+  {
+   "t": 13.614,
+   "what": "peer_tick_idle_x20",
+   "units": 20,
+   "ops": {},
+   "per_unit": {},
+   "res": "{'ok': True, 'rid': 4}"
+  },
+  {
+   "t": 16.916,
+   "what": "peer_load_x8",
+   "units": 8,
+   "ops": {
+    "OPEN": 1
+   },
+   "per_unit": {
+    "OPEN": 0.12
+   },
+   "res": "{'counts': {'peer_ok': 8}, 'rid': 5}"
+  },
+  {
+   "t": 19.634,
+   "what": "delete_x1",
+   "units": 1,
+   "ops": {},
+   "per_unit": {},
+   "res": "{'deleted': 1, 'rid': 6}"
+  },
+  {
+   "t": 22.409,
+   "what": "delete_batch8_x1",
+   "units": 1,
+   "ops": {},
+   "per_unit": {},
+   "res": "{'deleted': 8, 'rid': 7}"
+  },
+  {
+   "t": 25.169,
+   "what": "peer_tick_after_dels_x1",
+   "units": 1,
+   "ops": {},
+   "per_unit": {},
+   "res": "{'ok': True, 'rid': 6}"
+  }
+ ]
+}

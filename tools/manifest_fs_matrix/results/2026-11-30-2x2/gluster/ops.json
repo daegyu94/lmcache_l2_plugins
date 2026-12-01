@@ -1,0 +1,286 @@
+{
+ "fs": "gluster",
+ "scenario": "ops",
+ "ns": "gluster_ops_1796045210",
+ "t0": 1796045210.1862566,
+ "ops": {
+  "store_batch1_x8": {
+   "units": 8,
+   "ops": {
+    "STATFS": 4,
+    "ENTRYLK": 6,
+    "GETXATTR": 6,
+    "FTRUNCATE": 3,
+    "FINODELK": 12,
+    "CREATE": 3,
+    "FXATTROP": 12,
+    "LOOKUP": 27,
+    "FSYNC": 24,
+    "WRITE": 216
+   },
+   "per_unit": {
+    "STATFS": 0.5,
+    "ENTRYLK": 0.75,
+    "GETXATTR": 0.75,
+    "FTRUNCATE": 0.38,
+    "FINODELK": 1.5,
+    "CREATE": 0.38,
+    "FXATTROP": 1.5,
+    "LOOKUP": 3.38,
+    "FSYNC": 3.0,
+    "WRITE": 27.0
+   },
+   "res": "{'stored': 8, 't': {'s1:0': 1796045212.9886525, 's1:1': 1796045213.0000517, 's1:2': 1796045213.0107677, 's1:3': 1796045213.0209882, 's1:4': 1796045213.0319443, 's1:5': 1796045213.042675, 's1:6': 17960"
+  },
+  "store_batch8_x1": {
+   "units": 1,
+   "ops": {
+    "FSYNC": 3,
+    "WRITE": 195
+   },
+   "per_unit": {
+    "FSYNC": 3.0,
+    "WRITE": 195.0
+   },
+   "res": "{'stored': 8, 't': {'s8:0': 1796045213.9028635, 's8:1': 1796045213.9028635, 's8:2': 1796045213.9028635, 's8:3': 1796045213.9028635, 's8:4': 1796045213.9028635, 's8:5': 1796045213.9028635, 's8:6': 1796"
+  },
+  "own_load_x8": {
+   "units": 8,
+   "ops": {
+    "FINODELK": 6,
+    "FXATTROP": 6,
+    "READ": 64
+   },
+   "per_unit": {
+    "FINODELK": 0.75,
+    "FXATTROP": 0.75,
+    "READ": 8.0
+   },
+   "res": "{'counts': {'own_ok': 8}, 'rid': 5}"
+  },
+  "peer_tick_idle_x20": {
+   "units": 20,
+   "ops": {
+    "RELEASEDIR": 12,
+    "STAT": 4,
+    "OPENDIR": 12,
+    "READDIRP": 8,
+    "READ": 40
+   },
+   "per_unit": {
+    "RELEASEDIR": 0.6,
+    "STAT": 0.2,
+    "OPENDIR": 0.6,
+    "READDIRP": 0.4,
+    "READ": 2.0
+   },
+   "res": "{'ok': True, 'rid': 4}"
+  },
+  "peer_load_x8": {
+   "units": 8,
+   "ops": {
+    "OPEN": 3,
+    "GETXATTR": 6,
+    "LOOKUP": 27,
+    "READ": 64
+   },
+   "per_unit": {
+    "OPEN": 0.38,
+    "GETXATTR": 0.75,
+    "LOOKUP": 3.38,
+    "READ": 8.0
+   },
+   "res": "{'counts': {'peer_ok': 8}, 'rid': 5}"
+  },
+  "delete_x1": {
+   "units": 1,
+   "ops": {
+    "FINODELK": 3,
+    "FXATTROP": 3,
+    "FSYNC": 3,
+    "WRITE": 3
+   },
+   "per_unit": {
+    "FINODELK": 3.0,
+    "FXATTROP": 3.0,
+    "FSYNC": 3.0,
+    "WRITE": 3.0
+   },
+   "res": "{'deleted': 1, 'rid': 6}"
+  },
+  "delete_batch8_x1": {
+   "units": 1,
+   "ops": {
+    "FSYNC": 3,
+    "WRITE": 3
+   },
+   "per_unit": {
+    "FSYNC": 3.0,
+    "WRITE": 3.0
+   },
+   "res": "{'deleted': 8, 'rid': 7}"
+  },
+  "peer_tick_after_dels_x1": {
+   "units": 1,
+   "ops": {
+    "FINODELK": 3,
+    "FXATTROP": 3,
+    "READ": 3
+   },
+   "per_unit": {
+    "FINODELK": 3.0,
+    "FXATTROP": 3.0,
+    "READ": 3.0
+   },
+   "res": "{'ok': True, 'rid': 6}"
+  }
+ },
+ "events": [
+  {
+   "t": 3.282,
+   "what": "store_batch1_x8",
+   "units": 8,
+   "ops": {
+    "STATFS": 4,
+    "ENTRYLK": 6,
+    "GETXATTR": 6,
+    "FTRUNCATE": 3,
+    "FINODELK": 12,
+    "CREATE": 3,
+    "FXATTROP": 12,
+    "LOOKUP": 27,
+    "FSYNC": 24,
+    "WRITE": 216
+   },
+   "per_unit": {
+    "STATFS": 0.5,
+    "ENTRYLK": 0.75,
+    "GETXATTR": 0.75,
+    "FTRUNCATE": 0.38,
+    "FINODELK": 1.5,
+    "CREATE": 0.38,
+    "FXATTROP": 1.5,
+    "LOOKUP": 3.38,
+    "FSYNC": 3.0,
+    "WRITE": 27.0
+   },
+   "res": "{'stored': 8, 't': {'s1:0': 1796045212.9886525, 's1:1': 1796045213.0000517, 's1:2': 1796045213.0107677, 's1:3': 1796045213.0209882, 's1:4': 1796045213.0319443, 's1:5': 1796045213.042675, 's1:6': 17960"
+  },
+  {
+   "t": 4.111,
+   "what": "store_batch8_x1",
+   "units": 1,
+   "ops": {
+    "FSYNC": 3,
+    "WRITE": 195
+   },
+   "per_unit": {
+    "FSYNC": 3.0,
+    "WRITE": 195.0
+   },
+   "res": "{'stored': 8, 't': {'s8:0': 1796045213.9028635, 's8:1': 1796045213.9028635, 's8:2': 1796045213.9028635, 's8:3': 1796045213.9028635, 's8:4': 1796045213.9028635, 's8:5': 1796045213.9028635, 's8:6': 1796"
+  },
+  {
+   "t": 4.919,
+   "what": "own_load_x8",
+   "units": 8,
+   "ops": {
+    "FINODELK": 6,
+    "FXATTROP": 6,
+    "READ": 64
+   },
+   "per_unit": {
+    "FINODELK": 0.75,
+    "FXATTROP": 0.75,
+    "READ": 8.0
+   },
+   "res": "{'counts': {'own_ok': 8}, 'rid': 5}"
+  },
+  {
+   "t": 5.781,
+   "what": "peer_tick_idle_x20",
+   "units": 20,
+   "ops": {
+    "RELEASEDIR": 12,
+    "STAT": 4,
+    "OPENDIR": 12,
+    "READDIRP": 8,
+    "READ": 40
+   },
+   "per_unit": {
+    "RELEASEDIR": 0.6,
+    "STAT": 0.2,
+    "OPENDIR": 0.6,
+    "READDIRP": 0.4,
+    "READ": 2.0
+   },
+   "res": "{'ok': True, 'rid': 4}"
+  },
+  {
+   "t": 6.623,
+   "what": "peer_load_x8",
+   "units": 8,
+   "ops": {
+    "OPEN": 3,
+    "GETXATTR": 6,
+    "LOOKUP": 27,
+    "READ": 64
+   },
+   "per_unit": {
+    "OPEN": 0.38,
+    "GETXATTR": 0.75,
+    "LOOKUP": 3.38,
+    "READ": 8.0
+   },
+   "res": "{'counts': {'peer_ok': 8}, 'rid': 5}"
+  },
+  {
+   "t": 7.39,
+   "what": "delete_x1",
+   "units": 1,
+   "ops": {
+    "FINODELK": 3,
+    "FXATTROP": 3,
+    "FSYNC": 3,
+    "WRITE": 3
+   },
+   "per_unit": {
+    "FINODELK": 3.0,
+    "FXATTROP": 3.0,
+    "FSYNC": 3.0,
+    "WRITE": 3.0
+   },
+   "res": "{'deleted': 1, 'rid': 6}"
+  },
+  {
+   "t": 8.158,
+   "what": "delete_batch8_x1",
+   "units": 1,
+   "ops": {
+    "FSYNC": 3,
+    "WRITE": 3
+   },
+   "per_unit": {
+    "FSYNC": 3.0,
+    "WRITE": 3.0
+   },
+   "res": "{'deleted': 8, 'rid': 7}"
+  },
+  {
+   "t": 8.956,
+   "what": "peer_tick_after_dels_x1",
+   "units": 1,
+   "ops": {
+    "FINODELK": 3,
+    "FXATTROP": 3,
+    "READ": 3
+   },
+   "per_unit": {
+    "FINODELK": 3.0,
+    "FXATTROP": 3.0,
+    "READ": 3.0
+   },
+   "res": "{'ok': True, 'rid': 6}"
+  }
+ ]
+}

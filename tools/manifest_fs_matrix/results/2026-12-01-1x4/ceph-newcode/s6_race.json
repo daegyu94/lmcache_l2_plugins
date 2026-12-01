@@ -1,0 +1,120 @@
+{
+ "fs": "ceph-newcode",
+ "scenario": "s6_race",
+ "ns": "ceph-newcode_s6_race_1796079949",
+ "t0": 1796079949.2790754,
+ "opens": {
+  "1": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.023424148559570312,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "2": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.03303885459899902,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "3": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.02503204345703125,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "4": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.030324935913085938,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  }
+ },
+ "late_data": false,
+ "owner": {
+  "stored": 5006,
+  "deleted": 4990,
+  "failed_batches": 0,
+  "dropped_segments": 498,
+  "final_v": 5006,
+  "log_error": null,
+  "rid": 3
+ },
+ "readers": {
+  "2": {
+   "attempts": 22468,
+   "counts": {
+    "lookup_miss": 14296,
+    "absent": 14297,
+    "ok": 8171
+   },
+   "rid": 4
+  },
+  "3": {
+   "attempts": 21668,
+   "counts": {
+    "lookup_miss": 13797,
+    "absent": 13798,
+    "ok": 7870
+   },
+   "rid": 4
+  },
+  "4": {
+   "attempts": 17449,
+   "counts": {
+    "lookup_miss": 10994,
+    "absent": 10994,
+    "ok": 6455
+   },
+   "rid": 4
+  }
+ },
+ "total": {
+  "lookup_miss": 39087,
+  "absent": 39089,
+  "ok": 22496
+ },
+ "validated_reads": 22496,
+ "rejects": {
+  "crc": 0,
+  "header": 0,
+  "short": 0,
+  "errno": 0
+ },
+ "wrong": 0,
+ "capacity_turnovers": 158.1,
+ "passed": true,
+ "events": [
+  {
+   "t": 64.883,
+   "what": "race",
+   "total": {
+    "lookup_miss": 39087,
+    "absent": 39089,
+    "ok": 22496
+   },
+   "rejects": {
+    "crc": 0,
+    "header": 0,
+    "short": 0,
+    "errno": 0
+   },
+   "owner": {
+    "stored": 5006,
+    "deleted": 4990,
+    "failed_batches": 0,
+    "dropped_segments": 498,
+    "final_v": 5006,
+    "log_error": null,
+    "rid": 3
+   }
+  }
+ ]
+}

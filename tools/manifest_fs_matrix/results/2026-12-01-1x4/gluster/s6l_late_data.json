@@ -1,0 +1,128 @@
+{
+ "fs": "gluster",
+ "scenario": "s6l_late_data",
+ "ns": "gluster_s6l_late_data_1796051399",
+ "t0": 1796051399.1635907,
+ "opens": {
+  "1": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.0900883674621582,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "2": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.08030486106872559,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "3": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.08003497123718262,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "4": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.07380342483520508,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  }
+ },
+ "late_data": true,
+ "owner": {
+  "stored": 5712,
+  "deleted": 5696,
+  "failed_batches": 0,
+  "dropped_segments": 569,
+  "final_v": 5712,
+  "log_error": null,
+  "rid": 3
+ },
+ "readers": {
+  "2": {
+   "attempts": 18003,
+   "counts": {
+    "lookup_miss": 11455,
+    "absent": 11457,
+    "ok": 6231,
+    "crc": 309,
+    "errno": 6
+   },
+   "rid": 4
+  },
+  "3": {
+   "attempts": 19311,
+   "counts": {
+    "lookup_miss": 12154,
+    "absent": 12153,
+    "ok": 6791,
+    "crc": 367
+   },
+   "rid": 4
+  },
+  "4": {
+   "attempts": 16866,
+   "counts": {
+    "lookup_miss": 10566,
+    "absent": 10564,
+    "crc": 336,
+    "ok": 5966
+   },
+   "rid": 4
+  }
+ },
+ "total": {
+  "lookup_miss": 34175,
+  "absent": 34174,
+  "ok": 18988,
+  "crc": 1012,
+  "errno": 6
+ },
+ "validated_reads": 18988,
+ "rejects": {
+  "crc": 1012,
+  "header": 0,
+  "short": 0,
+  "errno": 6
+ },
+ "wrong": 0,
+ "capacity_turnovers": 180.4,
+ "passed": true,
+ "events": [
+  {
+   "t": 65.666,
+   "what": "race",
+   "total": {
+    "lookup_miss": 34175,
+    "absent": 34174,
+    "ok": 18988,
+    "crc": 1012,
+    "errno": 6
+   },
+   "rejects": {
+    "crc": 1012,
+    "header": 0,
+    "short": 0,
+    "errno": 6
+   },
+   "owner": {
+    "stored": 5712,
+    "deleted": 5696,
+    "failed_batches": 0,
+    "dropped_segments": 569,
+    "final_v": 5712,
+    "log_error": null,
+    "rid": 3
+   }
+  }
+ ]
+}

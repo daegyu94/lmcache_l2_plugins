@@ -1,0 +1,114 @@
+[
+ {
+  "refresh_ms": 50,
+  "miss_refresh_ms": 20,
+  "idle": {
+   "srv_per_s": {
+    "brick_meta": 213.1,
+    "brick_data": 437.0
+   },
+   "cpu_cores_per_node": 0.0318
+  },
+  "vis": {
+   "visible_s_med": 0.027,
+   "visible_s_max": 0.05,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 200,
+  "miss_refresh_ms": 20,
+  "idle": {
+   "srv_per_s": {
+    "brick_meta": 83.3,
+    "brick_data": 121.4
+   },
+   "cpu_cores_per_node": 0.0101
+  },
+  "vis": {
+   "visible_s_med": 0.026,
+   "visible_s_max": 0.168,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 1000,
+  "miss_refresh_ms": 20,
+  "idle": {
+   "srv_per_s": {
+    "brick_meta": 18.5,
+    "brick_data": 24.7
+   },
+   "cpu_cores_per_node": 0.0044
+  },
+  "vis": {
+   "visible_s_med": 0.0265,
+   "visible_s_max": 0.96,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 5000,
+  "miss_refresh_ms": 20,
+  "idle": {
+   "srv_per_s": {
+    "brick_meta": 0.0,
+    "brick_data": 4.2
+   },
+   "cpu_cores_per_node": 0.003
+  },
+  "vis": {
+   "visible_s_med": 0.027,
+   "visible_s_max": 4.975,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 200,
+  "miss_refresh_ms": 0,
+  "idle": {
+   "srv_per_s": {
+    "brick_meta": 83.9,
+    "brick_data": 121.2
+   },
+   "cpu_cores_per_node": 0.0102
+  },
+  "vis": {
+   "visible_s_med": 0.143,
+   "visible_s_max": 0.149,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 1000,
+  "miss_refresh_ms": 0,
+  "idle": {
+   "srv_per_s": {
+    "brick_meta": 18.8,
+    "brick_data": 24.5
+   },
+   "cpu_cores_per_node": 0.0044
+  },
+  "vis": {
+   "visible_s_med": 0.9339999999999999,
+   "visible_s_max": 0.983,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 5000,
+  "miss_refresh_ms": 0,
+  "idle": {
+   "srv_per_s": {
+    "brick_meta": 0.0,
+    "brick_data": 4.2
+   },
+   "cpu_cores_per_node": 0.003
+  },
+  "vis": {
+   "visible_s_med": 4.938000000000001,
+   "visible_s_max": 4.969,
+   "never_visible": 0
+  }
+ }
+]

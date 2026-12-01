@@ -46,21 +46,22 @@ def content(name: str, n: int) -> bytes:
 
 
 def late_segment_data(delay_s: float = 0.05) -> None:
-    """Fault injection: a write returns after its header block;
-    the payload lands ``delay_s`` later, so the PUT is published first (as on a
-    client that buffers O_DIRECT writes)."""
+    """Fault injection: a write returns after its first block (nothing, for a
+    one-block object); the rest lands ``delay_s`` later, so the PUT is
+    published first (as on a client that buffers O_DIRECT writes)."""
 
     def write(fd, khash, e, src):
-        hdr = fmt.aligned_buffer(PAGE)
-        hdr[:] = fmt.encode_header(khash, e)
-        fmt.pwrite_full(fd, [hdr], e.off, PAGE)
         data = bytes(src)
+        buf = fmt.aligned_buffer(e.alloc)
+        buf[: len(data)] = data
+        first = PAGE if e.alloc > PAGE else 0
+        if first:
+            fmt.pwrite_full(fd, [memoryview(buf)[:first]], e.off, first)
 
         def later():
             time.sleep(delay_s)
-            buf = fmt.aligned_buffer(e.alloc - PAGE)
-            buf[: len(data)] = data
-            fmt.pwrite_full(fd, [buf], e.off + PAGE, e.alloc - PAGE)
+            rest = memoryview(buf)[first:]
+            fmt.pwrite_full(fd, [rest], e.off + first, e.alloc - first)
 
         threading.Thread(target=later, daemon=True).start()
 

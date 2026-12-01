@@ -1,0 +1,121 @@
+{
+ "args": {
+  "fs": "ceph",
+  "kinds": "fs_native,nixl_dyn,manifest_fs",
+  "secs": 60.0,
+  "threads": 8,
+  "prefixes": 200,
+  "zipf": 1.0,
+  "prefix_tokens": 256,
+  "suffix_tokens": 64,
+  "l1_gb": 0.25
+ },
+ "res": {
+  "fs_native": {
+   "requests": 4274,
+   "req_per_s": 71.2,
+   "errors": [
+    "MPRequestError(\"LMCache request failed (UNKNOWN): Unexpected <class 'ValueError'>: No KV cache registered for model 'test-model' with world size 1\")",
+    "MPRequestError(\"LMCache request failed (UNKNOWN): Unexpected <class 'ValueError'>: No KV cache registered for model 'test-model' with world size 1\")",
+    "MPRequestError(\"LMCache request failed (UNKNOWN): Unexpected <class 'ValueError'>: No KV cache registered for model 'test-model' with world size 1\")"
+   ],
+   "n_errors": 3,
+   "failed_transfers": 0,
+   "seen_prefix_requests": 4067,
+   "prefix_hit_seen": 0.8777,
+   "prefix_hit_other_server": 0.8425,
+   "prefix_hit_same_server": 0.9815,
+   "lookup_p50_ms": 7.04,
+   "lookup_p99_ms": 110.49,
+   "retrieve_p50_ms": 54.8,
+   "retrieve_p99_ms": 124.29,
+   "req_p50_ms": 105.19,
+   "req_p99_ms": 222.9,
+   "hit_other_age_0_1": [
+    0.2222,
+    45
+   ],
+   "hit_other_age_1_5": [
+    0.5,
+    200
+   ],
+   "hit_other_age_5_30": [
+    0.8089,
+    1324
+   ],
+   "hit_other_age_30_-1": [
+    0.9384,
+    1469
+   ]
+  },
+  "nixl_dyn": {
+   "requests": 3976,
+   "req_per_s": 66.3,
+   "errors": [
+    "MPRequestError(\"LMCache request failed (UNKNOWN): Unexpected <class 'ValueError'>: No KV cache registered for model 'test-model' with world size 1\")",
+    "MPRequestError(\"LMCache request failed (UNKNOWN): Unexpected <class 'ValueError'>: No KV cache registered for model 'test-model' with world size 1\")"
+   ],
+   "n_errors": 2,
+   "failed_transfers": 0,
+   "seen_prefix_requests": 3768,
+   "prefix_hit_seen": 0.8811,
+   "prefix_hit_other_server": 0.8419,
+   "prefix_hit_same_server": 0.9989,
+   "lookup_p50_ms": 57.19,
+   "lookup_p99_ms": 111.73,
+   "retrieve_p50_ms": 41.36,
+   "retrieve_p99_ms": 101.88,
+   "req_p50_ms": 117.7,
+   "req_p99_ms": 216.28,
+   "hit_other_age_0_1": [
+    0.2683,
+    41
+   ],
+   "hit_other_age_1_5": [
+    0.4976,
+    205
+   ],
+   "hit_other_age_5_30": [
+    0.8138,
+    1235
+   ],
+   "hit_other_age_30_-1": [
+    0.9376,
+    1346
+   ]
+  },
+  "manifest_fs": {
+   "requests": 4424,
+   "req_per_s": 73.7,
+   "errors": [],
+   "n_errors": 0,
+   "failed_transfers": 0,
+   "seen_prefix_requests": 4214,
+   "prefix_hit_seen": 0.9858,
+   "prefix_hit_other_server": 0.9863,
+   "prefix_hit_same_server": 0.9841,
+   "lookup_p50_ms": 7.07,
+   "lookup_p99_ms": 109.16,
+   "retrieve_p50_ms": 49.45,
+   "retrieve_p99_ms": 115.69,
+   "req_p50_ms": 101.97,
+   "req_p99_ms": 214.27,
+   "hit_other_age_0_1": [
+    0.9429,
+    35
+   ],
+   "hit_other_age_1_5": [
+    0.9874,
+    238
+   ],
+   "hit_other_age_5_30": [
+    0.9854,
+    1371
+   ],
+   "hit_other_age_30_-1": [
+    0.988,
+    1499
+   ]
+  }
+ }
+}
