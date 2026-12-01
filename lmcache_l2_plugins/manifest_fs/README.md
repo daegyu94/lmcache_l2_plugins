@@ -62,7 +62,8 @@ lmcache server ... --l2-adapter '{
 | `pool_id` | required | this server's pool: unique, and stable across restarts |
 | `capacity_gb` | required | pool size; the oldest segment is dropped when a new one would exceed it |
 | `refresh_ms` | 200 | the reader's tick: each tick reads the new manifest records of up to 16 other pools |
-| `num_workers` | 4 | Store task threads, own-load task threads and open segments of this pool |
+| `num_workers` | 4 | Store task threads and own-load task threads of this pool |
+| `open_segments` | 16 | Segment files open for appends at once; objects go round-robin over them, so a pool's reads and writes spread over more files (and, where a filesystem places whole files or picks a replica per file, over more servers). The largest object is `capacity / (open_segments + 2) / 2` |
 | `sync_log` | true | `fdatasync` each manifest append; off, a storage server crash or power loss can lose recently acknowledged stores (whole entries, never wrong bytes) |
 | `miss_refresh_ms` | 20 | A lookup miss refreshes the other pools not refreshed within this time (at most once per peer per this time; 0: only every `refresh_ms`) |
 | `io_threads` | 64 | Reads and writes of one batch in flight, and the task threads for loads from other pools |

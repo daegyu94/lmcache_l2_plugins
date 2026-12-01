@@ -114,6 +114,7 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
         capacity_gb: float,
         refresh_ms: int = 200,
         num_workers: int = 4,
+        open_segments: int = 16,
         io_threads: int = 64,
         miss_refresh_ms: int = 20,
         sync_log: bool = True,
@@ -125,6 +126,7 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
         self.capacity_gb = capacity_gb
         self.refresh_ms = refresh_ms
         self.num_workers = num_workers
+        self.open_segments = open_segments
         self.io_threads = io_threads
         self.miss_refresh_ms = miss_refresh_ms
         self.sync_log = sync_log
@@ -154,6 +156,7 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
             capacity_gb=_positive(d, "capacity_gb", None, float),
             refresh_ms=_positive(d, "refresh_ms", 200, int),
             num_workers=_positive(d, "num_workers", 4, int),
+            open_segments=_positive(d, "open_segments", 16, int),
             io_threads=_positive(d, "io_threads", 64, int),
             miss_refresh_ms=_nonnegative(d, "miss_refresh_ms", 20),
             sync_log=_bool(d, "sync_log", True),
@@ -172,8 +175,11 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
             "- capacity_gb (float): pool capacity in GiB; the oldest segments "
             "are dropped when a new one would exceed it (required)\n"
             "- refresh_ms (int): peer refresh period (default 200)\n"
-            "- num_workers (int): store task threads, own-load task threads and "
-            "open segments of this pool (default 4)\n"
+            "- num_workers (int): store and own-load task threads of this "
+            "pool (default 4)\n"
+            "- open_segments (int): segments open for appends at once; objects "
+            "go round-robin over them (default 16); the largest object is "
+            "capacity / (open_segments + 2) / 2\n"
             "- io_threads (int): reads and writes of one batch in flight at "
             "once, and the task threads for loads from other pools; one "
             "other pool may have io_threads - 1 reads in flight "
@@ -230,7 +236,7 @@ class ManifestFsL2Adapter(L2AdapterInterface):
                 config.root,
                 config.pool_id,
                 capacity_bytes=int(config.capacity_gb * (1 << 30)),
-                streams=config.num_workers,
+                streams=config.open_segments,
                 write_threads=config.io_threads,
                 sync_log=config.sync_log,
                 load_priority=config.load_priority,

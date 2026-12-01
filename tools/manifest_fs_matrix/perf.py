@@ -105,6 +105,8 @@ def adapter(
             "refresh_ms": int(os.environ.get("MFS_REFRESH_MS", 200)),
             "miss_refresh_ms": int(os.environ.get("MFS_MISS_REFRESH_MS", 20)),
             "num_workers": MFS_WORKERS,
+            # MFS_OPEN_SEGMENTS: segsplit.sh's A/B (default: the plugin's)
+            **({"open_segments": int(os.environ["MFS_OPEN_SEGMENTS"])} if "MFS_OPEN_SEGMENTS" in os.environ else {}),
             "io_threads": MFS_IO,
             "sync_log": MFS_SYNC,
         },

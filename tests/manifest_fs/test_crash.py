@@ -290,12 +290,16 @@ def test_power_loss_may_lose_but_never_returns_wrong_bytes(
                 assert live <= ok, sorted(live - ok)
                 assert missed == set()
             lost_total += len(live - ok)
-            for i in range(nops, nops + 40):  # drops more segments
-                pool.store([item(i, size_of(i))])
-                if i % 2:
-                    pool.delete([item(i - 1, 1)[0]])
+            # Store until the pool drops a segment (how full the recovered
+            # pool is depends on what the simulated loss kept).
+            end = nops
+            while pool.status()["dropped_segments"] == 0 and end < nops + 200:
+                pool.store([item(end, size_of(end))])
+                if end % 2:
+                    pool.delete([item(end - 1, 1)[0]])
+                end += 1
             assert pool.status()["dropped_segments"] > 0
-            for i in range(nops + 40):
+            for i in range(end):
                 reason, got = read_back(pool, item(i, size_of(i)))
                 if reason is None:
                     assert got == bytes(item(i, size_of(i))[2]), (p_lose, i)
