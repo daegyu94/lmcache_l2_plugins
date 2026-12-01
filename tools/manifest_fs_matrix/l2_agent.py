@@ -396,6 +396,22 @@ class Node:
         r = resource.getrusage(resource.RUSAGE_SELF)
         return {"cpu_s": r.ru_utime + r.ru_stime}
 
+    def nocheck(self) -> dict:
+        """Diagnostics only: accept every manifest_fs read without its payload
+        checks (the read itself is unchanged). Never for a correctness run."""
+        from lmcache_l2_plugins.manifest_fs import pool as mpool
+
+        class _Same:
+            def __eq__(self, other):
+                return True
+
+            def __ne__(self, other):
+                return False
+
+        same = _Same()
+        mpool.fmt.payload_checks_parts = lambda *a, **k: same
+        return {"nocheck": True}
+
     def rss(self) -> dict:
         """Resident set size of this process (MiB)."""
         with open("/proc/self/status") as f:

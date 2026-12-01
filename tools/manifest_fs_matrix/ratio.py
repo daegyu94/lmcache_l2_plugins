@@ -117,6 +117,8 @@ def session(kind: str, fracs: list, block: int, a, logdir: str, emit) -> None:
         rdy = each(lambda i: agents[i].call("ready", offs=read_offs))
         if any(r["missing"] for r in rdy.values()):
             raise RuntimeError("preloaded batches not visible: %s" % rdy)
+        if a.diag_nocheck:  # diagnostics: reads skip the payload checks
+            each(lambda i: agents[i].call("nocheck"))
         # Warm the load path (not recorded), then every fraction; the first
         # fraction runs again last, to measure carry-over within the session.
         t0 = time.time() + 1.0
@@ -164,6 +166,7 @@ def main() -> None:
     # (capacity / 128 in [64 MiB, 1 GiB]): 8 GiB gives 64 MiB, 128 GiB 1 GiB.
     ap.add_argument("--cap-gb", type=float, default=200.0)
     ap.add_argument("--no-repeat", action="store_true")
+    ap.add_argument("--diag-nocheck", action="store_true")
     ap.add_argument("--quota-gb", type=float, default=0.0)
     ap.add_argument("--quota-lift-s", type=float, default=0.0)
     ap.add_argument("--srvstats", default="none", choices=["none", "nfs", "ceph", "lattice", "gluster"])
