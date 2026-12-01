@@ -26,11 +26,11 @@ import time
 # First Party
 from lmcache_l2_plugins.manifest_fs import format as fmt
 from lmcache_l2_plugins.manifest_fs.format import Entry, SegId
-from lmcache_l2_plugins.manifest_fs.pool import read_object
+from lmcache_l2_plugins.manifest_fs.pool import LoadFirst, read_object
 
 logger = logging.getLogger(__name__)
 
-_ENT = struct.Struct("<IQIQQQI")  # segment, offset, length, fmt_fp, crc
+_ENT = struct.Struct("<IQIQQQI16s")  # segment, offset, length, fmt_fp, crc, digest
 
 PEERS_PER_TICK = 16
 MAX_PEERS = 32
@@ -52,7 +52,9 @@ class _Table:
         for rec in recs:
             if rec[0] == fmt.REC_PUT:
                 e = rec[2]
-                self.index[rec[1]] = _ENT.pack(*e.seg, e.off, e.length, e.fmt_fp, e.crc)
+                self.index[rec[1]] = _ENT.pack(
+                    *e.seg, e.off, e.length, e.fmt_fp, e.crc, e.digest
+                )
                 self.by_seg.setdefault(e.seg, []).append(rec[1])
             elif rec[0] == fmt.REC_DEL:
                 e = self.get(rec[1])
@@ -71,7 +73,7 @@ class _Table:
         if v is None:
             return None
         f = _ENT.unpack(v)
-        return Entry(f[0:3], *f[3:7])
+        return Entry(f[0:3], f[3], f[4], f[5], f[6], bytes(f[7]))
 
 
 class _Peer:
@@ -83,6 +85,9 @@ class _Peer:
 
     def __init__(self, root: str, pool_id: str) -> None:
         self.pool_id = pool_id
+        # A read waited busy_wait_s for a slot in vain; cleared when one of
+        # its reads returns (PeerSet._lock).
+        self.stalled = False
         self.dir = os.path.join(root, "pools", pool_id)
         self.lock = threading.Lock()
         self.table = _Table()
@@ -93,9 +98,10 @@ class _Peer:
         self.super_fd = -1
         self.data_fds: dict[SegId, int] = {}
         self.worker: Optional[threading.Thread] = None
-        self.kick = threading.Event()  # set by the tick: refresh once
+        self.kick = threading.Event()  # set by the tick or a nudge: refresh once
         self.idle = threading.Event()  # clear while a refresh runs
         self.idle.set()
+        self.kicked_at = 0.0  # monotonic start of the last refresh asked for
         self.reads = 0  # loads in flight
         self.failed: Optional[str] = None
         self.last_error = ""
@@ -116,6 +122,9 @@ class PeerSet:
         refresh_s: float,
         start: bool = True,
         max_reads: int = 4,
+        busy_wait_s: float = 1.0,
+        nudge_s: float = 0.02,
+        gate: Optional[LoadFirst] = None,
     ) -> None:
         """Start tailing the namespace's pools.
 
@@ -124,10 +133,20 @@ class PeerSet:
             own_pool_id: This server's pool, never read as a peer.
             refresh_s: Tick period; each tick polls up to 16 peers.
             start: Start the refresh thread (tests call ``tick`` by hand).
-            max_reads: The caller's I/O threads for peer loads. A new read is
-                refused while ``max_reads - 1`` reads (at least 1) are in
-                flight on its peer, so reads blocked on one peer's files
-                cannot take every thread.
+            max_reads: The caller's I/O threads for peer loads. At most
+                ``max_reads - 1`` reads (at least 1) run on one peer, so
+                reads blocked on one peer's files cannot take every thread.
+            nudge_s: A lookup miss refreshes each idle peer whose last refresh
+                started at least this long ago (``nudge``), so keys a peer
+                just published are found before the next tick; a miss storm
+                costs at most one refresh per peer per ``nudge_s``. 0 turns
+                it off.
+            gate: The own pool's ``LoadFirst``: a data read counts as a load
+                (not the wait for a slot).
+            busy_wait_s: How long a read waits for one of those slots before
+                it misses as ``busy``. A busy but healthy peer frees a slot
+                within one read; a hung one holds the waiting thread at most
+                this long.
         """
         self.root = root
         self.own = own_pool_id
@@ -138,6 +157,14 @@ class PeerSet:
         self._ticks = 0
         self._lock = threading.Lock()
         self._max_reads = max(1, max_reads - 1)
+        self._busy_wait_s = busy_wait_s
+        self._nudge_s = nudge_s
+        self._nudged_at = 0.0
+        self._gate = gate
+        # Set by a lookup miss, served by the refresh loop: lookups never wait
+        # and every kick happens on that one thread (or a test's tick).
+        self._wake = threading.Event()
+        self._slot_freed = threading.Condition(self._lock)
         self._discoverer: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -170,7 +197,7 @@ class PeerSet:
             if e is None:
                 continue
             if not self._enter_read(peer):
-                reason = "busy"  # earlier reads are stuck in the filesystem
+                reason = "busy"  # earlier reads held every slot past the wait
                 continue
             try:
                 try:
@@ -178,7 +205,7 @@ class PeerSet:
                 except OSError:
                     reason = "errno"  # dropped meanwhile; another peer may have it
                     continue
-                reason = read_object(fd, khash, e, dst, fmt_fp)
+                reason = read_object(fd, khash, e, dst, fmt_fp, self._gate)
             finally:
                 self._exit_read(peer)
             if reason is None:
@@ -206,24 +233,54 @@ class PeerSet:
             n = min(len(peers), PEERS_PER_TICK)
             for i in range(n):
                 peer = peers[(self._cursor + i) % len(peers)]
-                if not peer.idle.is_set():
-                    continue  # still blocked: only this peer is late
-                peer.idle.clear()
-                if peer.worker is None:
-                    peer.worker = threading.Thread(
-                        target=self._work,
-                        args=(peer,),
-                        name="manifest-fs-refresh-%s" % peer.pool_id,
-                        daemon=True,  # may sit in a syscall that never returns
-                    )
-                    peer.worker.start()
-                peer.kick.set()
-                kicked.append(peer)
+                if self._kick(peer):  # else still blocked: only this peer is late
+                    kicked.append(peer)
             self._cursor = (self._cursor + n) % len(peers)
         deadline = time.monotonic() + self.refresh_s
         for peer in kicked:
             peer.idle.wait(max(0.0, deadline - time.monotonic()))
         self._ticks += 1
+
+    def nudge(self) -> None:
+        """A lookup missed: ask the refresh loop for a refresh of the peers not
+        refreshed within ``nudge_s``. Only sets an event: never waits."""
+        if self._nudge_s > 0:
+            self._wake.set()
+
+    def _nudge_pass(self) -> None:
+        """On the refresh loop: kick each idle, non-failed peer whose last
+        refresh started ``nudge_s`` ago or more; at most one pass per
+        ``nudge_s``, so a miss storm costs one refresh per peer per interval."""
+        now = time.monotonic()
+        if now - self._nudged_at < self._nudge_s:
+            return
+        self._nudged_at = now
+        for peer in self._snapshot():
+            if peer.failed is None and now - peer.kicked_at >= self._nudge_s:
+                self._kick(peer)
+
+    def _kick(self, peer: _Peer) -> bool:
+        """Start one refresh of ``peer`` on its thread; False if one runs or
+        the thread cannot start (the peer stays idle and is retried)."""
+        if self._stop.is_set() or not peer.idle.is_set():
+            return False
+        if peer.worker is None:
+            worker = threading.Thread(
+                target=self._work,
+                args=(peer,),
+                name="manifest-fs-refresh-%s" % peer.pool_id,
+                daemon=True,  # may sit in a syscall that never returns
+            )
+            try:
+                worker.start()
+            except RuntimeError:  # no thread left: try again on a later tick
+                logger.exception("manifest_fs: cannot start a refresh thread")
+                return False
+            peer.worker = worker
+        peer.idle.clear()
+        peer.kicked_at = time.monotonic()
+        peer.kick.set()
+        return True
 
     def status(self) -> dict:
         """Return reader metrics for ``report_status``."""
@@ -246,6 +303,9 @@ class PeerSet:
         thread closes the fds when the syscall returns.
         """
         self._stop.set()
+        self._wake.set()  # the refresh loop sees _stop at once
+        with self._slot_freed:  # reads waiting for a slot miss now
+            self._slot_freed.notify_all()
         if self._thread is not None:
             self._thread.join()
         for peer in self._snapshot():
@@ -264,9 +324,18 @@ class PeerSet:
     # ------------------------------------------------------------------
 
     def _loop(self) -> None:
-        while not self._stop.wait(self.refresh_s):
+        next_tick = time.monotonic() + self.refresh_s
+        while not self._stop.is_set():
+            woke = self._wake.wait(max(0.0, next_tick - time.monotonic()))
+            if self._stop.is_set():
+                break
             try:
-                self.tick()
+                if woke:
+                    self._wake.clear()
+                    self._nudge_pass()
+                if time.monotonic() >= next_tick:
+                    self.tick()
+                    next_tick = time.monotonic() + self.refresh_s
             except Exception:
                 logger.exception("manifest_fs: refresh tick failed")
 
@@ -286,20 +355,35 @@ class PeerSet:
         self._close_peer(peer)
 
     def _enter_read(self, peer: _Peer) -> bool:
-        """Register a peer read; False if the peer is at its cap.
+        """Register a peer read; False if the peer stays at its cap.
 
         One peer may have at most ``max_reads - 1`` reads in flight, so a
-        peer that hangs leaves a thread for the others.
+        peer that hangs leaves a thread for the others. At the cap the read
+        waits up to ``busy_wait_s`` for a slot: reads of a healthy peer
+        finish within that, so more concurrent loads than slots queue
+        instead of missing. Once a wait timed out the peer counts as stalled:
+        further reads at its cap miss at once, until one of its reads returns,
+        so a hung peer holds no thread per key.
         """
-        with self._lock:
-            if peer.reads >= self._max_reads:
+        deadline = time.monotonic() + self._busy_wait_s
+        with self._slot_freed:
+            while peer.reads >= self._max_reads:
+                left = deadline - time.monotonic()
+                if peer.stalled or left <= 0 or self._stop.is_set():
+                    if left <= 0:
+                        peer.stalled = True
+                    return False
+                self._slot_freed.wait(left)
+            if self._stop.is_set():  # closed while a slot came free
                 return False
             peer.reads += 1
             return True
 
     def _exit_read(self, peer: _Peer) -> None:
-        with self._lock:
+        with self._slot_freed:
             peer.reads -= 1
+            peer.stalled = False
+            self._slot_freed.notify_all()
 
     def _snapshot(self) -> list[_Peer]:
         with self._lock:
@@ -337,7 +421,14 @@ class PeerSet:
         try:
             if peer.super_fd < 0:
                 path = os.path.join(peer.dir, "super")
-                peer.super_fd = fmt.open_file(path, os.O_RDONLY)
+                try:
+                    peer.super_fd = fmt.open_file(path, os.O_RDONLY)
+                except FileNotFoundError:
+                    # Looked up before its owner created it, the name may stay
+                    # absent in this client's cache for up to a minute (NFS
+                    # negative dentries); listing the directory refreshes it.
+                    os.listdir(peer.dir)
+                    peer.super_fd = fmt.open_file(path, os.O_RDONLY)
             sb = fmt.read_super(peer.super_fd)
             if peer.failed is not None:
                 if sb is None or (sb.epoch, sb.seq) <= peer.seq_seen:
@@ -371,7 +462,9 @@ class PeerSet:
             if str(err) != peer.last_error:  # a gone pool would log every tick
                 peer.last_error = str(err)
                 logger.exception("manifest_fs: refresh of %s failed", peer.pool_id)
-        except ValueError as err:
+        except (ValueError, fmt.PoolCorruptError) as err:
+            # A log that does not parse, or a pool of another format version:
+            # once, not every tick.
             self._fail(peer, str(err))
 
     def _rebuild(self, peer: _Peer, sb: fmt.Super) -> None:
@@ -380,13 +473,19 @@ class PeerSet:
             fd = fmt.open_file(os.path.join(peer.dir, sb.log_name), os.O_RDONLY)
         except OSError:
             return  # rotated again meanwhile: the next refresh reads the new name
+        table = _Table()
+
+        def apply(block, n: int) -> Optional[list]:
+            # One block at a time: a whole log of parsed records would leave
+            # several times the table's size to the allocator.
+            recs = fmt.parse_block(block, sb, n, keys=False)
+            return None if recs is None else table.apply(recs)
+
         try:
-            recs, nxt = fmt.read_log(fd, sb, 0, keys=False)
+            _, nxt = fmt.read_blocks(fd, 0, apply)
         except BaseException:
             os.close(fd)
             raise
-        table = _Table()
-        table.apply(recs)
         live = {_ENT.unpack(v)[:3] for v in table.index.values()}
         with peer.lock:
             peer.table = table

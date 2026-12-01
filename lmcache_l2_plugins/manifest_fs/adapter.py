@@ -5,8 +5,9 @@ filesystem.
 
 Every LMCache MP server owns one pool under ``root`` and is its only writer
 (``pool.py``): objects go into segment files that are never rewritten, and
-every load is validated (header and payload CRC), so a late, lost or foreign
-byte becomes a miss, never wrong KV (barring a 2^-32 CRC match).
+every load is validated (CRC32 and XXH3-128 of the payload, bound to the
+object's identity), so a late, lost or foreign byte becomes a miss, never
+wrong KV (barring a collision of both checks on accidental damage).
 The design is in
 ``docs/design/manifest_fs/shared-l2.md``.
 """
@@ -59,7 +60,7 @@ except ImportError:
 # First Party
 from lmcache_l2_plugins.manifest_fs import format as fmt
 from lmcache_l2_plugins.manifest_fs.peers import PeerSet
-from lmcache_l2_plugins.manifest_fs.pool import OwnerPool
+from lmcache_l2_plugins.manifest_fs.pool import OwnerPool, run_all
 
 # One handler for the package; pool.py and peers.py log through children.
 init_logger("lmcache_l2_plugins.manifest_fs")
@@ -89,6 +90,20 @@ def _positive(d: dict, name: str, default: Any, kind: type) -> Any:
     return kind(value)
 
 
+def _bool(d: dict, name: str, default: bool) -> bool:
+    value = d.get(name, default)
+    if not isinstance(value, bool):
+        raise ValueError("%s must be true or false" % name)
+    return value
+
+
+def _nonnegative(d: dict, name: str, default: int) -> int:
+    value = d.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("%s must be a non-negative integer" % name)
+    return value
+
+
 class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
     """Config for the manifest_fs L2 adapter; ``help()`` lists the fields."""
 
@@ -99,6 +114,10 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
         capacity_gb: float,
         refresh_ms: int = 200,
         num_workers: int = 4,
+        io_threads: int = 64,
+        miss_refresh_ms: int = 20,
+        sync_log: bool = True,
+        load_priority: bool = True,
     ) -> None:
         super().__init__()
         self.root = root
@@ -106,6 +125,10 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
         self.capacity_gb = capacity_gb
         self.refresh_ms = refresh_ms
         self.num_workers = num_workers
+        self.io_threads = io_threads
+        self.miss_refresh_ms = miss_refresh_ms
+        self.sync_log = sync_log
+        self.load_priority = load_priority
 
     @classmethod
     def from_dict(cls, d: dict) -> "ManifestFsL2AdapterConfig":
@@ -131,6 +154,10 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
             capacity_gb=_positive(d, "capacity_gb", None, float),
             refresh_ms=_positive(d, "refresh_ms", 200, int),
             num_workers=_positive(d, "num_workers", 4, int),
+            io_threads=_positive(d, "io_threads", 64, int),
+            miss_refresh_ms=_nonnegative(d, "miss_refresh_ms", 20),
+            sync_log=_bool(d, "sync_log", True),
+            load_priority=_bool(d, "load_priority", True),
         )
 
     @classmethod
@@ -145,8 +172,20 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
             "- capacity_gb (float): pool capacity in GiB; the oldest segments "
             "are dropped when a new one would exceed it (required)\n"
             "- refresh_ms (int): peer refresh period (default 200)\n"
-            "- num_workers (int): I/O threads for this pool, and as many "
-            "again for loads from other pools (default 4)\n"
+            "- num_workers (int): store task threads, own-load task threads and "
+            "open segments of this pool (default 4)\n"
+            "- io_threads (int): reads and writes of one batch in flight at "
+            "once, and the task threads for loads from other pools; one "
+            "other pool may have io_threads - 1 reads in flight "
+            "(default 64)\n"
+            "- load_priority (bool): while loads read, at most an eighth of "
+            "io_threads object writes run (default true)\n"
+            "- sync_log (bool): fdatasync each manifest append (default true); "
+            "off, a storage server crash can lose recently acknowledged stores "
+            "(whole entries, never wrong bytes)\n"
+            "- miss_refresh_ms (int): a lookup miss refreshes the other pools "
+            "not refreshed within this time, at most once per this time (0: "
+            "only every refresh_ms; default 20)\n"
             "Set shared: true on the outer plugin entry when several "
             "servers mount the same root."
         )
@@ -192,13 +231,18 @@ class ManifestFsL2Adapter(L2AdapterInterface):
                 config.pool_id,
                 capacity_bytes=int(config.capacity_gb * (1 << 30)),
                 streams=config.num_workers,
+                write_threads=config.io_threads,
+                sync_log=config.sync_log,
+                load_priority=config.load_priority,
             )
             undo.callback(self._pool.close)
             self._peers = PeerSet(
                 config.root,
                 config.pool_id,
                 config.refresh_ms / 1000,
-                max_reads=config.num_workers,
+                max_reads=config.io_threads,
+                nudge_s=config.miss_refresh_ms / 1000,
+                gate=self._pool.gate,
             )
             undo.callback(self._peers.close)
             self._store_efd = create_event_notifier()
@@ -229,11 +273,29 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         self._workers = ThreadPoolExecutor(
             max_workers=config.num_workers, thread_name_prefix="lmcache-manifest-fs"
         )
-        # Loads that touch other pools run apart, so a hung peer cannot take
-        # the threads this pool's stores and loads need.
-        self._peer_workers = ThreadPoolExecutor(
+        # Loads of own keys run apart from stores, so a load never queues
+        # behind store tasks waiting on their writes.
+        self._own_load_workers = ThreadPoolExecutor(
             max_workers=config.num_workers,
+            thread_name_prefix="lmcache-manifest-fs-own-load",
+        )
+        # Loads that touch other pools run apart, so a hung peer cannot take
+        # the threads this pool's stores and loads need. As many as reads may
+        # run on one peer plus one (PeerSet's cap): a hung peer leaves one.
+        self._peer_workers = ThreadPoolExecutor(
+            max_workers=config.io_threads,
             thread_name_prefix="lmcache-manifest-fs-peer",
+        )
+        # The keys of one load task are read at once, each on its own thread
+        # (one network round trip per key otherwise); tasks with peer keys
+        # use their own threads, as their task threads do.
+        self._load_io = ThreadPoolExecutor(
+            max_workers=config.io_threads,
+            thread_name_prefix="lmcache-manifest-fs-read",
+        )
+        self._peer_load_io = ThreadPoolExecutor(
+            max_workers=config.io_threads,
+            thread_name_prefix="lmcache-manifest-fs-peer-read",
         )
         self._tasks: set[Future] = set()  # submitted, not yet finished
         self._closed = False
@@ -324,7 +386,7 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         not in this pool runs on the threads for other pools.
         """
         own = all(self._pool.lookup(_hash(k)) is not None for k in keys)
-        workers = self._workers if own else self._peer_workers
+        workers = self._own_load_workers if own else self._peer_workers
         return self._submit(workers, self._run_load, keys, objects, own)
 
     def query_load_result(self, task_id: L2TaskId) -> Bitmap | None:
@@ -462,7 +524,12 @@ class ManifestFsL2Adapter(L2AdapterInterface):
                 self._closed = True
             if first:
                 self._workers.shutdown(wait=False, cancel_futures=True)
+                self._own_load_workers.shutdown(wait=False, cancel_futures=True)
                 self._peer_workers.shutdown(wait=False, cancel_futures=True)
+                # Reads queued by a running task still run: that task gets
+                # CLOSE_WAIT_S below, as before its keys were read in parallel.
+                self._load_io.shutdown(wait=False)
+                self._peer_load_io.shutdown(wait=False)
                 with self._lock:  # after shutdown: no task can be added any more
                     running = list(self._tasks)
                 self._stuck = wait(running, timeout=CLOSE_WAIT_S).not_done
@@ -551,6 +618,8 @@ class ManifestFsL2Adapter(L2AdapterInterface):
                     bitmap.set(i)
         except Exception:
             logger.exception("manifest_fs lookup task %d failed", tid)
+        if bitmap.popcount() < len(keys):
+            self._peers.nudge()  # keys a peer just published: before the next tick
         with self._lock:
             self._completed_lookup[tid] = bitmap
             if not self._closed:
@@ -565,28 +634,46 @@ class ManifestFsL2Adapter(L2AdapterInterface):
     ) -> None:
         bitmap = Bitmap(len(keys))
         loaded: list[ObjectKey] = []
+
+        def load(key: ObjectKey, obj: MemoryObj) -> tuple[Optional[str], bool]:
+            """Read one key: (miss reason or None, whether it was own)."""
+            khash = _hash(key)
+            e = self._pool.lookup(khash)
+            dst = memoryview(obj.byte_array).cast("B")
+            fp = fmt.fmt_fingerprint(obj.metadata)
+            if e is not None:
+                reason = self._pool.read(khash, e, dst, fp)
+                if reason in ("short", "crc"):
+                    # Self-heal: the stored bytes are not this object.
+                    if self._pool.discard(khash, e) is not None:
+                        self._notify_keys_deleted([key], [e.alloc])
+                return reason, True
+            if own_only:
+                # Gone since submit: this task runs on the own pool's
+                # threads, which never wait on another pool's files.
+                return "absent", False
+            return self._peers.read(khash, dst, fp), False
+
         try:
-            for i, (key, obj) in enumerate(zip(keys, objects, strict=True)):
-                khash = _hash(key)
-                e = self._pool.lookup(khash)
-                dst = memoryview(obj.byte_array).cast("B")
-                fp = fmt.fmt_fingerprint(obj.metadata)
-                if e is not None:
-                    reason = self._pool.read(khash, e, dst, fp)
-                    if reason is None:
-                        loaded.append(key)
-                    elif reason in ("short", "header", "crc"):
-                        # Self-heal: the stored bytes are not this object.
-                        if self._pool.discard(khash, e) is not None:
-                            self._notify_keys_deleted([key], [e.alloc])
-                elif own_only:
-                    # Gone since submit: this task runs on the own pool's
-                    # threads, which never wait on another pool's files.
-                    reason = "absent"
-                else:
-                    reason = self._peers.read(khash, dst, fp)
+            pairs = list(zip(keys, objects, strict=True))
+            if len(pairs) > 1:
+                # Every read has returned before the task completes: its L1
+                # buffers may be reused from then on. A read that raised or
+                # never ran is a miss of its key only.
+                io = self._load_io if own_only else self._peer_load_io
+                results = []
+                for r in run_all(io, lambda kv: load(*kv), pairs):
+                    if isinstance(r, BaseException):
+                        logger.error("manifest_fs: a load read did not complete: %r", r)
+                        r = ("error", False)
+                    results.append(r)
+            else:
+                results = [load(key, obj) for key, obj in pairs]
+            for i, (reason, own) in enumerate(results):
                 if reason is None:
                     bitmap.set(i)
+                    if own:
+                        loaded.append(keys[i])
                 else:
                     self._miss(reason)
         except Exception:

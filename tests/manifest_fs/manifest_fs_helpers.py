@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # make_pool's default geometry: capacity / (streams + 2) gives 2 MiB segments,
 # and the oldest segment drops once a third one is placed (6 MiB > 90 %).
 SEG = 2 * MiB
-QUARTER = SEG // 4 - fmt.BLOCK  # four objects of this size fill a segment
+QUARTER = SEG // 4  # four objects of this size fill a segment
 
 
 def make_pool(root: str, pool_id: str = "a", **kw) -> OwnerPool:
@@ -148,6 +148,8 @@ def journaled_sync(fd):
 fmt.pwrite_full = journaled_write
 os.fdatasync = journaled_sync
 pool_mod.LOG_MIN_BLOCKS = 4  # rotate every few appends
+if %(background)s:  # rotate on a thread from 3/4 of the log
+    pool_mod.BACKGROUND_ROTATE_KEYS = 0
 hits = {}
 
 
@@ -162,7 +164,7 @@ def die(point):
         os._exit(9)
 
 
-pool = make_pool(root)
+pool = make_pool(root, sync_log=%(sync_log)s)
 pool_mod.fault_hook = die
 rng = random.Random(1)
 alive = []
@@ -235,14 +237,22 @@ def size_of(i: int) -> int:
     return 1000 + (i * 7919) % 200_000
 
 
-def power_loss_child(root: str, journal: str, point: str, nth: int, nops: int):
+def power_loss_child(
+    root: str,
+    journal: str,
+    point: str,
+    nth: int,
+    nops: int,
+    sync_log: bool = True,
+    background: bool = False,
+):
     """Run the power-loss workload in a child that journals every write.
 
     The child stores ``nops`` keys (sizes ``size_of``) in a ``make_pool``
-    pool, so old segments drop, deletes, and
-    rotates its log every few appends; before each ``pwrite_full`` it appends
-    the pre-image to ``journal``, after each returned ``fdatasync`` a sync
-    record. It dies at the ``nth`` hit of fault ``point`` (or at the end).
+    pool, so old segments drop, deletes, and rotates its log every few
+    appends (on a thread if ``background``); before each ``pwrite_full`` it
+    appends the pre-image to ``journal``, after each returned ``fdatasync``
+    a sync record. It dies at the ``nth`` hit of fault ``point`` (or at the end).
 
     Returns:
         ``(acked, live)``: key indexes whose store returned ok, and the keys
@@ -250,7 +260,15 @@ def power_loss_child(root: str, journal: str, point: str, nth: int, nops: int):
     """
     out = crash_child(
         root,
-        POWER_CHILD % {"journal": journal, "point": point, "nth": nth, "nops": nops},
+        POWER_CHILD
+        % {
+            "journal": journal,
+            "point": point,
+            "nth": nth,
+            "nops": nops,
+            "sync_log": sync_log,
+            "background": background,
+        },
     )
     lines = [ln.split() for ln in out.splitlines() if ln]
     acked = {int(ln[1]) for ln in lines if ln[0] == "put"}

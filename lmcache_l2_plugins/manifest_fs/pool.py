@@ -8,7 +8,7 @@ appended (and synced, group commit) only after the object's write returned.
 Space comes back only by dropping a whole segment, oldest first: the DROP
 record is appended, then the file is unlinked. Nothing is reused, so a
 reader with an old index reads that object's bytes or gets an error; every
-read checks the header and the payload CRC (design
+read checks the payload's CRC32 and XXH3-128, bound to its identity (design
 ``docs/design/manifest_fs/shared-l2.md``).
 """
 
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 # Standard
 from collections import OrderedDict
+from concurrent.futures import Executor, ThreadPoolExecutor
 from typing import Any, Callable, Optional
 import errno
 import fcntl
@@ -49,6 +50,13 @@ LOG_MIN_BLOCKS = 1024
 CLOSE_LOG_WAIT_S = 5.0
 # After a failed append or rotation, a new log is tried at most this often.
 ROTATE_RETRY_S = 1.0
+# From this many live keys (a compacted log of about 170 blocks) the next log
+# is written on a thread once the current one is 3/4 full, while appends go
+# on; smaller ones rotate in the append that fills the log.
+BACKGROUND_ROTATE_KEYS = 4096
+# Records a rotation packs before it lets other threads take the GIL (each
+# chunk starts a block: about 5 % more log blocks).
+LIVE_CHUNK = 256
 
 # Test-only seam, never set in production: called with a crash-point name at
 # each ordering step. Tests set it (in a subprocess) to kill the process there.
@@ -68,26 +76,79 @@ _tls = threading.local()
 _ZERO_BLOCK = memoryview(bytes(BLOCK))
 
 
-def _block_buffers() -> tuple[mmap.mmap, mmap.mmap]:
-    """This thread's two reusable 4 KiB O_DIRECT buffers: header, last block."""
-    bufs = getattr(_tls, "blocks", None)
-    if bufs is None:
+def _tail_buffer() -> mmap.mmap:
+    """This thread's reusable 4 KiB O_DIRECT buffer for a payload's last block."""
+    buf = getattr(_tls, "tail", None)
+    if buf is None:
         # A fresh mmap per object cost about 6 % of CPU in 4 MiB stores.
-        bufs = _tls.blocks = (fmt.aligned_buffer(BLOCK), fmt.aligned_buffer(BLOCK))
-    return bufs
+        buf = _tls.tail = fmt.aligned_buffer(BLOCK)
+    return buf
+
+
+class LoadFirst:
+    """Loads before stores on a shared bandwidth.
+
+    A load is on a request's critical path, a store is not; when both share a
+    filesystem's bandwidth, as many object writes as threads would queue the
+    loads behind them. While any object read is in flight, at most ``few``
+    object writes run at once (stores keep going, slower); otherwise up to
+    ``many``. A read that hangs only keeps writes at ``few``.
+    """
+
+    def __init__(self, many: int, few: int) -> None:
+        self.many, self.few = many, max(1, min(few, many))
+        self._cv = threading.Condition()
+        self._reads = 0
+        self._writes = 0
+        self._closed = False
+
+    def close(self) -> None:
+        """Fail every write waiting for a slot, and every later one."""
+        with self._cv:
+            self._closed = True
+            self._cv.notify_all()
+
+    def read_begin(self) -> None:
+        with self._cv:
+            self._reads += 1
+
+    def read_end(self) -> None:
+        with self._cv:
+            self._reads -= 1
+            if self._reads == 0:
+                self._cv.notify_all()
+
+    def write_begin(self) -> None:
+        """Take a write slot.
+
+        Raises:
+            OSError: The pool closed.
+        """
+        with self._cv:
+            while not self._closed and self._writes >= (
+                self.few if self._reads else self.many
+            ):
+                self._cv.wait(0.1)
+            if self._closed:
+                raise OSError(errno.ESHUTDOWN, "manifest_fs pool closed")
+            self._writes += 1
+
+    def write_end(self) -> None:
+        with self._cv:
+            self._writes -= 1
+            self._cv.notify()
 
 
 def write_object(fd: int, khash: bytes, e: Entry, src: memoryview) -> None:
-    """Write header and payload of ``e`` with one ``pwritev``.
+    """Write the payload of ``e`` with one ``pwritev``.
 
     ``src`` must be page-aligned (an L1 buffer); only the last partial block
     goes through a bounce buffer.
     """
-    hdr, pad = _block_buffers()
-    hdr[:] = fmt.encode_header(khash, e)
+    pad = _tail_buffer()
     prefix = e.length // BLOCK * BLOCK
     tail = e.length - prefix
-    iov: list[Any] = [hdr] + ([src[:prefix]] if prefix else [])
+    iov: list[Any] = [src[:prefix]] if prefix else []
     if tail:
         pad[:tail] = src[prefix:]
         pad[tail:] = _ZERO_BLOCK[tail:]
@@ -96,27 +157,42 @@ def write_object(fd: int, khash: bytes, e: Entry, src: memoryview) -> None:
 
 
 def read_object(
-    fd: int, khash: bytes, e: Entry, dst: memoryview, fmt_fp: int
+    fd: int,
+    khash: bytes,
+    e: Entry,
+    dst: memoryview,
+    fmt_fp: int,
+    gate: Optional[LoadFirst] = None,
 ) -> Optional[str]:
     """Read and validate one object into ``dst``.
 
-    Accepts only an exact-length read whose header equals ``e`` and whose
-    seeded payload CRC matches; ``dst`` must be exactly ``e.length`` bytes
+    Accepts only an exact-length read whose CRC32 and XXH3-128 (both bound
+    to ``e``'s identity) equal ``e``'s; ``dst`` must be exactly ``e.length`` bytes
     with fingerprint ``fmt_fp``. Bytes outside ``dst`` are never written; on
     a miss ``dst`` may hold garbage.
 
     Returns:
         None on success, else the miss reason: ``length``, ``fmt``, ``short``,
-        ``header``, ``crc``, ``einval`` or ``errno``.
+        ``crc``, ``einval`` or ``errno``.
     """
     if dst.nbytes != e.length:
         return "length"
     if fmt_fp != e.fmt_fp:
         return "fmt"
-    hdr, bounce = _block_buffers()
+    if gate is None:
+        return _read_object(fd, khash, e, dst)
+    gate.read_begin()
+    try:
+        return _read_object(fd, khash, e, dst)
+    finally:
+        gate.read_end()
+
+
+def _read_object(fd: int, khash: bytes, e: Entry, dst: memoryview) -> Optional[str]:
+    bounce = _tail_buffer()
     prefix = e.length // BLOCK * BLOCK
     tail = e.length - prefix
-    iov: list[Any] = [hdr] + ([dst[:prefix]] if prefix else [])
+    iov: list[Any] = [dst[:prefix]] if prefix else []
     if tail:
         iov.append(bounce)
     try:
@@ -125,15 +201,70 @@ def read_object(
         return "einval" if err.errno == errno.EINVAL else "errno"
     if n != e.alloc:
         return "short"
-    if not fmt.header_matches(hdr, khash, e):
-        return "header"
-    crc = fmt.payload_crc(dst[:prefix], e.seg, e.off, khash)
-    crc = fmt.crc32(memoryview(bounce)[:tail], crc)
-    if crc != e.crc:
+    parts = [dst[:prefix], memoryview(bounce)[:tail]] if tail else [dst[:prefix]]
+    got = fmt.payload_checks_parts(parts, e.seg, e.off, khash, e.length, e.fmt_fp)
+    if got != (e.crc, e.digest):
         return "crc"
     if tail:
         dst[prefix:] = memoryview(bounce)[:tail]
     return None
+
+
+def run_all(executor: Executor, fn: Callable, items: list) -> list:
+    """``fn`` over ``items`` on ``executor``; returns once every call ended.
+
+    Each result is the call's return value or the exception it raised (also
+    ``CancelledError``, or the ``RuntimeError`` of a submit refused because
+    the executor shut down). No call is running on return, so the callers'
+    buffers and fds are free:
+
+    - a call starts its work only once its submit succeeded (a submit that
+      fails after queueing the call, as when a worker thread cannot start,
+      leaves a call that returns at once);
+    - an interrupt of the caller (KeyboardInterrupt) is raised only after
+      every submitted call ended.
+    """
+    calls: list = []
+    for item in items:
+        gate = threading.Event()
+        admitted = [False]
+
+        def call(
+            item: Any = item, gate: threading.Event = gate, admitted: list = admitted
+        ) -> Any:
+            gate.wait()
+            if not admitted[0]:
+                raise RuntimeError("not submitted")
+            return fn(item)
+
+        try:
+            fut = executor.submit(call)
+            admitted[0] = True
+            calls.append(fut)
+        except RuntimeError as e:  # shut down, or no worker could start
+            calls.append(e)
+        finally:
+            gate.set()
+    out: list = []
+    interrupted: Optional[BaseException] = None
+    for f in calls:
+        if isinstance(f, BaseException):
+            out.append(f)
+            continue
+        while True:
+            # result() also returns at once for a future cancelled in the
+            # queue, which wait() would never count as done.
+            try:
+                out.append(f.result())
+                break
+            except BaseException as e:  # noqa: BLE001
+                if f.done():  # the call's own outcome
+                    out.append(e)
+                    break
+                interrupted = e  # the caller's; wait for the call first
+    if interrupted is not None:
+        raise interrupted
+    return out
 
 
 def _fsync_dir(path: str) -> None:
@@ -184,6 +315,20 @@ class _Batch:
         self.ok = False
 
 
+class _NewLog:
+    """A log being written by a rotation, not yet named in ``super``."""
+
+    def __init__(self, name: str, sb: Super) -> None:
+        self.name, self.sb = name, sb
+        self.fd, self.next, self.cap = -1, 0, 0  # set once it is written
+        # Records appended to the current log since this one started; they
+        # follow its compacted index.
+        self.recs: list[bytes] = []
+        self.written = threading.Event()  # the write ended (fd < 0: failed)
+        self.thread: Optional[threading.Thread] = None
+        self.abandoned = False  # never to be named: its thread removes it
+
+
 class OwnerPool:
     """One server's pool: append, publish, drop whole segments.
 
@@ -196,6 +341,9 @@ class OwnerPool:
         pool_id: str,
         capacity_bytes: int,
         streams: int = 4,
+        write_threads: Optional[int] = None,
+        sync_log: bool = True,
+        load_priority: bool = True,
     ) -> None:
         """Open or create the pool and replay its newest manifest.
 
@@ -205,7 +353,20 @@ class OwnerPool:
             capacity_bytes: Bytes of segments kept; the oldest go to make room.
             streams: Segments open for appends at once; objects go round-robin,
                 so concurrent stores write different files (a server may
-                serialize writes to one file).
+                serialize writes to one file). Also the threads that write
+                the objects of one batch in parallel, unless
+                ``write_threads`` is given.
+            write_threads: Threads writing the objects of one batch.
+            sync_log: ``fdatasync`` each PUT/DEL append (a DROP append is
+                synced either way: its segment is unlinked after it). Off, an
+                acknowledged store survives an owner crash (the bytes reached
+                the server) but not necessarily a storage server crash or
+                power loss; what survives is a prefix of the log (a torn or
+                lost block stops replay and readers there), so recovery keeps
+                or loses each entry whole and never serves wrong bytes.
+                Rotation, the super and the directory are synced either way.
+            load_priority: While loads read (``gate``), at most an eighth of
+                ``write_threads`` (at least 2) object writes run at once.
 
         Raises:
             ValueError: The capacity is too small for ``streams``.
@@ -219,7 +380,9 @@ class OwnerPool:
         if self.max_segment_bytes < 4 * BLOCK:
             raise ValueError("capacity_bytes is too small for %d streams" % streams)
         # A segment holds at least two objects of the largest size.
-        self.max_object_bytes = self.max_segment_bytes // 2 - BLOCK
+        # Two of the largest objects fit a segment (allocations are whole blocks).
+        self.max_object_bytes = self.max_segment_bytes // (2 * BLOCK) * BLOCK
+        self.sync_log = sync_log
         self.root, self.pool_id = root, pool_id
         self.dir = os.path.join(root, "pools", pool_id)
         self.capacity_bytes = capacity_bytes
@@ -230,6 +393,8 @@ class OwnerPool:
         self._unsettled: list[str] = []  # logs a failed super write may name
         self._rotate_after = 0.0
         self._prev_log = ""  # named by the other super copy: kept one rotation
+        self._bg: Optional[_NewLog] = None  # the background rotation's log
+        self._bg_after = 0.0  # no background rotation before (a failed one)
         # Called with (storage keys, sizes) of published objects while their
         # segments cannot drop yet, so a drop is never reported before them.
         self.on_stored: Optional[Callable[[list[str], list[int]], None]] = None
@@ -244,6 +409,14 @@ class OwnerPool:
         self._seg_size: dict[SegId, int] = {}
         self._seg_fds: dict[SegId, int] = {}
         self._open: list[Optional[list]] = [None] * streams  # [segment, next offset]
+        # Writes the objects of one batch at once (one network round trip
+        # per object otherwise); the batch is still published by one append.
+        self._writers = ThreadPoolExecutor(
+            max_workers=write_threads or streams,
+            thread_name_prefix="lmcache-manifest-fs-write",
+        )
+        n = write_threads or streams
+        self.gate = LoadFirst(n, max(2, n // 8) if load_priority else n)
         # Segments with a store between placement and publish: never dropped.
         self._writing: dict[SegId, int] = {}
         self._placing: set[bytes] = set()  # keys between placement and publish
@@ -314,6 +487,9 @@ class OwnerPool:
                 exceeds ``fmt.MAX_KEY_BYTES``; nothing is written.
         """
         for _, skey, src, _ in items:
+            if src.nbytes == 0:
+                # Would take no space: its offset would name the next object.
+                raise ValueError("empty object")
             if src.nbytes > self.max_object_bytes:
                 raise ValueError(
                     "object of %d bytes exceeds max_object_bytes %d"
@@ -398,19 +574,39 @@ class OwnerPool:
     def _write_and_publish(
         self, placed: list[tuple[int, bytes, str, memoryview, Entry]]
     ) -> tuple[list[tuple[int, Entry]], bool]:
-        ok = True
-        written = []
-        for i, khash, skey, src, at in placed:
-            crc = fmt.payload_crc(src, at.seg, at.off, khash)
-            e = Entry(at.seg, at.off, at.length, at.fmt_fp, crc)
+        def write(
+            item: tuple[int, bytes, str, memoryview, Entry],
+        ) -> Optional[tuple[int, bytes, str, Entry]]:
+            i, khash, skey, src, at = item
+            crc, digest = fmt.payload_checks(
+                src, at.seg, at.off, khash, at.length, at.fmt_fp
+            )
+            e = Entry(at.seg, at.off, at.length, at.fmt_fp, crc, digest)
             try:
-                write_object(self._seg_fd(e.seg), khash, e, src)
+                self.gate.write_begin()
+                try:
+                    write_object(self._seg_fd(e.seg), khash, e, src)
+                finally:
+                    self.gate.write_end()
             except OSError:
                 logger.exception("manifest_fs: segment write failed; sealing it")
                 self._seal(e.seg)  # its failed range is never written again
-                ok = False
-                continue
-            written.append((i, khash, skey, e))
+                return None
+            return i, khash, skey, e
+
+        if len(placed) > 1:
+            # Every write has returned before the publish and before _release
+            # may close their fds; a write that raised or never ran is not
+            # published.
+            results = run_all(self._writers, write, placed)
+            for r in results:
+                if isinstance(r, BaseException):
+                    logger.error("manifest_fs: a batch write did not complete: %r", r)
+            results = [None if isinstance(r, BaseException) else r for r in results]
+        else:
+            results = [write(item) for item in placed]
+        written = [r for r in results if r is not None]
+        ok = len(written) == len(placed)
         fault("store.after_data")
         batch = _Batch(
             [fmt.encode_put(k, e, s) for _, k, s, e in written],
@@ -436,7 +632,7 @@ class OwnerPool:
             fd = self._seg_fd(e.seg)
         except (OSError, KeyError):
             return "errno"  # its segment dropped meanwhile
-        return read_object(fd, khash, e, dst, fmt_fp)
+        return read_object(fd, khash, e, dst, fmt_fp, self.gate)
 
     def discard(self, khash: bytes, e: Entry) -> Optional[str]:
         """Delete entry ``e`` of ``khash`` if it is still current (self-heal).
@@ -495,6 +691,7 @@ class OwnerPool:
 
     def close(self) -> None:
         """Stop storing and release the fds and the lock (no clean-close mark)."""
+        self.gate.close()
         with self._lock:
             if self._closed:
                 return
@@ -510,6 +707,10 @@ class OwnerPool:
                 os.close(fd)
             except OSError:
                 logger.exception("manifest_fs: closing a segment failed")
+        bg = self._bg
+        if bg is not None and bg.thread is not None:
+            # It stops at its next chunk and removes its log.
+            bg.thread.join(CLOSE_LOG_WAIT_S)
         # A commit stuck in the filesystem holds _log_lock: then that commit
         # closes the log and super fds and releases the pool when it returns
         # (closing them under it could hand the numbers to other files).
@@ -520,6 +721,7 @@ class OwnerPool:
                 self._log_lock.release()
         else:
             logger.warning("manifest_fs: a log write is stuck; the pool stays owned")
+        self._writers.shutdown(wait=False)
 
     # ------------------------------------------------------------------
     # Start and replay
@@ -647,7 +849,7 @@ class OwnerPool:
 
         Returns None if that needs a new segment beyond ``capacity_bytes``.
         """
-        size = BLOCK + fmt.round_up(length, BLOCK)
+        size = fmt.round_up(length, BLOCK)
         slot = self._rr % len(self._open)
         cur = self._open[slot]
         if cur is None or cur[1] + size > self._seg_size[cur[0]]:
@@ -661,7 +863,7 @@ class OwnerPool:
             self._segs[seg] = []
             cur = self._open[slot] = [seg, 0]
         self._rr += 1
-        e = Entry(cur[0], cur[1], length, fp, 0)
+        e = Entry(cur[0], cur[1], length, fp, 0, b"")
         cur[1] += size
         self._writing[cur[0]] = self._writing.get(cur[0], 0) + 1
         return e
@@ -727,7 +929,11 @@ class OwnerPool:
         # A store that outlived close() publishes nothing. After a failed
         # append the log is never appended to again (its next block may
         # have landed): each commit first tries to start a new one.
-        ok = not self._closed and (self.log_error is None or self._try_rotate())
+        ok = (
+            not self._closed
+            and not self._superseded  # a later owner's super names another log
+            and (self.log_error is None or self._try_rotate())
+        )
         if ok:
             try:
                 self._append([r for b in group for r in b.recs])
@@ -745,11 +951,20 @@ class OwnerPool:
                         self._segs[e.seg].append(khash)
         for b in group:
             b.ok, b.done = ok, True
+        if (
+            ok
+            and self._bg is None
+            and not self._superseded
+            and 4 * self._log_next >= 3 * self._log_cap
+            and len(self._index) >= BACKGROUND_ROTATE_KEYS
+            and time.monotonic() >= self._bg_after
+        ):
+            self._start_background_rotation()
 
     def _try_rotate(self) -> bool:
         """Start a new log (caller holds ``_log_lock``); False if that failed.
 
-        Each try rewrites the compacted index, so tries are rate-limited.
+        Each try may rewrite the compacted index, so tries are rate-limited.
         """
         now = time.monotonic()
         if self._superseded or now < self._rotate_after:
@@ -763,7 +978,6 @@ class OwnerPool:
             )
             self.log_error = "rotation failed: %s" % err
             return False
-        self.log_error = None
         return True
 
     def _append(self, recs: list[bytes]) -> None:
@@ -778,30 +992,126 @@ class OwnerPool:
         buf = fmt.aligned_buffer(len(data))
         buf[:] = data
         fmt.pwrite_full(self._log_fd, [buf], self._log_next * BLOCK, len(data))
-        os.fdatasync(self._log_fd)
+        # A DROP is always synced: its segment is unlinked once it returns.
+        if self.sync_log or any(r[0] == fmt.REC_DROP for r in recs):
+            os.fdatasync(self._log_fd)
         self._log_next += len(data) // BLOCK
+        if self._bg is not None:
+            self._bg.recs.extend(recs)
 
     def _rotate(self) -> None:
-        """Write a compacted log (live PUTs, oldest segment first), then name it.
+        """Start a new log now; caller holds ``_log_lock``.
 
-        Caller holds ``_log_lock``.
+        Finishes the background rotation if one runs (waiting for its write),
+        else writes the compacted log here; after a failed append it abandons
+        the background one and writes the log here.
         """
-        recs = [fmt.encode_put(k, e, s) for k, s, e in self.live()]
+        nl, self._bg = self._bg, None
+        if nl is not None and self.log_error is not None:
+            # After a failed append the index may lack keys whose DEL or DROP
+            # is in no log; nl may still hold them: write the index again,
+            # without waiting for nl (its write may hang). Its thread
+            # removes it.
+            nl.abandoned = True
+        elif nl is not None:
+            nl.written.wait()
+            if nl.fd >= 0:
+                self._switch(nl)
+                return
+        nl = self._new_log()
+        self._write_log(nl, self._snapshot())
+        self._switch(nl)
+
+    def _new_log(self) -> _NewLog:
+        """Name the next log; caller holds ``_log_lock``."""
         self._log_n += 1
         name = fmt.log_name(self._sb.epoch, self._sb.nonce, self._log_n)
-        sb = Super(self._sb.seq + 1, self._sb.epoch, self._sb.nonce, name)
-        data = fmt.pack_blocks(recs, sb, 0)
-        cap = max(4 * LOG_MIN_BLOCKS, 8 * len(data) // BLOCK)
-        fd = fmt.open_file(os.path.join(self.dir, name), os.O_RDWR | os.O_CREAT)
-        naming = False  # from here a failure may have left super naming it
+        return _NewLog(
+            name, Super(self._sb.seq + 1, self._sb.epoch, self._sb.nonce, name)
+        )
+
+    def _discard(self, nl: _NewLog) -> None:
+        """Remove a new log that will not be named (written or not)."""
+        if nl.fd >= 0:
+            os.close(nl.fd)
+            nl.fd = -1
+            _unlink(os.path.join(self.dir, nl.name))
+
+    def _snapshot(self) -> tuple[dict, list[SegId]]:
+        """The index and the segment order at one instant; caller holds
+        ``_log_lock``, so every appended PUT is indexed.
+
+        Copied whole under ``_lock`` (a C-level copy): a delete or drop takes
+        all its keys out at once, so the copy has all or none of them.
+        """
+        with self._lock:
+            return dict(self._index), list(self._segs)
+
+    def _compacted(self, sb: Super, snap: tuple[dict, list[SegId]]) -> bytes:
+        """Log blocks of a snapshot's PUTs, oldest segment first.
+
+        Packs ``LIVE_CHUNK`` records at a time and lets other threads take the
+        GIL in between, so stores keep going while a background rotation
+        packs.
+        """
+        index, segs = snap
+        # Only keys (bytes, which the cyclic GC does not track): a tuple per
+        # key would make the GC rescan millions of objects while stores wait.
+        by_seg: dict[SegId, list[bytes]] = {seg: [] for seg in segs}
+        for n, (k, got) in enumerate(index.items()):
+            by_seg[got[0].seg].append(k)
+            if n % LIVE_CHUNK == 0:
+                time.sleep(0)  # a store waiting for the GIL takes it now
+        out: list[bytes] = []
+        n = 0
+        for keys in by_seg.values():
+            for i in range(0, len(keys), LIVE_CHUNK):
+                if self._closed:
+                    raise OSError(errno.ESHUTDOWN, "manifest_fs pool closed")
+                recs = [fmt.encode_put(k, *index[k]) for k in keys[i : i + LIVE_CHUNK]]
+                out.append(fmt.pack_blocks(recs, sb, n))
+                n += len(out[-1]) // BLOCK
+                time.sleep(0)
+        return b"".join(out)
+
+    def _write_log(self, nl: _NewLog, snap: tuple[dict, list[SegId]]) -> None:
+        """Write a snapshot's PUTs to ``nl``, synced with its name.
+
+        Takes no ``_log_lock``: it runs in the background rotation's thread.
+        """
+        data = self._compacted(nl.sb, snap)
+        path = os.path.join(self.dir, nl.name)
+        fd = fmt.open_file(path, os.O_RDWR | os.O_CREAT)
         try:
             if data:
                 buf = fmt.aligned_buffer(len(data))
                 buf[:] = data
                 fmt.pwrite_full(fd, [buf], 0, len(data))
+            cap = max(4 * LOG_MIN_BLOCKS, 8 * len(data) // BLOCK)
             os.ftruncate(fd, cap * BLOCK)
             os.fdatasync(fd)
             _fsync_dir(self.dir)  # the name, before super points at it
+        except BaseException:
+            os.close(fd)
+            _unlink(path)
+            raise
+        nl.fd, nl.next, nl.cap = fd, len(data) // BLOCK, cap
+
+    def _switch(self, nl: _NewLog) -> None:
+        """Append to ``nl`` what the current log took since ``nl`` started, sync
+        it, then name it in ``super``. Caller holds ``_log_lock``."""
+        naming = False  # from here a failure may have left super naming it
+        try:
+            if nl.recs:
+                data = fmt.pack_blocks(nl.recs, nl.sb, nl.next)
+                buf = fmt.aligned_buffer(len(data))
+                buf[:] = data
+                fmt.pwrite_full(nl.fd, [buf], nl.next * BLOCK, len(data))
+                nl.next += len(data) // BLOCK
+                if nl.next > nl.cap:
+                    nl.cap = 2 * nl.next
+                    os.ftruncate(nl.fd, nl.cap * BLOCK)
+                os.fdatasync(nl.fd)
             fault("rotate.log_written")
             cur = fmt.read_super(self._super_fd)
             if cur is not None and cur.epoch > self._sb.epoch:
@@ -810,21 +1120,28 @@ class OwnerPool:
                 self._superseded = cur.epoch
                 raise OSError(errno.ESTALE, "superseded by epoch %d" % cur.epoch)
             naming = True
-            fmt.write_super(self._super_fd, sb)
+            fmt.write_super(self._super_fd, nl.sb)
         except BaseException:
-            os.close(fd)
             if naming:
                 # A restart may follow either log now: keep this one and
                 # acknowledge nothing until a later rotation settles it.
+                # Before the close, which can fail too.
                 self.log_error = "super write failed; the current log is unknown"
-                self._unsettled.append(name)
-                self._prune_unsettled()
-            else:
-                _unlink(os.path.join(self.dir, name))
+                self._unsettled.append(nl.name)
+            try:
+                os.close(nl.fd)
+            finally:
+                if naming:
+                    self._prune_unsettled()
+                else:
+                    _unlink(os.path.join(self.dir, nl.name))
             raise
         old, old_name = self._log_fd, self._sb.log_name
-        self._sb = sb
-        self._log_fd, self._log_next, self._log_cap = fd, len(data) // BLOCK, cap
+        self._sb = nl.sb
+        self._log_fd, self._log_next, self._log_cap = nl.fd, nl.next, nl.cap
+        # The old log is never appended to again: a failed append there no
+        # longer matters.
+        self.log_error = None
         if old >= 0:
             os.close(old)
         # The other super copy names old_name: a restart that cannot read the
@@ -835,6 +1152,54 @@ class OwnerPool:
         for n in self._unsettled:  # no super copy names them any more
             _unlink(os.path.join(self.dir, n))
         self._unsettled = []
+
+    def _start_background_rotation(self) -> None:
+        """Write the next log on a thread while appends go on; caller holds
+        ``_log_lock``, after the last append's PUTs were indexed."""
+        nl = self._new_log()
+        nl.thread = threading.Thread(
+            target=self._rotate_in_background,
+            args=(nl, self._snapshot()),
+            name="lmcache-manifest-fs-rotate",
+            daemon=True,
+        )
+        try:
+            nl.thread.start()
+        except RuntimeError:
+            logger.exception("manifest_fs: cannot start a background rotation")
+            return
+        # Only now: close() joins the thread it finds here. The thread waits
+        # for _log_lock before it looks at _bg.
+        self._bg = nl
+
+    def _rotate_in_background(self, nl: _NewLog, snap: tuple[dict, list]) -> None:
+        try:
+            self._write_log(nl, snap)
+            fault("rotate.background_written")
+        except Exception:
+            logger.exception("manifest_fs: background log rotation failed")
+        finally:
+            nl.written.set()
+        with self._log_lock:
+            try:
+                if self._bg is not nl:  # _rotate finished or abandoned it
+                    if nl.abandoned:
+                        self._discard(nl)
+                    return
+                self._bg = None
+                # After a failed append, _rotate writes the index again.
+                if nl.fd < 0 or self._closed or self.log_error is not None:
+                    self._discard(nl)
+                else:
+                    try:
+                        self._switch(nl)
+                        return
+                    except OSError:
+                        logger.exception("manifest_fs: naming a new log failed")
+                self._bg_after = time.monotonic() + ROTATE_RETRY_S
+            finally:
+                if self._closed:  # close() may have timed out waiting for this
+                    self._release_ownership()
 
     # ------------------------------------------------------------------
     # Eviction

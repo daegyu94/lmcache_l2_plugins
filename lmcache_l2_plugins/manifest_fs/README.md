@@ -4,8 +4,11 @@ A persistent L2 tier shared by every LMCache MP server, on a POSIX distributed
 filesystem you already run. Each server owns one pool in a shared directory
 and is its only writer; the other servers read it directly from the
 filesystem. Objects go into segment files that are never rewritten, and every
-load is validated (length, layout fingerprint, header, CRC), so a late, lost
-or foreign byte becomes a miss, never wrong KV (barring a 2^-32 CRC match).
+load is validated (length, layout fingerprint, and a CRC32 and XXH3-128 of the
+payload bound to the object's identity), so a late, lost or foreign byte
+becomes a miss, never wrong KV (barring a collision of both on accidental
+damage). Objects carry no header, so payloads keep the alignment of the
+filesystem's I/O units (RADOS objects, rsize).
 Pure Python, no core changes, no RPCs between servers.
 
 Why not `fs_native` or `nixl_store` on the same DFS: in `fs_native` (and
@@ -33,8 +36,9 @@ use LMCache's `fs_native` adapter. The design is in
 pip install "lmcache-l2-plugins[manifest_fs]"
 ```
 
-The extra pulls `isal` (hardware CRC; the code falls back to `zlib`, which
-gives the same values, only slower).
+The extra pulls `xxhash` (required: the XXH3-128 check) and `isal` (hardware
+CRC; the code falls back to `zlib`, which gives the same values, only slower:
+install the extra, or loads and stores pay about 3x the CRC time).
 
 ## Configure
 
@@ -58,7 +62,11 @@ lmcache server ... --l2-adapter '{
 | `pool_id` | required | this server's pool: unique, and stable across restarts |
 | `capacity_gb` | required | pool size; the oldest segment is dropped when a new one would exceed it |
 | `refresh_ms` | 200 | the reader's tick: each tick reads the new manifest records of up to 16 other pools |
-| `num_workers` | 4 | I/O threads, and as many again for loads from other pools |
+| `num_workers` | 4 | Store task threads, own-load task threads and open segments of this pool |
+| `sync_log` | true | `fdatasync` each manifest append; off, a storage server crash or power loss can lose recently acknowledged stores (whole entries, never wrong bytes) |
+| `miss_refresh_ms` | 20 | A lookup miss refreshes the other pools not refreshed within this time (at most once per peer per this time; 0: only every `refresh_ms`) |
+| `io_threads` | 64 | Reads and writes of one batch in flight, and the task threads for loads from other pools |
+| `load_priority` | true | While object reads run, at most `io_threads / 8` (at least 2) object writes run at once: loads are on a request's critical path, stores are not |
 
 - Set `shared: true` when several servers mount `root`.
 - The pool evicts by itself; it needs no `eviction` config (LMCache's eviction
@@ -114,8 +122,8 @@ Settings that keep hits high:
 - **Power loss**: recently stored objects can be lost; they come back as
   misses (on a filesystem that loses even synced names, the whole pool).
 - **Hung peer pool or mount**: only the reads of that pool fail. Loads stuck
-  on one pool take at most `num_workers - 1` peer threads; further loads of
-  it miss as `busy`. Two hung pools, or `num_workers` 1, can take every peer
+  on one pool take at most `io_threads - 1` peer threads; further loads of
+  it miss as `busy`. Two hung pools, or `io_threads` 1, can take every peer
   thread; own stores and loads keep their own threads. A hang of the own pool blocks its stores. Adapter `close()` waits
   30 s for stuck tasks, then raises.
 - **Log write errors**: stores fail (`log_error` in the status) until a new
@@ -141,7 +149,7 @@ Settings that keep hits high:
 ## Limitations
 
 - No dedup across owners, and each owner's eviction sees only its own loads.
-- The CRC is not a MAC: anyone who can write `root` can inject KV. Use one
+- The checks are not a MAC: anyone who can write `root` can inject KV. Use one
   namespace per tenant.
 - One model layout and one serde config per namespace (the layout
   fingerprint cannot see serde settings).
