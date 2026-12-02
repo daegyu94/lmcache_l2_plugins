@@ -3,6 +3,6 @@
 dependencies = ["lmcache>=0.5.7", "isal>=1.6", "xxhash>=3.0"]
 
 [verification]
-imports = ["lmcache_l2_plugins.manifest_fs"]
+imports = ["lmcache_l2_plugins.manifest_fs", "lmcache_l2_plugins.manifest_fs._native"]
 # Additional test-only dependencies can be declared here.
 dependencies = []

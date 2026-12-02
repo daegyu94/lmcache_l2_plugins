@@ -13,6 +13,7 @@ import mmap
 import os
 import re
 import select
+import sys
 import threading
 import time
 
@@ -24,6 +25,7 @@ from lmcache.v1.distributed.api import (
     ObjectKey,
 )
 from lmcache.v1.distributed.internal_api import L1MemoryDesc
+from lmcache.v1.distributed.key_codec import encode_storage_key
 from lmcache.v1.distributed.l2_adapters import create_l2_adapter
 from lmcache.v1.distributed.l2_adapters.config import (
     add_l2_adapters_args,
@@ -43,11 +45,13 @@ import torch
 from lmcache_l2_plugins.manifest_fs import (
     ManifestFsL2Adapter,
     ManifestFsL2AdapterConfig,
+    ManifestFsNativeL2Adapter,
 )
 from lmcache_l2_plugins.manifest_fs import adapter as adapter_mod
 from lmcache_l2_plugins.manifest_fs import format as fmt
 from lmcache_l2_plugins.manifest_fs import peers as peers_mod
 from lmcache_l2_plugins.manifest_fs import pool as pool_mod
+from lmcache_l2_plugins.manifest_fs.layout import fmt_fingerprint
 
 _EMPTY_LAYOUT = MemoryLayoutDesc(shapes=[], dtypes=[])
 GiB = 1 << 30
@@ -71,11 +75,17 @@ class Arena:
         )
 
     def obj(
-        self, shape, dtype=torch.float16, fill: float = 0.0, fmt=MemoryFormat.KV_2LTD
+        self,
+        shape,
+        dtype=torch.float16,
+        fill: float = 0.0,
+        fmt=MemoryFormat.KV_2LTD,
+        skew: int = 0,
     ):
+        """``skew`` bytes past a page start: an object misaligned in L1."""
         nbytes = torch.Size(shape).numel() * dtype.itemsize
-        start = self._next
-        self._next += -(-nbytes // 4096) * 4096 + 4096  # one guard page each
+        start = self._next + skew
+        self._next += -(-(nbytes + skew) // 4096) * 4096 + 4096  # one guard page
         raw = self.tensor[start : start + nbytes].view(dtype)
         raw.fill_(fill)
         meta = MemoryObjMetadata(
@@ -99,12 +109,12 @@ def key(i: int, model: str = "org/model") -> ObjectKey:
     )
 
 
-def plugin_json(**fields) -> str:
+def plugin_json(cls: str = "ManifestFsL2Adapter", **fields) -> str:
     return json.dumps(
         {
             "type": "plugin",
             "module_path": "lmcache_l2_plugins.manifest_fs",
-            "class_name": "ManifestFsL2Adapter",
+            "class_name": cls,
             "adapter_params": fields,
         }
     )
@@ -120,6 +130,30 @@ def make_adapter(root, l1=None, **fields) -> ManifestFsL2Adapter:
     adapter = create_l2_adapter(cfg, l1)
     assert isinstance(adapter, ManifestFsL2Adapter)
     return adapter
+
+
+def make_native_adapter(root, l1=None, **fields):
+    params = dict(
+        root=root, pool_id="a", capacity_gb=6 / 1024, open_segments=4, io_threads=4
+    )
+    params.update(fields)
+    parser = add_l2_adapters_args(argparse.ArgumentParser())
+    args = parser.parse_args(
+        ["--l2-adapter", plugin_json("ManifestFsNativeL2Adapter", **params)]
+    )
+    (cfg,) = parse_args_to_l2_adapters_config(args).adapters
+    adapter = create_l2_adapter(cfg, l1)
+    assert isinstance(adapter, ManifestFsNativeL2Adapter)
+    return adapter
+
+
+@pytest.fixture(params=["python", "rust"])
+def adapter_factory(request):
+    if request.param == "rust":
+        if sys.platform != "linux":
+            pytest.skip("the Rust connector requires Linux")
+        return make_native_adapter
+    return make_adapter
 
 
 def wait_fd(fd: int) -> None:
@@ -242,10 +276,10 @@ def test_small_l1_alignment_is_refused_with_o_direct(root):
 # =============================================================================
 
 
-def test_mixed_chunk_sizes_roundtrip(root):
+def test_mixed_chunk_sizes_roundtrip(root, adapter_factory):
     """Two chunk sizes and an unfull tail in one batch, loaded byte-exact."""
     arena = Arena()
-    adapter = make_adapter(root, arena.desc())
+    adapter = adapter_factory(root, arena.desc())
     shapes = [(2, 16, 128, 8), (2, 32, 128, 8), (2, 5, 128, 8)]
     keys = [key(i) for i in range(3)]
     objs = [arena.obj(s, fill=i + 1.5) for i, s in enumerate(shapes)]
@@ -262,30 +296,32 @@ def test_mixed_chunk_sizes_roundtrip(root):
         adapter.close()
 
 
-def test_wrong_layout_or_larger_buffer_is_a_miss(root):
+def test_wrong_layout_or_larger_buffer_is_a_miss(root, adapter_factory):
     arena = Arena()
-    adapter = make_adapter(root, arena.desc())
+    adapter = adapter_factory(root, arena.desc())
     try:
         assert store(adapter, [key(1)], [arena.obj((2, 16, 64, 8), fill=3.0)])
         bigger = arena.obj((2, 17, 64, 8))
         permuted = arena.obj((2, 64, 16, 8))  # same length, other layout
         other_dtype = arena.obj((2, 16, 64, 8), dtype=torch.bfloat16)
+        other_format = arena.obj((2, 16, 64, 8), fmt=MemoryFormat.KV_T2D)
         assert (
-            load(adapter, [key(1)] * 3, [bigger, permuted, other_dtype]) == [False] * 3
+            load(adapter, [key(1)] * 4, [bigger, permuted, other_dtype, other_format])
+            == [False] * 4
         )
         assert load(adapter, [key(2)], [arena.obj((2, 16, 64, 8))]) == [False]
         misses = adapter.report_status()["misses"]
-        assert misses == {"length": 1, "fmt": 2, "absent": 1}
+        assert misses == {"length": 1, "fmt": 3, "absent": 1}
         assert load(adapter, [key(1)], [arena.obj((2, 16, 64, 8))]) == [True]
     finally:
         adapter.close()
 
 
-def test_corrupt_own_object_is_a_miss_and_is_deleted(root):
+def test_corrupt_own_object_is_a_miss_and_is_deleted(root, adapter_factory):
     """Self-heal: the load deletes the own object that failed validation and
     tells LMCache, so its usage and listeners follow."""
     arena = Arena()
-    adapter = make_adapter(root, arena.desc())
+    adapter = adapter_factory(root, arena.desc())
     rec = Recorder()
     adapter.set_backend_identity("plugin")
     adapter.register_listener(rec)
@@ -307,9 +343,9 @@ def test_corrupt_own_object_is_a_miss_and_is_deleted(root):
         adapter.close()
 
 
-def test_oversized_object_fails_the_task(root):
+def test_oversized_object_fails_the_task(root, adapter_factory):
     arena = Arena(4 << 20)
-    adapter = make_adapter(root, arena.desc())
+    adapter = adapter_factory(root, arena.desc())
     try:
         assert not store(adapter, [key(1)], [arena.obj((2, 1032, 64, 2))])  # 516 KiB
         assert lookup(adapter, [key(1)]) == [False]
@@ -320,12 +356,12 @@ def test_oversized_object_fails_the_task(root):
         adapter.close()
 
 
-def test_delete_notifies_each_deleted_key_once(root):
+def test_delete_notifies_each_deleted_key_once(root, adapter_factory):
     """Delete forgets own keys, also ones a lookup just found: lookups lock
     nothing, and the bytes stay until the segment drops, so a load already
     in flight still validates."""
     arena = Arena()
-    adapter = make_adapter(root, arena.desc())
+    adapter = adapter_factory(root, arena.desc())
     rec = Recorder()
     adapter.set_backend_identity("plugin")
     adapter.register_listener(rec)
@@ -345,11 +381,13 @@ def test_delete_notifies_each_deleted_key_once(root):
         adapter.close()
 
 
-def test_dropped_segments_are_reported_and_usage_follows_the_pool(root):
+def test_dropped_segments_are_reported_and_usage_follows_the_pool(
+    root, adapter_factory
+):
     """The pool drops whole segments by itself; the adapter reports each
     dropped key, so LMCache's usage always equals the listed objects."""
     arena = Arena()
-    adapter = make_adapter(root, arena.desc())
+    adapter = adapter_factory(root, arena.desc())
     rec = Recorder()
     adapter.set_backend_identity("plugin")
     adapter.register_listener(rec)
@@ -370,10 +408,10 @@ def test_dropped_segments_are_reported_and_usage_follows_the_pool(root):
         adapter.close()
 
 
-def test_list_l2_keys_pages_in_store_order(root):
+def test_list_l2_keys_pages_in_store_order(root, adapter_factory):
     arena = Arena()
     # One open segment: segment order is store order.
-    adapter = make_adapter(root, arena.desc(), num_workers=1, open_segments=1)
+    adapter = adapter_factory(root, arena.desc(), num_workers=1, open_segments=1)
     try:
         keys = [key(i) for i in range(5)] + [key(9, model="other")]
         for k in keys:
@@ -406,8 +444,8 @@ def test_list_l2_keys_pages_in_store_order(root):
     "shared, residency",
     [(True, MemoryResidency.REMOTE), (False, MemoryResidency.LOCAL)],
 )
-def test_memory_tags_follow_shared(root, shared, residency):
-    adapter = make_adapter(root)
+def test_memory_tags_follow_shared(root, adapter_factory, shared, residency):
+    adapter = adapter_factory(root)
     try:
         adapter.set_backend_identity("plugin", shared=shared)
         tags = adapter.get_memory_tags()
@@ -416,11 +454,13 @@ def test_memory_tags_follow_shared(root, shared, residency):
         adapter.close()
 
 
-def test_recovered_usage_is_counted_once_with_identity(root, monkeypatch):
+def test_recovered_usage_is_counted_once_with_identity(
+    root, adapter_factory, monkeypatch
+):
     """Warm restart counts recovered bytes exactly once, events carry the
     backend name, and a listener registered later gets a replay."""
     arena = Arena()
-    adapter = make_adapter(root, arena.desc())
+    adapter = adapter_factory(root, arena.desc())
     adapter.set_backend_identity("plugin")
     keys = [key(i) for i in range(3)]
     assert store(adapter, keys, [arena.obj((2, 8, 256, 8)) for _ in keys])
@@ -429,7 +469,7 @@ def test_recovered_usage_is_counted_once_with_identity(root, monkeypatch):
     adapter.close()
 
     events = []
-    adapter = make_adapter(root, arena.desc())
+    adapter = adapter_factory(root, arena.desc())
     try:
         assert adapter.get_usage().total_bytes_used == 0  # nothing in __init__
         # The adapter publishes on the process-wide bus.
@@ -450,16 +490,16 @@ def test_recovered_usage_is_counted_once_with_identity(root, monkeypatch):
         adapter.close()
 
 
-def test_changes_before_the_identity_are_counted_once(root):
+def test_changes_before_the_identity_are_counted_once(root, adapter_factory):
     """Deletes and stores that land before set_backend_identity are part of
     the one announcement: usage is what the pool holds, never less or twice."""
     arena = Arena()
-    adapter = make_adapter(root, arena.desc())
+    adapter = adapter_factory(root, arena.desc())
     keys = [key(i) for i in range(3)]
     assert store(adapter, keys, [arena.obj((2, 8, 256, 8)) for _ in keys])
     adapter.close()
 
-    adapter = make_adapter(root, arena.desc())
+    adapter = adapter_factory(root, arena.desc())
     try:
         adapter.delete([keys[0]])
         assert store(adapter, [keys[1], key(9)], [arena.obj((2, 8, 256, 8))] * 2)
@@ -773,9 +813,9 @@ def test_close_runs_every_step_even_if_one_raises(root, monkeypatch):
     make_adapter(root).close()
 
 
-def test_a_key_stored_again_after_a_delete_is_listed_once(root):
+def test_a_key_stored_again_after_a_delete_is_listed_once(root, adapter_factory):
     arena = Arena()
-    adapter = make_adapter(root, arena.desc(), num_workers=1)
+    adapter = adapter_factory(root, arena.desc(), num_workers=1)
     try:
         for _ in range(2):
             assert store(adapter, [key(1)], [arena.obj((4, 256))])
@@ -786,13 +826,13 @@ def test_a_key_stored_again_after_a_delete_is_listed_once(root):
         adapter.close()
 
 
-def test_a_raising_access_listener_does_not_lose_the_load_result(root):
+def test_a_raising_access_listener_does_not_lose_the_load_result(root, adapter_factory):
     class Raising(Recorder):
         def on_l2_keys_accessed(self, keys):
             raise RuntimeError("listener bug")
 
     arena = Arena()
-    adapter = make_adapter(root, arena.desc())
+    adapter = adapter_factory(root, arena.desc())
     adapter.register_listener(Raising())
     try:
         assert store(adapter, [key(1)], [arena.obj((2, 8, 256, 8), fill=2.0)])
@@ -847,3 +887,204 @@ def test_open_segments_sets_the_pool_streams_apart_from_the_workers(root):
         assert len(b._pool._open) == 5
     finally:
         b.close()
+
+
+@pytest.mark.parametrize(
+    "writer,reader",
+    [(make_adapter, make_native_adapter), (make_native_adapter, make_adapter)],
+    ids=["python-to-rust", "rust-to-python"],
+)
+def test_pool_format_interoperates(root, writer, reader):
+    """Both implementations replay the other's log and validate padded bytes."""
+    arena = Arena()
+    keys = [key(1), key(2), key(3)]
+    shapes = [(2, 32, 8), (2, 33, 8), (2, 137, 8)]
+    objs = [arena.obj(shape, fill=i + 1) for i, shape in enumerate(shapes)]
+    adapter = writer(root, arena.desc())
+    try:
+        assert store(adapter, keys, objs)
+        adapter.delete([keys[1]])
+    finally:
+        adapter.close()
+
+    adapter = reader(root, arena.desc())
+    try:
+        assert lookup(adapter, keys) == [True, False, True]
+        destinations = [arena.obj(shape) for shape in shapes]
+        assert load(adapter, keys, destinations) == [True, False, True]
+        for i in (0, 2):
+            assert torch.equal(objs[i].tensor, destinations[i].tensor)
+    finally:
+        adapter.close()
+
+
+# =============================================================================
+# Rust connector: in-place L1 I/O
+# =============================================================================
+
+
+def _outside(arena, objs) -> torch.Tensor:
+    """The arena bytes outside every object's range."""
+    mask = torch.ones(arena.tensor.numel(), dtype=torch.bool)
+    for o in objs:
+        mask[o.metadata.address : o.metadata.address + o.metadata.phy_size] = False
+    return arena.tensor[mask].clone()
+
+
+@pytest.mark.parametrize("skew", [0, 8, 512])
+def test_native_objects_round_trip_in_place(root, skew):
+    """Lengths < 4 KiB, k * 4 KiB and k * 4 KiB + r, at aligned and misaligned
+    L1 addresses, load byte-exact and write no L1 byte outside the object;
+    only misaligned objects go through the scratch path."""
+    arena = Arena()
+    adapter = make_native_adapter(root, arena.desc())
+    shapes = [(2, 100), (2, 2048), (2, 1030), (2, 16, 128, 8)]
+    keys = [key(i) for i in range(len(shapes))]
+    objs = [arena.obj(s, fill=i + 1.5, skew=skew) for i, s in enumerate(shapes)]
+    try:
+        assert store(adapter, keys, objs)
+        dst = [arena.obj(s, skew=skew) for s in shapes]
+        arena.tensor[dst[0].metadata.address - 64 :].fill_(0xEE)
+        before = _outside(arena, dst)
+        assert load(adapter, keys, dst) == [True] * len(shapes)
+        for a, b in zip(objs, dst, strict=True):
+            assert torch.equal(a.tensor, b.tensor)
+        assert torch.equal(_outside(arena, dst), before)
+        status = adapter.report_status()
+        sizes = [o.metadata.phy_size for o in objs]
+        if skew:
+            assert status["unaligned_objects"] == 2 * len(shapes)
+            assert status["bounce_bytes"] == 2 * sum(sizes)
+        else:
+            assert status["unaligned_objects"] == 0
+            assert status["bounce_bytes"] == 2 * sum(n % 4096 for n in sizes)
+    finally:
+        adapter.close()
+
+
+def test_native_corrupt_tail_is_a_miss(root):
+    """A flipped byte in the bounced tail fails the check: a miss, deleted."""
+    arena = Arena()
+    adapter = make_native_adapter(root, arena.desc())
+    try:
+        assert store(adapter, [key(1)], [arena.obj((2, 1030), fill=3.0)])
+        pdir = os.path.join(root, "pools", "a")
+        (seg,) = [n for n in os.listdir(pdir) if fmt.SEG_NAME.fullmatch(n)]
+        with open(os.path.join(pdir, seg), "r+b") as f:
+            f.seek(4100)  # in the last, partial block
+            f.write(b"\x01")
+        assert load(adapter, [key(1)], [arena.obj((2, 1030))]) == [False]
+        assert adapter.report_status()["misses"] == {"crc": 1}
+        assert lookup(adapter, [key(1)]) == [False]
+    finally:
+        adapter.close()
+
+
+def test_native_many_tasks_in_flight_round_trip(root):
+    """Rounds of overlapping store and load tasks, each object distinct."""
+    arena = Arena(48 << 20)
+    adapter = make_native_adapter(root, arena.desc(), capacity_gb=64 / 1024)
+    shape = (2, 16, 128, 8)  # 64 KiB
+    try:
+        for r in range(4):
+            arena.reset()
+            tasks = [[key(r * 1000 + t * 10 + i) for i in range(8)] for t in range(8)]
+            src = [
+                [arena.obj(shape, fill=float(r * 64 + t * 8 + i)) for i in range(8)]
+                for t in range(8)
+            ]
+            tids = [
+                adapter.submit_store_task(k, o) for k, o in zip(tasks, src, strict=True)
+            ]
+            done: dict = {}
+            deadline = time.monotonic() + 30
+            while len(done) < len(tids):
+                assert time.monotonic() < deadline
+                done.update(adapter.pop_completed_store_tasks())
+                time.sleep(0.005)
+            assert all(done[t].is_successful() for t in tids)
+            dst = [[arena.obj(shape) for _ in range(8)] for _ in range(8)]
+            tids = [
+                adapter.submit_load_task(k, o) for k, o in zip(tasks, dst, strict=True)
+            ]
+            for tid in tids:
+                while (bitmap := adapter.query_load_result(tid)) is None:
+                    assert time.monotonic() < deadline
+                    time.sleep(0.005)
+                assert all(bitmap.test(i) for i in range(8))
+            for a, b in zip(sum(src, []), sum(dst, []), strict=True):
+                assert torch.equal(a.tensor, b.tensor)
+    finally:
+        adapter.close()
+
+
+@pytest.mark.parametrize("how", ["close", "drop"])
+def test_native_close_waits_for_in_flight_loads(root, how):
+    """close (or dropping the connector unclosed) returns only after every
+    in-place load ended: no L1 byte changes afterwards."""
+    # First Party
+    from lmcache_l2_plugins.manifest_fs._native import Connector
+
+    arena = Arena(48 << 20)
+    shape = (2, 16, 128, 8)
+    adapter = make_native_adapter(root, arena.desc(), capacity_gb=64 / 1024)
+    keys = [key(i) for i in range(64)]
+    try:
+        assert store(adapter, keys, [arena.obj(shape, fill=7.0) for _ in keys])
+    finally:
+        adapter.close()
+    client = Connector(root, "a", 64 << 20, 200, 4, 4, 4, 20, True, True)
+    names = [encode_storage_key(k) for k in keys]
+    fp = fmt_fingerprint(arena.obj(shape).metadata)
+    for _ in range(4):
+        dst = [arena.obj(shape) for _ in keys]
+        views = [memoryview(o.byte_array) for o in dst]
+        client.submit_batch_get_with_fingerprints(names, views, [fp] * len(keys))
+    del views, dst
+    if how == "close":
+        client.close()
+    else:
+        del client
+    after = arena.tensor.clone()
+    time.sleep(0.2)
+    assert torch.equal(arena.tensor, after)
+
+
+def test_native_loads_into_uninitialized_targets(root):
+    """The native API loads into buffers never written before (numpy.empty,
+    a fresh mmap), aligned or not, byte-exact."""
+    # Third Party
+    import numpy as np
+
+    # First Party
+    from lmcache_l2_plugins.manifest_fs._native import Connector
+
+    arena = Arena()
+    shapes = [(2, 100), (2, 2048), (2, 1030), (2, 16, 128, 8)]
+    keys = [key(i) for i in range(len(shapes))]
+    objs = [arena.obj(s, fill=i + 2.5) for i, s in enumerate(shapes)]
+    adapter = make_native_adapter(root, arena.desc())
+    try:
+        assert store(adapter, keys, objs)
+    finally:
+        adapter.close()
+    client = Connector(root, "a", 6 << 20, 200, 4, 4, 4, 20, True, True)
+    try:
+        sizes = [o.metadata.phy_size for o in objs]
+        fresh = mmap.mmap(-1, sum(-(-n // 4096) * 4096 for n in sizes))
+        targets, at = [], 0
+        for n in sizes:
+            targets.append(memoryview(fresh)[at : at + n])
+            at += -(-n // 4096) * 4096
+        targets += [memoryview(np.empty(n, dtype=np.uint8)) for n in sizes]
+        names = [encode_storage_key(k) for k in keys] * 2
+        prints = [fmt_fingerprint(o.metadata) for o in objs] * 2
+        fid = client.submit_batch_get_with_fingerprints(names, targets, prints)
+        wait_fd(client.event_fd())
+        ((got, ok, _, hits),) = client.drain_completions()
+        assert got == fid and ok and hits == [True] * len(targets)
+        for i, t in enumerate(targets):
+            src = objs[i % len(objs)].byte_array
+            assert bytes(t) == bytes(src)
+    finally:
+        client.close()
