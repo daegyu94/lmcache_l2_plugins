@@ -69,10 +69,14 @@ impl Pool {
         let f = &f;
         for (i, item) in items.into_iter().enumerate() {
             let done = done.clone();
+            // The borrows (`f`, `item`) live only in `task`: its call has
+            // returned and freed it before the job touches the count, so no
+            // frame still running holds them once the caller may return.
+            let task: Box<dyn FnOnce() -> R + Send + '_> = Box::new(move || f(item));
             let job: Box<dyn FnOnce() + Send + '_> = Box::new(move || {
-                let result = catch_unwind(AssertUnwindSafe(|| f(item)));
-                // `f` and `item` are used up; from here the job touches only
-                // `done` (and drops its own Arc of it).
+                let result = catch_unwind(AssertUnwindSafe(task));
+                // From here the job touches only `done` (and drops its own
+                // Arc of it).
                 *lock(&done.results[i]) = Some(result);
                 let mut left = lock(&done.left);
                 *left -= 1;
@@ -80,9 +84,10 @@ impl Pool {
                     done.all.notify_all();
                 }
             });
-            // SAFETY: the job borrows `f`, and `item` and its result may
-            // borrow what the caller lent; both are used only before the
-            // job records its result and decrements `left`. This function
+            // SAFETY: the job's `task` borrows `f`, and `item` and its
+            // result may borrow what the caller lent; `task` has returned
+            // and been freed before the job records its result and
+            // decrements `left`. This function
             // returns only once `left` is zero, and it takes every result
             // out of `done` first, so nothing borrowed is reachable from
             // `done` (which may outlive this frame) or from a job after it
