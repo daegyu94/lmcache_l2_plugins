@@ -221,8 +221,9 @@ def measure(bench: Bench, ops: list, inflight: int, gap_s: float = 0.0) -> dict:
     for op, lat in bench.lat.items():
         if lat:
             lat = sorted(lat)
-            out[f"{op}_p50_ms"] = 1000 * statistics.median(lat)
-            out[f"{op}_p99_ms"] = 1000 * lat[int(0.99 * (len(lat) - 1))]
+            for q in (10, 50, 90, 99):
+                out[f"{op}_p{q}_ms"] = round(1000 * lat[q * (len(lat) - 1) // 100], 1)
+            out[f"{op}_mean_ms"] = round(1000 * statistics.mean(lat), 1)
     status = bench.adapter.report_status()
     out["copies"] = {
         k: status[k] for k in ("unaligned_objects", "bounce_bytes") if k in status
