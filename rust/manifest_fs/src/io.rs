@@ -156,6 +156,35 @@ fn retry(mut io: impl FnMut() -> isize) -> io::Result<usize> {
     }
 }
 
+/// Benchmarks only (cargo feature `bench-delay`, off in builds): sleep
+/// about `MANIFEST_FS_BENCH_DELAY_US` (uniform from half to 1.5 times) before
+/// each object read or write, as a network filesystem's round trip would.
+#[cfg(feature = "bench-delay")]
+fn bench_delay() {
+    static DELAY: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
+    let delay = *DELAY.get_or_init(|| {
+        let us = std::env::var("MANIFEST_FS_BENCH_DELAY_US").ok();
+        std::time::Duration::from_micros(us.and_then(|us| us.parse().ok()).unwrap_or(0))
+    });
+    if !delay.is_zero() {
+        // Uniform in [delay / 2, 3 * delay / 2), from a per-thread xorshift.
+        thread_local!(static STATE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+        let r = STATE.with(|s| {
+            // Seeded by the cell's address: distinct per thread.
+            let mut x = s.get().max(s as *const _ as u64 | 1);
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            s.set(x);
+            x
+        });
+        std::thread::sleep(delay / 2 + delay.mul_f64((r >> 11) as f64 / (1u64 << 53) as f64));
+    }
+}
+
+#[cfg(not(feature = "bench-delay"))]
+fn bench_delay() {}
+
 /// Write object `data` (any length) at block `offset` with one `pwritev`, as
 /// pool.write_object: the BLOCK-multiple prefix straight from `data`, the
 /// tail through this thread's bounce block padded with zeros. A `data` not
@@ -163,6 +192,7 @@ fn retry(mut io: impl FnMut() -> isize) -> io::Result<usize> {
 /// outside `data`; a short write is an error.
 pub fn write_object(file: &File, data: &[u8], offset: u64, copies: &Copies) -> io::Result<()> {
     misaligned(offset)?;
+    bench_delay();
     let prefix = data.len() / BLOCK * BLOCK;
     let tail = data.len() - prefix;
     if data.as_ptr() as usize % BLOCK != 0 {
@@ -221,6 +251,7 @@ pub unsafe fn read_object(
     copies: &Copies,
 ) -> io::Result<usize> {
     misaligned(offset)?;
+    bench_delay();
     let prefix = len / BLOCK * BLOCK;
     let tail = len - prefix;
     let alloc = len.div_ceil(BLOCK) * BLOCK;

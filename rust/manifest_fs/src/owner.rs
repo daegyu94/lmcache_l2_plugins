@@ -207,7 +207,22 @@ pub struct Owner {
     open: Vec<Option<Segment>>,
     next_stream: usize,
     superseded: bool,
+    /// Placed objects not yet published, by segment: never evicted.
+    writing: HashMap<Segment, usize>,
+    /// Keys between placement and publish.
+    placing: HashSet<Key>,
     _ownership: Ownership,
+}
+
+/// A placed object's entry (with its checks) and its write's result.
+pub type Write = (Entry, io::Result<()>);
+
+/// A batch placed by `place`: its objects to write, then to `publish`.
+pub struct Placed {
+    /// (index in the batch, key hash, entry without checks, segment file)
+    pub items: Vec<(usize, Key, Entry, Arc<File>)>,
+    pub len: usize,
+    pub error: String,
 }
 
 impl Drop for Owner {
@@ -366,6 +381,8 @@ impl Owner {
             open,
             next_stream: 0,
             superseded: false,
+            writing: HashMap::new(),
+            placing: HashSet::new(),
             _ownership: ownership,
         };
         owner.rotate()?;
@@ -613,7 +630,7 @@ impl Owner {
         result
     }
 
-    fn evict(&mut self, busy: &HashSet<Segment>, events: &mut Vec<KeyEvent>) -> io::Result<bool> {
+    fn evict(&mut self, events: &mut Vec<KeyEvent>) -> io::Result<bool> {
         // A newer owner holds the pool: drop nothing more and create no files.
         if self.superseded {
             return Ok(false);
@@ -622,7 +639,7 @@ impl Owner {
             .segments
             .keys()
             .copied()
-            .find(|s| !self.open.contains(&Some(*s)) && !busy.contains(s));
+            .find(|s| !self.open.contains(&Some(*s)) && !self.writing.contains_key(s));
         let Some(victim) = victim else {
             return Ok(false);
         };
@@ -650,11 +667,10 @@ impl Owner {
         Ok(true)
     }
 
-    fn place(
+    fn place_object(
         &mut self,
         len: u64,
         layout: u64,
-        busy: &HashSet<Segment>,
         events: &mut Vec<KeyEvent>,
     ) -> io::Result<Option<Entry>> {
         let size = len.div_ceil(BLOCK as u64) * BLOCK as u64;
@@ -668,7 +684,7 @@ impl Owner {
         } else {
             let want = self.segment_bytes.max(4 * size).min(self.max_segment);
             while want > self.config.capacity.saturating_sub(self.reserved_bytes) {
-                if !self.evict(busy, events)? {
+                if !self.evict(events)? {
                     return Ok(None);
                 }
             }
@@ -711,93 +727,97 @@ impl Owner {
         }))
     }
 
-    pub fn store(
-        &mut self,
-        batches: &[Vec<WriteItem<'_>>],
-        parallel: &Pool,
-        gate: &LoadGate,
-        events: &mut Vec<KeyEvent>,
-    ) -> Vec<StoreResult> {
-        let max_object = self.max_segment / (2 * BLOCK as u64) * BLOCK as u64;
-        let mut results: Vec<_> = batches
-            .iter()
-            .map(|batch| (String::new(), vec![false; batch.len()]))
-            .collect();
+    /// Place a batch: the keys not yet stored get room in an open segment
+    /// (evicting the oldest unwritten-to segments as needed); their
+    /// segments are not evicted until `publish`. Keys already stored are
+    /// skipped; a key being placed by an unpublished batch fails the batch.
+    pub fn place(&mut self, batch: &[WriteItem<'_>], events: &mut Vec<KeyEvent>) -> Placed {
+        let mut placed = Placed {
+            items: Vec::new(),
+            len: batch.len(),
+            error: String::new(),
+        };
         if self.superseded {
             // A newer owner has the pool; acknowledged writes would be invisible.
-            return results
-                .into_iter()
-                .map(|(_, written)| (false, "owner superseded".into(), written))
-                .collect();
+            placed.error = "owner superseded".into();
+            return placed;
         }
         if self.published.read().unwrap().log_error.is_some() {
             if let Err(err) = self.try_rotate() {
-                return results
-                    .into_iter()
-                    .map(|(_, written)| (false, err.to_string(), written))
-                    .collect();
+                placed.error = err.to_string();
+                return placed;
             }
         }
-        let mut placed = Vec::new();
-        let mut placing = HashSet::new();
-        let mut busy = HashSet::new();
-        for (b, batch) in batches.iter().enumerate() {
-            let error = &mut results[b].0;
-            if batch.iter().any(|i| {
-                i.name.len() > MAX_KEY_BYTES
-                    || i.data.is_empty()
-                    || i.data.len() as u64 > max_object
-            }) {
-                *error = "invalid key or object size".into();
+        let max_object = self.max_segment / (2 * BLOCK as u64) * BLOCK as u64;
+        if batch.iter().any(|i| {
+            i.name.len() > MAX_KEY_BYTES || i.data.is_empty() || i.data.len() as u64 > max_object
+        }) {
+            placed.error = "invalid key or object size".into();
+            return placed;
+        }
+        for (i, item) in batch.iter().enumerate() {
+            let key = key_hash(item.name);
+            if self.published.read().unwrap().index.contains(&key) {
                 continue;
             }
-            for (i, item) in batch.iter().enumerate() {
-                let key = key_hash(item.name);
-                if self.published.read().unwrap().index.contains(&key) {
-                    continue;
+            if self.placing.contains(&key) {
+                placed.error = "duplicate key in an unpublished batch".into();
+                continue;
+            }
+            match self.place_object(item.data.len() as u64, item.layout, events) {
+                Ok(Some(entry)) => {
+                    self.placing.insert(key);
+                    *self.writing.entry(entry.seg).or_default() += 1;
+                    let fd = self.segments[&entry.seg].fd.clone().unwrap();
+                    placed.items.push((i, key, entry, fd));
                 }
-                if placing.contains(&key) {
-                    *error = "duplicate key in an unpublished batch".into();
-                    continue;
+                Ok(None) => {
+                    placed.error = "no FIFO segment available".into();
+                    break;
                 }
-                match self.place(item.data.len() as u64, item.layout, &busy, events) {
-                    Ok(Some(entry)) => {
-                        placing.insert(key);
-                        busy.insert(entry.seg);
-                        placed.push((b, i, key, entry));
-                    }
-                    Ok(None) => {
-                        *error = "no FIFO segment available".into();
-                        break;
-                    }
-                    Err(err) => {
-                        *error = err.to_string();
-                        break;
-                    }
+                Err(err) => {
+                    placed.error = err.to_string();
+                    break;
                 }
             }
         }
-        let this = &*self;
-        let writes = parallel.run_all(placed, |(b, i, key, mut entry)| {
-            let item = &batches[b][i];
-            (entry.crc, entry.digest) = entry.checksum(key, item.data);
-            let fd = this.segments[&entry.seg].fd.as_ref().unwrap();
-            let _writer = gate.write();
-            let result = write_object(fd, item.data, entry.offset, &this.copies);
-            (b, i, key, entry, result)
-        });
+        placed
+    }
+
+    /// Publish placed batches whose writes ended, with one log append:
+    /// `writes[b]` holds each placed object's entry (with its checks) and
+    /// write result, in `placed[b].items` order.
+    pub fn publish(
+        &mut self,
+        done: Vec<(Placed, Vec<Write>, Vec<&str>)>,
+        events: &mut Vec<KeyEvent>,
+    ) -> Vec<StoreResult> {
+        let mut results: Vec<_> = done
+            .iter()
+            .map(|(placed, _, _)| (placed.error.clone(), vec![false; placed.len]))
+            .collect();
         let mut records = Vec::new();
         let mut indices = Vec::new();
-        let touched: HashSet<Segment> = writes.iter().map(|w| w.3.seg).collect();
-        for (b, i, key, entry, result) in writes {
-            if let Err(err) = result {
-                eprintln!("manifest_fs: segment write failed; sealing it: {err}");
-                self.seal(entry.seg);
-                results[b].0 = err.to_string();
-                continue;
+        let mut touched = HashSet::new();
+        for (b, (placed, writes, names)) in done.into_iter().enumerate() {
+            for ((i, key, _, _), (entry, result)) in placed.items.into_iter().zip(writes) {
+                self.placing.remove(&key);
+                if let Some(n) = self.writing.get_mut(&entry.seg) {
+                    *n -= 1;
+                    if *n == 0 {
+                        self.writing.remove(&entry.seg);
+                    }
+                }
+                touched.insert(entry.seg);
+                if let Err(err) = result {
+                    eprintln!("manifest_fs: segment write failed; sealing it: {err}");
+                    self.seal(entry.seg);
+                    results[b].0 = err.to_string();
+                    continue;
+                }
+                indices.push((b, i));
+                records.push(Record::Put(key, entry, names[i].to_owned()));
             }
-            indices.push((b, i));
-            records.push(Record::Put(key, entry, batches[b][i].name.to_owned()));
         }
         fault("store.after_data");
         match self.append(&records) {
@@ -837,6 +857,30 @@ impl Owner {
             .collect()
     }
 
+    /// Place, write (on `parallel`) and publish batches in one call.
+    #[cfg(test)]
+    pub fn store(
+        &mut self,
+        batches: &[Vec<WriteItem<'_>>],
+        parallel: &Pool,
+        gate: &LoadGate,
+        events: &mut Vec<KeyEvent>,
+    ) -> Vec<StoreResult> {
+        let placed: Vec<_> = batches.iter().map(|b| self.place(b, events)).collect();
+        let copies = self.copies.clone();
+        let done = placed
+            .into_iter()
+            .zip(batches)
+            .map(|(placed, batch)| {
+                let jobs: Vec<_> = placed.items.iter().collect();
+                let writes = write_placed(parallel, gate, &copies, jobs, |i| batch[i].data);
+                let names = batch.iter().map(|item| item.name).collect();
+                (placed, writes, names)
+            })
+            .collect();
+        self.publish(done, events)
+    }
+
     /// Its failed range is never written again; the segment counts only what
     /// was placed in it.
     fn seal(&mut self, seg: Segment) {
@@ -860,7 +904,9 @@ impl Owner {
     fn release_empty(&mut self, segments: HashSet<Segment>) {
         let mut published = self.published.write().unwrap();
         for seg in segments {
-            if self.open.contains(&Some(seg)) || self.segments.get(&seg).is_none_or(|s| s.published)
+            if self.open.contains(&Some(seg))
+                || self.writing.contains_key(&seg)
+                || self.segments.get(&seg).is_none_or(|s| s.published)
             {
                 continue;
             }
@@ -911,6 +957,25 @@ impl Owner {
         }
         results
     }
+}
+
+/// Write placed objects on `parallel`: compute each one's checks, then
+/// write it under the load gate. Returns (entry with checks, result) in order.
+pub fn write_placed<'a>(
+    parallel: &Pool,
+    gate: &LoadGate,
+    copies: &Copies,
+    items: Vec<&(usize, Key, Entry, Arc<File>)>,
+    data: impl Fn(usize) -> &'a [u8] + Sync,
+) -> Vec<Write> {
+    parallel.run_all(items, |(i, key, entry, fd)| {
+        let data = data(*i);
+        let mut entry = entry.clone();
+        (entry.crc, entry.digest) = entry.checksum(*key, data);
+        let _writer = gate.write();
+        let result = write_object(fd, data, entry.offset, copies);
+        (entry, result)
+    })
 }
 
 #[cfg(not(test))]
@@ -1082,10 +1147,7 @@ mod tests {
         assert_eq!(owner.published.read().unwrap().sealed, 1);
         assert!(path.exists());
 
-        let entry = owner
-            .place(60, 7, &HashSet::new(), &mut Vec::new())
-            .unwrap()
-            .unwrap();
+        let entry = owner.place_object(60, 7, &mut Vec::new()).unwrap().unwrap();
         let fresh = dir.join(entry.seg.name("seg"));
         owner.seal(entry.seg);
         owner.release_empty(HashSet::from([entry.seg]));

@@ -6,6 +6,10 @@ publish = false
 license = "Apache-2.0"
 rust-version = "1.85"
 
+[features]
+# Benchmarks only: see io::bench_delay.
+bench-delay = []
+
 [lib]
 name = "_native"
 crate-type = ["cdylib"]

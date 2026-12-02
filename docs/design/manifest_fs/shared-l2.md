@@ -19,8 +19,11 @@ export until the task's completion is drained, and `close` returns only after
 every load and store has ended. Lookup remains a key-existence hint, as in the
 Python adapter.
 
-The owner batches queued stores and can prepare a compacted log while old
-log appends continue. When it switches logs, it first appends and syncs the
+As in the Python adapter, up to `num_workers` store tasks are placed and
+writing at once; the owner thread places them and publishes the ones whose
+writes ended with one log append, and a delete waits for the stores
+submitted before it. The owner can prepare a compacted log while old log
+appends continue. When it switches logs, it first appends and syncs the
 records accepted since the snapshot, then publishes the new superblock.
 Completions come with ordered key events (stored, deleted, accessed) and
 their aligned disk sizes, which the adapter applies before it completes the

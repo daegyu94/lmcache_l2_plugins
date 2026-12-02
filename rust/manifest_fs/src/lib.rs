@@ -7,7 +7,7 @@ mod pool;
 
 use crate::format::{key_hash, Entry, Key, Segment};
 use crate::io::{direct, read_object, Copies, LoadGate};
-use crate::owner::{Config, KeyEvent, Owner, Published, WriteItem};
+use crate::owner::{write_placed, Config, KeyEvent, Owner, Placed, Published, Write, WriteItem};
 use crate::peers::{valid_pool_id, Peers};
 use crate::pool::Pool;
 use pyo3::buffer::PyBuffer;
@@ -138,9 +138,19 @@ impl Output {
 
 enum Mutation {
     Store(u64, Vec<String>, Vec<(PyBuffer<u8>, u64)>),
+    /// A placed store whose writes ended (sent by its store task).
+    Written(Box<Written>),
     Delete(u64, Vec<Key>),
     Repair(Vec<(Key, Entry)>, mpsc::Sender<()>),
     Stop,
+}
+
+struct Written {
+    id: u64,
+    names: Vec<String>,
+    views: Vec<(PyBuffer<u8>, u64)>,
+    placed: Placed,
+    writes: Vec<Write>,
 }
 
 struct Transfers {
@@ -387,8 +397,10 @@ impl Connector {
                 .collect();
             let output = Arc::new(Output::new()?);
             let (writes, recv) = mpsc::channel();
+            let written = writes.clone();
             let write_io = Pool::new("write", io_threads)?;
             let own_tasks = Pool::new("load", num_workers)?;
+            let store_tasks = Pool::new("store", num_workers)?;
             let peer_tasks = Pool::new("peer-load", io_threads)?;
             let own_io = Pool::new("read", io_threads)?;
             let peer_io = Pool::new("peer-read", io_threads)?;
@@ -415,8 +427,16 @@ impl Connector {
             });
             let writer = match thread::Builder::new()
                 .name("manifest-fs-owner".into())
-                .spawn(move || write_loop(owner, recv, output, write_io, gate, num_workers))
-            {
+                .spawn(move || {
+                    let stores = Stores {
+                        tasks: store_tasks,
+                        io: Arc::new(write_io),
+                        gate,
+                        written,
+                        limit: num_workers,
+                    };
+                    write_loop(owner, recv, output, stores)
+                }) {
                 Ok(writer) => writer,
                 Err(err) => {
                     transfers.peers.stop();
@@ -658,56 +678,93 @@ impl Drop for Pending<'_> {
     }
 }
 
+/// The store pipeline, as the Python adapter's: up to `limit` store tasks
+/// (num_workers) are placed and writing at once, each on a store task
+/// thread fanning its objects out to the write pool; the owner thread
+/// places them, and publishes the ones whose writes ended with one log
+/// append. Merging store tasks into one placement, write and publish (as
+/// before) left the device idle while each merged group waited for its
+/// slowest write and its append.
+struct Stores {
+    tasks: Pool,
+    io: Arc<Pool>,
+    gate: Arc<LoadGate>,
+    written: mpsc::Sender<Mutation>,
+    limit: usize,
+}
+
 fn write_loop(
     mut owner: Owner,
     recv: mpsc::Receiver<Mutation>,
     output: Arc<Output>,
-    write_io: Pool,
-    gate: Arc<LoadGate>,
-    num_workers: usize,
+    stores: Stores,
 ) {
-    let mut next_task = None;
-    while let Some(task) = next_task.take().or_else(|| recv.recv().ok()) {
+    // Received, not yet started, in order. A store starts while fewer than
+    // `limit` are in flight; a delete, repair or stop waits until none is,
+    // so it applies after every store submitted before it.
+    let mut queue = std::collections::VecDeque::new();
+    let mut in_flight = 0;
+    loop {
+        let mut done = Vec::new();
+        while let Ok(message) = recv.try_recv() {
+            match message {
+                Mutation::Written(written) => done.push(*written),
+                other => queue.push_back(other),
+            }
+        }
+        if !done.is_empty() {
+            in_flight -= done.len();
+            publish(&mut owner, &output, done);
+            continue;
+        }
+        let ready = match queue.front() {
+            Some(Mutation::Store(..)) => in_flight < stores.limit,
+            Some(_) => in_flight == 0,
+            None => false,
+        };
+        if !ready {
+            match recv.recv() {
+                Ok(Mutation::Written(written)) => {
+                    in_flight -= 1;
+                    publish(&mut owner, &output, vec![*written]);
+                }
+                Ok(other) => queue.push_back(other),
+                // Unreachable while `stores.written` lives; stop as for Stop.
+                Err(_) => break,
+            }
+            continue;
+        }
         owner.maintain_log();
         let mut events = Vec::new();
-        let done = match task {
-            Mutation::Store(id, names, data) => {
-                let mut jobs = vec![(id, names, data)];
-                while jobs.len() < num_workers {
-                    match recv.try_recv() {
-                        Ok(Mutation::Store(id, names, data)) => jobs.push((id, names, data)),
-                        Ok(task) => {
-                            next_task = Some(task);
-                            break;
-                        }
-                        Err(_) => break,
-                    }
-                }
-                let batches: Vec<_> = jobs
+        let done = match queue.pop_front().unwrap() {
+            Mutation::Store(id, names, views) => {
+                let batch: Vec<_> = names
                     .iter()
-                    .map(|(_, names, data)| {
-                        names
-                            .iter()
-                            .zip(data)
-                            .map(|(name, (view, layout))| WriteItem {
-                                name,
-                                data: l1_bytes(view),
-                                layout: *layout,
-                            })
-                            .collect()
+                    .zip(&views)
+                    .map(|(name, (view, layout))| WriteItem {
+                        name,
+                        data: l1_bytes(view),
+                        layout: *layout,
                     })
                     .collect();
-                let results = owner.store(&batches, &write_io, &gate, &mut events);
-                output.push(
-                    jobs.into_iter()
-                        .zip(results)
-                        .map(|((id, _, data), (ok, error, written))| {
-                            let mut done = Completion::new(id, ok, error, Some(written));
-                            done.views = data.into_iter().map(|(view, _)| view).collect();
-                            done
-                        }),
-                    events,
-                );
+                let placed = owner.place(&batch, &mut events);
+                if !events.is_empty() {
+                    output.push(None, std::mem::take(&mut events));
+                }
+                in_flight += 1;
+                let (io, gate, copies) = (stores.io.clone(), stores.gate.clone(), owner.copies());
+                let written = stores.written.clone();
+                stores.tasks.spawn(move || {
+                    let jobs = placed.items.iter().collect();
+                    let writes = write_placed(&io, &gate, &copies, jobs, |i| l1_bytes(&views[i].0));
+                    let _ = written.send(Mutation::Written(Box::new(Written {
+                        id,
+                        names,
+                        views,
+                        placed,
+                        writes,
+                    })));
+                });
                 continue;
             }
             Mutation::Delete(id, keys) => {
@@ -728,9 +785,50 @@ fn write_loop(
                 continue;
             }
             Mutation::Stop => break,
+            Mutation::Written(_) => unreachable!("written stores are published, not queued"),
         };
         output.push(Some(done), events);
     }
+}
+
+/// Publish stores whose writes ended, with one log append, and complete them.
+fn publish(owner: &mut Owner, output: &Output, done: Vec<Written>) {
+    owner.maintain_log();
+    let mut events = Vec::new();
+    let mut tasks = Vec::with_capacity(done.len());
+    let mut batches = Vec::with_capacity(done.len());
+    for Written {
+        id,
+        names,
+        views,
+        placed,
+        writes,
+    } in done
+    {
+        tasks.push((id, names, views));
+        batches.push((placed, writes));
+    }
+    let results = owner.publish(
+        batches
+            .into_iter()
+            .zip(&tasks)
+            .map(|((placed, writes), (_, names, _))| {
+                (placed, writes, names.iter().map(String::as_str).collect())
+            })
+            .collect(),
+        &mut events,
+    );
+    output.push(
+        tasks
+            .into_iter()
+            .zip(results)
+            .map(|((id, _, views), (ok, error, written))| {
+                let mut done = Completion::new(id, ok, error, Some(written));
+                done.views = views.into_iter().map(|(view, _)| view).collect();
+                done
+            }),
+        events,
+    );
 }
 
 /// The CRC32 and XXH3-128 of a payload placed at `offset` in `seg`, as the

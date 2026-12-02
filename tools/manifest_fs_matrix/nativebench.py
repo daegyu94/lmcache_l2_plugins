@@ -23,6 +23,7 @@ import collections
 import ctypes
 import mmap
 import os
+import random
 import re
 import resource
 import select
@@ -321,6 +322,24 @@ def index_mode(name: str, args) -> dict:
         shutil.rmtree(args.root, ignore_errors=True)
 
 
+def delay_io(us: int) -> None:
+    """Delay every object read and write of both adapters by ``us``."""
+    # First Party
+    from lmcache_l2_plugins.manifest_fs import pool as pool_mod
+
+    os.environ["MANIFEST_FS_BENCH_DELAY_US"] = str(us)
+
+    def delayed(fn):
+        def call(*args):
+            time.sleep(random.uniform(0.5, 1.5) * us / 1e6)
+            return fn(*args)
+
+        return call
+
+    pool_mod.write_object = delayed(pool_mod.write_object)
+    pool_mod._read_object = delayed(pool_mod._read_object)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", required=True)
@@ -348,7 +367,17 @@ def main() -> None:
     p.add_argument("--capacity-gb", type=float, default=32)
     p.add_argument("--repeat", type=int, default=2)
     p.add_argument("--impl", choices=["python", "rust", "both"], default="both")
+    p.add_argument(
+        "--io-delay-us",
+        type=int,
+        default=0,
+        help="sleep about this (uniform from half to 1.5 times) before each object"
+        " read or write, as a network round trip"
+        " (Rust: needs a build with the bench-delay feature)",
+    )
     args = p.parse_args()
+    if args.io_delay_us:
+        delay_io(args.io_delay_us)
     if args.mode == "fill":
         fill(args)
         return
