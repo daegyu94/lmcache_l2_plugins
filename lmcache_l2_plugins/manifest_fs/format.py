@@ -66,8 +66,10 @@ _DEL = struct.Struct("<B16sIQIQ")  # type, key hash, segment, offset
 # Longest storage key a PUT can carry: a record never spans blocks.
 MAX_KEY_BYTES = _BODY_END - _BLK.size - _PUT.size
 
-SEG_NAME = re.compile(r"seg\.(\d+)\.([0-9a-f]{16})\.(\d+)")
-LOG_NAME = re.compile(r"log\.(\d+)\.([0-9a-f]{16})\.(\d+)")
+# Only the names seg_name/log_name write: one file has one id.
+SEG_NAME = re.compile(r"seg\.(0|[1-9]\d*)\.([0-9a-f]{16})\.(0|[1-9]\d*)")
+LOG_NAME = re.compile(r"log\.(0|[1-9]\d*)\.([0-9a-f]{16})\.(0|[1-9]\d*)")
+_MAX_OFF = (1 << 63) - 1  # file offsets are signed 64-bit
 
 SegId = tuple[int, int, int]  # (epoch, nonce, n): unique in its pool
 
@@ -245,7 +247,14 @@ class Super:
                 "pool of manifest_fs format %d, this is format %d: remove it or "
                 "use another root" % (f[1], FORMAT_VERSION)
             )
-        return cls(f[2], f[3], f[4], f[5].rstrip(b"\0").decode(), f[1])
+        sb = cls(f[2], f[3], f[4], f[5].rstrip(b"\0").decode(), f[1])
+        m = LOG_NAME.fullmatch(sb.log_name)
+        if sb.log_name and (
+            m is None or (int(m[1]), int(m[2], 16)) != (sb.epoch, sb.nonce)
+        ):
+            # A log of another epoch, or a path, is never this pool's.
+            raise PoolCorruptError("invalid log name in super: %r" % sb.log_name)
+        return sb
 
 
 def read_supers(fd: int) -> list[Super]:
@@ -359,6 +368,10 @@ def parse_block(
                 key = bytes(body[pos : pos + f[10]]).decode() if keys else ""
                 pos += f[10]
                 e = Entry(f[2:5], f[5], f[6], f[7], f[8], bytes(f[9]))
+                if e.length == 0 or e.off % BLOCK or e.off + e.alloc > _MAX_OFF:
+                    raise ValueError("invalid entry geometry")
+                if keys and key_hash(key) != bytes(f[1]):
+                    raise ValueError("storage key hash mismatch")
                 out.append((REC_PUT, bytes(f[1]), e, key))
             elif kind == REC_DROP:
                 f = _DROP.unpack_from(body, pos)

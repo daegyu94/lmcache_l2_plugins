@@ -101,7 +101,8 @@ def _parse_all(data, sb, first):
 
 
 def test_log_blocks_roundtrip_and_stop_at_first_invalid_block():
-    recs = [fmt.encode_put(KH, ENTRY, "m@0@0@%02x" % i) for i in range(200)]
+    names = ["m@0@0@%02x" % i for i in range(200)]
+    recs = [fmt.encode_put(fmt.key_hash(k), ENTRY, k) for k in names]
     recs += [fmt.encode_drop(SEG), fmt.encode_del(KH, ENTRY)]
     data = fmt.pack_blocks(recs, SB, first_block=10)
     assert len(data) > BLOCK and len(data) % BLOCK == 0
@@ -125,7 +126,8 @@ def test_log_blocks_roundtrip_and_stop_at_first_invalid_block():
 
 def test_read_log_stops_at_the_first_invalid_block(tmp_path):
     """A zero-filled (ftruncated) tail ends the log, also past many blocks."""
-    recs = [fmt.encode_put(KH, ENTRY, "k%d" % i) for i in range(300)]
+    names = ["k%d" % i for i in range(300)]
+    recs = [fmt.encode_put(fmt.key_hash(k), ENTRY, k) for k in names]
     data = fmt.pack_blocks(recs, SB, 0)
     path = str(tmp_path / "log")
     with open(path, "wb") as f:
@@ -164,8 +166,33 @@ def test_record_overrunning_its_block_fails_closed():
         fmt.parse_block(data, SB, 0)
 
 
+def test_names_and_entries_no_writer_produces_fail_closed():
+    """Only canonical file names; a super naming another epoch's log; a PUT
+    whose geometry cannot be read or whose key does not hash to its key hash."""
+    for bad in ("seg.03.%016x.9" % SEG[1], "seg.3.%016x.09" % SEG[1]):
+        assert not fmt.SEG_NAME.fullmatch(bad), bad
+    assert not fmt.LOG_NAME.fullmatch("log.03.000000000000004d.1")
+    for log_name in ("log.4.000000000000004d.1", "../x", "log.03.000000000000004d.1"):
+        with pytest.raises(fmt.PoolCorruptError):
+            fmt.Super.decode(replace(SB, log_name=log_name).encode())
+    assert fmt.Super.decode(replace(SB, log_name="").encode()).log_name == ""
+    for e in (
+        replace(ENTRY, length=0),
+        replace(ENTRY, off=ENTRY.off + 1),
+        replace(ENTRY, off=(1 << 63) - BLOCK),
+    ):
+        data = fmt.pack_blocks([fmt.encode_put(KH, e, "m@0@0@00")], SB, 0)
+        with pytest.raises(ValueError, match="geometry"):
+            fmt.parse_block(data, SB, 0)
+    data = fmt.pack_blocks([fmt.encode_put(KH, ENTRY, "m@0@0@01")], SB, 0)
+    with pytest.raises(ValueError, match="hash mismatch"):
+        fmt.parse_block(data, SB, 0)
+    assert fmt.parse_block(data, SB, 0, keys=False)[0] == (fmt.REC_PUT, KH, ENTRY, "")
+
+
 def test_longest_key_fits_one_block_and_longer_records_are_refused():
-    put = fmt.encode_put(KH, ENTRY, "k" * fmt.MAX_KEY_BYTES)
+    longest = "k" * fmt.MAX_KEY_BYTES
+    put = fmt.encode_put(fmt.key_hash(longest), ENTRY, longest)
     data = fmt.pack_blocks([put, put], SB, 0)
     assert len(data) == 2 * BLOCK  # a record never spans blocks
     assert _parse_all(data, SB, 0)[1][3] == "k" * fmt.MAX_KEY_BYTES
@@ -192,7 +219,7 @@ def test_super_newest_valid_copy_wins(tmp_path):
         assert fmt.read_super(fd) is None
         # A higher epoch wins over a higher seq: a stopped owner's late write
         # of an older start must not hide a later start.
-        later = replace(SB, epoch=4, seq=2)
+        later = replace(SB, epoch=4, seq=2, log_name="log.4.000000000000004d.1")
         fmt.write_super(fd, later)
         fmt.write_super(fd, replace(SB, epoch=3, seq=9))
         assert fmt.read_super(fd) == later

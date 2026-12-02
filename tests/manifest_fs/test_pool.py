@@ -631,7 +631,7 @@ def test_file_names_are_never_reused_across_restarts(root):
         seen |= set(out.split())
     assert len(seen) == 3 + 3
     sb = read_super_of(root)
-    stale = replace(sb, epoch=1, seq=sb.seq + 10)
+    stale = replace(sb, epoch=1, seq=sb.seq + 10, log_name=fmt.log_name(1, sb.nonce, 1))
     fd = os.open(os.path.join(root, "pools", "a", "super"), os.O_RDWR)
     for copy in (0, 1):
         os.pwrite(fd, replace(stale, seq=stale.seq + copy).encode(), copy * BLOCK)
@@ -1146,7 +1146,7 @@ def test_no_put_is_acknowledged_once_a_background_switch_saw_a_later_owner(
     store.start()
     assert writing.wait(10)
     sb = read_super_of(root)
-    later = fmt.Super(sb.seq + 1, sb.epoch + 1, 1, sb.log_name)
+    later = fmt.Super(sb.seq + 1, sb.epoch + 1, 1, fmt.log_name(sb.epoch + 1, 1, 1))
     fd = fmt.open_file(os.path.join(root, "pools", "a", "super"), os.O_RDWR)
     try:
         fmt.write_super(fd, later)
