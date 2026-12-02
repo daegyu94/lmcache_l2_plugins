@@ -307,7 +307,14 @@ pub fn mkdirs(path: &Path) -> io::Result<()> {
     for attempt in 0.. {
         match fs::create_dir(path) {
             Ok(()) => return File::open(parent)?.sync_all(),
-            Err(err) if err.kind() == ErrorKind::AlreadyExists && path.is_dir() => return Ok(()),
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => {
+                // Another client made it, and this client may still cache its
+                // absence (stat ENOENT): listing the parent refreshes that.
+                if !path.is_dir() {
+                    let _ = parent.read_dir().map(Iterator::count);
+                }
+                return if path.is_dir() { Ok(()) } else { Err(err) };
+            }
             Err(err) if err.kind() == ErrorKind::NotFound && attempt < 2 => {
                 mkdirs(parent)?;
                 if let Some(grandparent) = parent.parent().filter(|p| !p.as_os_str().is_empty()) {
