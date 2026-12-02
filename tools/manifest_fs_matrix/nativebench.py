@@ -53,6 +53,7 @@ from lmcache_l2_plugins.manifest_fs import (
 )
 
 GiB = 1 << 30
+LAYOUT = {0: MemoryLayoutDesc(shapes=[], dtypes=[])}
 IMPLS = {"python": ManifestFsL2Adapter, "rust": ManifestFsNativeL2Adapter}
 
 
@@ -143,7 +144,8 @@ class Bench:
             for s in range(slots)
         ]
         desc = L1MemoryDesc(ptr=tensor.data_ptr(), size=tensor.nbytes, align_bytes=4096)
-        self.adapter = cls(ManifestFsL2AdapterConfig(**fields), desc)
+        self.make = lambda: cls(ManifestFsL2AdapterConfig(**fields), desc)
+        self.adapter = self.make()
         self.poll = select.poll()
         self.fds = [self.adapter.get_store_event_fd(), self.adapter.get_load_event_fd()]
         for fd in self.fds:
@@ -283,9 +285,15 @@ def run_mode(name: str, args) -> dict:
         shutil.rmtree(args.root, ignore_errors=True)
 
 
+def lookup_once(adapter, keys: list) -> list:
+    tid = adapter.submit_lookup_and_lock_task(keys, LAYOUT)
+    while (bitmap := adapter.query_lookup_and_lock_result(tid)) is None:
+        time.sleep(0.0005)
+    return [bitmap.test(i) for i in range(len(keys))]
+
+
 def lookups(adapter, loadable: list, count: int) -> dict:
     """Latency of lookup tasks (submit to result) of stored batches."""
-    layout = {0: MemoryLayoutDesc(shapes=[], dtypes=[])}
     fd = adapter.get_lookup_and_lock_event_fd()
     poll = select.poll()
     poll.register(fd, select.POLLIN)
@@ -293,7 +301,7 @@ def lookups(adapter, loadable: list, count: int) -> dict:
     for i in range(count):
         keys = loadable[i % len(loadable)]
         t0 = time.perf_counter()
-        tid = adapter.submit_lookup_and_lock_task(keys, layout)
+        tid = adapter.submit_lookup_and_lock_task(keys, LAYOUT)
         while (bitmap := adapter.query_lookup_and_lock_result(tid)) is None:
             poll.poll(100)
             try:
@@ -358,12 +366,25 @@ def index_mode(name: str, args) -> dict:
         ctypes.CDLL("libc.so.6").malloc_trim(0)
         trimmed = rss_mib() - rss0
         n_all = (3 * n + own) * args.batch
-        return {
+        out = {
             "entries": n_all,
             "rss_growth_mib": round(grown, 1),
             "bytes_per_entry": round(grown * (1 << 20) / n_all),
             "after_malloc_trim": round(trimmed * (1 << 20) / n_all),
         }
+        # Restart: reopen, then until every pool's last batch is found.
+        probe = [k for i in range(4) for k in batches(i << 24, n, args.batch)[-1:]]
+        if not own:
+            probe = probe[1:]
+        bench.adapter.close()
+        t0 = time.monotonic()
+        bench.adapter = bench.make()
+        out["reopen_s"] = round(time.monotonic() - t0, 2)
+        while not all(all(lookup_once(bench.adapter, keys)) for keys in probe):
+            assert time.monotonic() < t0 + 300
+            time.sleep(0.01)
+        out["restart_to_visible_s"] = round(time.monotonic() - t0, 2)
+        return out
     finally:
         bench.close()
         shutil.rmtree(args.root, ignore_errors=True)

@@ -308,6 +308,9 @@ pub fn pack(records: &[Record], sb: &Super, first: u64) -> Vec<u8> {
     data
 }
 
+/// Blocks per log read at most (64 MiB).
+const MAX_WINDOW: usize = 16384;
+
 pub fn replay(
     file: &File,
     sb: &Super,
@@ -341,7 +344,12 @@ pub fn replay(
         if n < window * BLOCK {
             return Ok(block);
         }
-        window = (window * 2).min(256);
+        // Doubling as Python's read_blocks: a log of n blocks in about
+        // log2(n) reads. Capped at 1 MiB, a 17 MiB log (128 GiB of 1 MiB
+        // objects) took 24 sequential reads, each a round trip, and a
+        // filesystem striping files over servers serves a large read from
+        // several at once.
+        window = (window * 2).min(MAX_WINDOW);
     }
 }
 

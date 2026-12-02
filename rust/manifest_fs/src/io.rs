@@ -27,9 +27,14 @@ pub struct Aligned {
 unsafe impl Send for Aligned {}
 unsafe impl Sync for Aligned {}
 
+/// From this size up, buffers are mapped, not allocated: freed, a mapping
+/// returns to the kernel, where malloc would keep a large freed chunk (its
+/// threshold for mapping rises with each one freed) and the reader's
+/// resident memory with it. Mapped pages are page-aligned and zeroed.
+const MAP_BYTES: usize = 1 << 20;
+
 impl Aligned {
     pub fn new(len: usize) -> io::Result<Self> {
-        let mut ptr = std::ptr::null_mut();
         // Allocation and slice lengths are restricted to the isize range.
         if len == 0 || len > isize::MAX as usize {
             return Err(io::Error::new(
@@ -37,6 +42,25 @@ impl Aligned {
                 "invalid I/O allocation",
             ));
         }
+        if len >= MAP_BYTES {
+            // SAFETY: a fresh private anonymous mapping, owned by Self.
+            let ptr = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            if ptr == libc::MAP_FAILED {
+                return Err(io::Error::last_os_error());
+            }
+            let ptr = NonNull::new(ptr.cast::<u8>()).expect("mmap returned null");
+            return Ok(Self { ptr, len });
+        }
+        let mut ptr = std::ptr::null_mut();
         let result = unsafe { libc::posix_memalign(&mut ptr, BLOCK, len) };
         if result != 0 {
             return Err(io::Error::from_raw_os_error(result));
@@ -57,7 +81,11 @@ impl Aligned {
 
 impl Drop for Aligned {
     fn drop(&mut self) {
-        unsafe { libc::free(self.ptr.as_ptr().cast()) }
+        if self.len >= MAP_BYTES {
+            unsafe { libc::munmap(self.ptr.as_ptr().cast(), self.len) };
+        } else {
+            unsafe { libc::free(self.ptr.as_ptr().cast()) }
+        }
     }
 }
 
@@ -511,6 +539,17 @@ mod tests {
             assert_eq!(copies.unaligned.load(Relaxed), 2 * unaligned as u64);
             let bounced = if unaligned { len } else { len % BLOCK };
             assert_eq!(copies.bounce_bytes.load(Relaxed), 2 * bounced as u64);
+        }
+    }
+
+    #[test]
+    fn small_and_mapped_buffers_are_aligned_zeroed_and_writable() {
+        for len in [BLOCK, MAP_BYTES - BLOCK, MAP_BYTES, 3 * MAP_BYTES] {
+            let mut buf = Aligned::new(len).unwrap();
+            assert_eq!(buf.as_slice().as_ptr() as usize % BLOCK, 0);
+            assert!(buf.as_slice().iter().all(|&b| b == 0));
+            buf.as_mut()[len - 1] = 1;
+            assert_eq!(buf.as_slice()[len - 1], 1);
         }
     }
 
