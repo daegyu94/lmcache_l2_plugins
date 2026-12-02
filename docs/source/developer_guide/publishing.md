@@ -11,7 +11,8 @@ releases to PyPI. All distributions use the name `lmcache-l2-plugins`.
 | GitHub Release published | [PyPI](https://pypi.org/project/lmcache-l2-plugins/) and Actions artifacts | Exact `project.version`, validated against the release tag |
 | Nightly or manual workflow run | Actions artifacts only | Development version |
 
-The Package workflow builds a wheel and source distribution, runs
+The Package workflow builds a Linux ABI3 wheel with the Rust manifest_fs
+extension and a source distribution. It repairs the wheel's manylinux tags, runs
 `twine check --strict`, and installs each in a separate fresh virtual environment.
 Verification automatically discovers each plugin's `plugin.toml` and installs
 CPU PyTorch, that plugin's extra, and its test dependencies in a fresh environment
@@ -71,7 +72,7 @@ Never reuse a release version for changed package contents.
 Download `distributions` from the PR's Package workflow run and unzip it:
 
 ```bash
-python -m pip install './lmcache_l2_plugins-<version>-py3-none-any.whl[autumn]'
+python -m pip install './lmcache_l2_plugins-<version>-cp311-abi3-<manylinux-platform>.whl[autumn]'
 ```
 
 For TestPyPI, download just the exact project wheel first, then install its
@@ -81,22 +82,24 @@ dependencies from PyPI to avoid mixing indexes:
 python -m pip download --no-deps --only-binary=:all: \
   --index-url https://test.pypi.org/simple --dest downloaded \
   'lmcache-l2-plugins==<exact development version from the workflow>'
-python -m pip install './downloaded/lmcache_l2_plugins-<version>-py3-none-any.whl[autumn]'
+python -m pip install './downloaded/lmcache_l2_plugins-<version>-cp311-abi3-<manylinux-platform>.whl[autumn]'
 ```
 
 ## Reproduce package checks
 
-Use Linux with Python 3.12, `venv`, and network access to PyPI and the CPU
+Use Linux with Python 3.12, Rust 1.85 or later, `venv`, and network access to PyPI and the CPU
 PyTorch index. `autumn-rs` does not publish macOS wheels. From a clean checkout
 of the revision being tested:
 
 ```bash
-python -m pip install build twine packaging pytest "setuptools>=77.0.3" wheel
+python -m pip install build twine packaging pytest "setuptools>=77.0.3" wheel setuptools-rust auditwheel patchelf
 python -m pytest -q .github/tests
+cargo test --locked --manifest-path rust/manifest_fs/Cargo.toml
 python .github/scripts/prepare_package.py --run-id 12345 --run-attempt 1
 python -m build
-python -m twine check --strict dist/*
-python -m build_support.verify_package dist/*.whl lmcache-l2-plugins 0.1.0.dev12345001
+auditwheel repair dist/*-linux_*.whl -w repaired
+python -m twine check --strict dist/*.tar.gz repaired/*.whl
+python -m build_support.verify_package repaired/*.whl lmcache-l2-plugins 0.1.0.dev12345001
 python -m build_support.verify_package dist/*.tar.gz lmcache-l2-plugins 0.1.0.dev12345001
 ```
 

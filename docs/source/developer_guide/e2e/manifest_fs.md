@@ -6,10 +6,15 @@ container or privilege is needed. Each test uses a fresh subdirectory.
 
 ## Run
 
-After preparing the Python environment described in [the shared guide](index.md),
-run from the repository root:
+Install the wheel, then stage only the e2e package so the subprocesses load
+the installed wheel. See the [shared guide](index.md) for CPU-only LMCache
+build prerequisites.
 
 ```bash
+stage=$(mktemp -d)
+mkdir "$stage/.github"
+cp -R .github/e2e "$stage/.github/"
+cd "$stage"
 export E2E_ARTIFACTS="$PWD/e2e-artifacts"
 bash .github/e2e/manifest_fs/service.sh start
 source "$E2E_ARTIFACTS/backend.env"
@@ -19,7 +24,10 @@ bash .github/e2e/manifest_fs/service.sh stop
 ```
 
 To test a real shared filesystem, skip `start` and set `MANIFEST_FS_ROOT` to a
-directory on it.
+directory on it. To use two independent client mounts, also set
+`MANIFEST_FS_PEER_ROOT` to the same directory as seen from the second mount.
+The cases use the Rust adapter; set `MANIFEST_FS_NATIVE_E2E=0` to run them on
+the Python adapter.
 
 ## Cases
 

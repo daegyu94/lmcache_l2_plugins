@@ -1,5 +1,39 @@
 # manifest_fs: a shared L2 namespace on a POSIX distributed filesystem
 
+## Rust connector
+
+LMCache MP loads `ManifestFsNativeL2Adapter` through the `plugin` type, with no
+LMCache change. This Python adapter passes each buffer with its canonical key
+and the existing format version 2 layout fingerprint to a Rust connector that
+has the native connector shape (an eventfd, batch submits, drained
+completions).
+Rust uses aligned staging buffers for direct I/O and validates the length,
+layout and both payload checks before copying a successful load to L1 during
+completion drain. Lookup remains a key-existence hint, as in the Python adapter.
+
+The owner batches queued stores and can prepare a compacted log while old
+log appends continue. When it switches logs, it first appends and syncs the
+records accepted since the snapshot, then publishes the new superblock.
+Completions come with ordered key events (stored, deleted, accessed) and
+their aligned disk sizes, which the adapter applies before it completes the
+tasks, so LMCache accounts for restarts, deletes and FIFO drops as with the
+Python adapter. The file format and ownership boundary described below apply
+to both implementations.
+
+The Rust owner, peers and load path follow the Python adapter's rules. The
+remaining differences come from Rust:
+
+- One writer thread serializes mutations; a finished background log is
+  switched in before the next mutation rather than by the rotation thread.
+- Ownership uses an open-file-description lock (`F_OFD_SETLK`, falling back
+  to `F_SETLK`), so readers may open the lock file. A process that forks
+  without exec keeps the lock in the child.
+- Pool files are opened with `O_NOFOLLOW`.
+- Each peer refreshes on its own thread; a peer whose directory disappears is
+  removed, freeing its slot.
+- `close()` waits for running loads and queued mutations without a timeout,
+  because load jobs hold L1 buffer exports.
+
 Design of the `manifest_fs` plugin (`lmcache_l2_plugins/manifest_fs/`). User-facing
 setup is in the plugin README.
 
@@ -19,7 +53,7 @@ setup is in the plugin README.
 
 - One namespace `root` on a POSIX DFS. Every LMCache MP server owns one pool,
   is its only writer, and reads every other pool directly. No RPCs between
-  servers, no core changes, Python only (`isal` optional for a faster CRC).
+  servers, no core changes.
 - Not a replacement for `fs_native` on a node-local disk.
 
 ### 1.1 Why a separate adapter
