@@ -146,7 +146,7 @@ impl Peers {
             .read()
             .unwrap()
             .values()
-            .any(|peer| peer.entry(key).is_some())
+            .any(|peer| peer.index.read().unwrap().contains(key))
     }
 
     pub fn candidates(&self, key: &Key) -> Vec<(Arc<Peer>, Entry)> {

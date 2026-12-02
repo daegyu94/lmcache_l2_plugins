@@ -173,10 +173,17 @@ class ManifestFsNativeL2Adapter(L2AdapterInterface):
         Nothing is locked: a key can still drop before its load, which then
         misses. A key found only in a peer pool is a hint the load validates.
         """
+        # Answered inline, as the Python adapter does: a round trip through
+        # the completion thread cost more than the lookup itself.
+        hits = self._client.batch_exists(_names(keys))
+        bitmap = Bitmap(len(keys))
+        for i, hit in enumerate(hits):
+            if hit:
+                bitmap.set(i)
         with self._lock:
             tid = self._new_task_id()
-            fid = self._client.submit_batch_exists(_names(keys))
-            self._pending[fid] = ("lookup", tid, list(keys), None)
+            self._completed_lookup[tid] = bitmap
+            self._lookup_efd.notify()
         return tid
 
     def query_lookup_and_lock_result(self, task_id: L2TaskId) -> Bitmap | None:
@@ -390,12 +397,8 @@ class ManifestFsNativeL2Adapter(L2AdapterInterface):
                         for i, hit in enumerate(hits):
                             if hit:
                                 bitmap.set(i)
-                        if op == "lookup":
-                            self._completed_lookup[tid] = bitmap
-                            self._lookup_efd.notify()
-                        else:
-                            self._completed_load[tid] = bitmap
-                            self._load_efd.notify()
+                        self._completed_load[tid] = bitmap
+                        self._load_efd.notify()
             for done in deletes:
                 done.set()
 

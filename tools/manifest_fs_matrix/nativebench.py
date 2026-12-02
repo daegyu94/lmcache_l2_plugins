@@ -35,7 +35,7 @@ import threading
 import time
 
 # Third Party
-from lmcache.v1.distributed.api import ObjectKey
+from lmcache.v1.distributed.api import MemoryLayoutDesc, ObjectKey
 from lmcache.v1.distributed.internal_api import L1MemoryDesc
 from lmcache.v1.memory_management import (
     MemoryFormat,
@@ -271,6 +271,8 @@ def run_mode(name: str, args) -> dict:
                 peer = batches(1 << 24, args.peer_batches, args.batch)
                 fill_peer(args, bench, args.peer_batches * args.batch)
                 loadable = [b for pair in zip(own, peer, strict=False) for b in pair]
+            if args.mode == "lookup":
+                return {"lookup": lookups(bench.adapter, loadable, args.batches)}
             ops = mixed_ops(loadable, 1 << 28, args.batches, args.batch, args.store_pct)
             gap = args.gap_ms / 1000 if args.mode == "gaps" else 0.0
             out = {"mixed": measure(bench, ops, args.inflight, gap)}
@@ -279,6 +281,32 @@ def run_mode(name: str, args) -> dict:
     finally:
         bench.close()
         shutil.rmtree(args.root, ignore_errors=True)
+
+
+def lookups(adapter, loadable: list, count: int) -> dict:
+    """Latency of lookup tasks (submit to result) of stored batches."""
+    layout = {0: MemoryLayoutDesc(shapes=[], dtypes=[])}
+    fd = adapter.get_lookup_and_lock_event_fd()
+    poll = select.poll()
+    poll.register(fd, select.POLLIN)
+    lat = []
+    for i in range(count):
+        keys = loadable[i % len(loadable)]
+        t0 = time.perf_counter()
+        tid = adapter.submit_lookup_and_lock_task(keys, layout)
+        while (bitmap := adapter.query_lookup_and_lock_result(tid)) is None:
+            poll.poll(100)
+            try:
+                consume_fd(fd)
+            except BlockingIOError:
+                pass
+        lat.append(time.perf_counter() - t0)
+        assert bitmap.popcount() == len(keys)
+    lat.sort()
+    return {
+        f"p{q}_ms": round(1000 * lat[q * (len(lat) - 1) // 100], 3)
+        for q in (50, 90, 99)
+    }
 
 
 def fill_peer(args, bench: Bench, entries: int) -> None:
@@ -377,7 +405,7 @@ def main() -> None:
     p.add_argument("--root", required=True)
     p.add_argument(
         "--mode",
-        choices=["throughput", "gaps", "latency", "index", "fill"],
+        choices=["throughput", "gaps", "latency", "lookup", "index", "fill"],
         default="throughput",
     )
     p.add_argument("--size", type=int, default=4 << 20)

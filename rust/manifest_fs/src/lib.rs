@@ -572,23 +572,37 @@ impl Connector {
         Ok(id)
     }
 
-    fn submit_batch_exists(&mut self, keys: Vec<String>) -> PyResult<u64> {
+    fn submit_batch_exists(&mut self, py: Python<'_>, keys: Vec<String>) -> PyResult<u64> {
         let id = self.id()?;
-        let keys: Vec<_> = keys.iter().map(|name| key_hash(name)).collect();
-        let own = self.transfers.locate(&keys);
-        let hits: Vec<_> = keys
-            .iter()
-            .zip(&own)
-            .map(|(key, own)| own.is_some() || self.transfers.peers.lookup(key))
-            .collect();
-        if hits.iter().any(|hit| !hit) {
-            self.transfers.peers.nudge();
-        }
+        let hits = self.batch_exists(py, keys)?;
         self.transfers.output.push(
             Some(Completion::new(id, true, String::new(), Some(hits))),
             Vec::new(),
         );
         Ok(id)
+    }
+
+    /// Whether each key is in this pool or a peer's index, answered now:
+    /// lookups touch memory only, so they need no task and no completion.
+    fn batch_exists(&self, py: Python<'_>, keys: Vec<String>) -> PyResult<Vec<bool>> {
+        if self.writer.is_none() {
+            return Err(PyRuntimeError::new_err("manifest_fs connector closed"));
+        }
+        let transfers = &self.transfers;
+        Ok(py.allow_threads(|| {
+            let keys: Vec<_> = keys.iter().map(|name| key_hash(name)).collect();
+            let mut hits: Vec<_> = {
+                let published = transfers.published.read().unwrap();
+                keys.iter().map(|k| published.index.contains(k)).collect()
+            };
+            for (hit, key) in hits.iter_mut().zip(&keys) {
+                *hit = *hit || transfers.peers.lookup(key);
+            }
+            if hits.iter().any(|hit| !hit) {
+                transfers.peers.nudge();
+            }
+            hits
+        }))
     }
 
     fn submit_batch_delete(&mut self, keys: Vec<String>) -> PyResult<u64> {
