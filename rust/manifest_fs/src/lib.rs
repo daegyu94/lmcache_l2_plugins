@@ -331,11 +331,19 @@ struct Connector {
     /// hung peer cannot take the threads own loads need. Tasks queue FIFO.
     own_tasks: Pool,
     peer_tasks: Pool,
-    writer: Option<thread::JoinHandle<()>>,
-    next_id: u64,
-    initial: Vec<(String, u64)>,
+    /// Every method takes &self: one in another thread may hold PyO3's
+    /// shared borrow with the GIL released (batch_exists, close), and a
+    /// &mut self method would then fail with "Already borrowed".
+    open: Mutex<Open>,
+    initial: Mutex<Vec<(String, u64)>>,
     capacity: u64,
     pool_id: String,
+}
+
+struct Open {
+    /// Taken by close.
+    writer: Option<thread::JoinHandle<()>>,
+    next_id: u64,
 }
 
 fn parse_view(view: &Bound<'_, PyAny>, writable: bool) -> PyResult<PyBuffer<u8>> {
@@ -447,9 +455,11 @@ impl Connector {
                 transfers,
                 own_tasks,
                 peer_tasks,
-                writer: Some(writer),
-                next_id: 0,
-                initial,
+                open: Mutex::new(Open {
+                    writer: Some(writer),
+                    next_id: 0,
+                }),
+                initial: Mutex::new(initial),
                 capacity,
                 pool_id,
             })
@@ -460,8 +470,8 @@ impl Connector {
         self.transfers.output.fileno()
     }
 
-    fn initial_keys(&mut self) -> Vec<(String, u64)> {
-        std::mem::take(&mut self.initial)
+    fn initial_keys(&self) -> Vec<(String, u64)> {
+        std::mem::take(&mut *self.initial.lock().unwrap())
     }
 
     fn list_keys(&self) -> Vec<KeyRow> {
@@ -499,7 +509,8 @@ impl Connector {
         };
         let status = PyDict::new(py);
         status.set_item("type", "manifest_fs")?;
-        status.set_item("is_healthy", self.writer.is_some() && log_error.is_none())?;
+        let open = self.open.lock().unwrap().writer.is_some();
+        status.set_item("is_healthy", open && log_error.is_none())?;
         status.set_item("log_error", log_error)?;
         status.set_item("pool_id", &self.pool_id)?;
         status.set_item("epoch", epoch)?;
@@ -523,7 +534,7 @@ impl Connector {
     }
 
     fn submit_batch_set_with_fingerprints(
-        &mut self,
+        &self,
         keys: Vec<String>,
         views: Bound<'_, PyList>,
         layouts: Vec<u64>,
@@ -534,16 +545,16 @@ impl Connector {
             .zip(layouts)
             .map(|(view, fp)| Ok((parse_view(&view, false)?, fp)))
             .collect::<PyResult<_>>()?;
-        let id = self.id()?;
-        self.transfers
-            .writes
-            .send(Mutation::Store(id, keys, data))
-            .map_err(|_| PyRuntimeError::new_err("manifest_fs write worker stopped"))?;
-        Ok(id)
+        self.submit(|id| {
+            self.transfers
+                .writes
+                .send(Mutation::Store(id, keys, data))
+                .map_err(|_| PyRuntimeError::new_err("manifest_fs write worker stopped"))
+        })
     }
 
     fn submit_batch_get_with_fingerprints(
-        &mut self,
+        &self,
         names: Vec<String>,
         views: Bound<'_, PyList>,
         layouts: Vec<u64>,
@@ -556,38 +567,40 @@ impl Connector {
             .collect::<PyResult<_>>()?;
         let keys: Vec<_> = names.iter().map(|name| key_hash(name)).collect();
         let own = self.transfers.locate(&keys);
-        let id = self.id()?;
         let own_only = own.iter().all(Option::is_some);
         let executor = if own_only {
             &self.own_tasks
         } else {
             &self.peer_tasks
         };
-        let state = self.transfers.clone();
-        *state.pending.0.lock().unwrap() += 1;
-        executor.spawn(move || {
-            let _pending = Pending(&state);
-            state.load(id, names, keys, requests, own_only);
-        });
-        Ok(id)
+        self.submit(|id| {
+            let state = self.transfers.clone();
+            *state.pending.0.lock().unwrap() += 1;
+            executor.spawn(move || {
+                let _pending = Pending(&state);
+                state.load(id, names, keys, requests, own_only);
+            });
+            Ok(())
+        })
     }
 
-    fn submit_batch_exists(&mut self, py: Python<'_>, keys: Vec<String>) -> PyResult<u64> {
-        let id = self.id()?;
+    fn submit_batch_exists(&self, py: Python<'_>, keys: Vec<String>) -> PyResult<u64> {
         let hits = self.batch_exists(py, keys)?;
-        self.transfers.output.push(
-            Some(Completion::new(id, true, String::new(), Some(hits))),
-            Vec::new(),
-        );
-        Ok(id)
+        self.submit(|id| {
+            let done = Completion::new(id, true, String::new(), Some(hits));
+            self.transfers.output.push(Some(done), Vec::new());
+            Ok(())
+        })
     }
 
     /// Whether each key is in this pool or a peer's index, answered now:
     /// lookups touch memory only, so they need no task and no completion.
     fn batch_exists(&self, py: Python<'_>, keys: Vec<String>) -> PyResult<Vec<bool>> {
-        if self.writer.is_none() {
-            return Err(PyRuntimeError::new_err("manifest_fs connector closed"));
+        if self.open.lock().unwrap().writer.is_none() {
+            return Err(closed());
         }
+        // The answer needs only memory, which the Arc keeps alive even if
+        // close runs meanwhile.
         let transfers = &self.transfers;
         Ok(py.allow_threads(|| {
             let keys: Vec<_> = keys.iter().map(|name| key_hash(name)).collect();
@@ -605,16 +618,14 @@ impl Connector {
         }))
     }
 
-    fn submit_batch_delete(&mut self, keys: Vec<String>) -> PyResult<u64> {
-        let id = self.id()?;
-        self.transfers
-            .writes
-            .send(Mutation::Delete(
-                id,
-                keys.iter().map(|name| key_hash(name)).collect(),
-            ))
-            .map_err(|_| PyRuntimeError::new_err("manifest_fs write worker stopped"))?;
-        Ok(id)
+    fn submit_batch_delete(&self, keys: Vec<String>) -> PyResult<u64> {
+        let keys = keys.iter().map(|name| key_hash(name)).collect();
+        self.submit(|id| {
+            self.transfers
+                .writes
+                .send(Mutation::Delete(id, keys))
+                .map_err(|_| PyRuntimeError::new_err("manifest_fs write worker stopped"))
+        })
     }
 
     fn drain_completions_with_key_events(&self, py: Python<'_>) -> (Vec<ResultRow>, Vec<KeyEvent>) {
@@ -625,8 +636,10 @@ impl Connector {
         self.transfers.output.drain(py).0
     }
 
-    fn close(&mut self, py: Python<'_>) -> PyResult<()> {
-        let Some(writer) = self.writer.take() else {
+    fn close(&self, py: Python<'_>) -> PyResult<()> {
+        // Under the open lock: every submit that passed its check has queued
+        // its work (and counted its load as pending) before this.
+        let Some(writer) = self.open.lock().unwrap().writer.take() else {
             return Ok(());
         };
         let state = self.transfers.clone();
@@ -650,17 +663,23 @@ impl Connector {
 }
 
 impl Connector {
-    fn id(&mut self) -> PyResult<u64> {
-        if self.writer.is_none() {
-            return Err(PyRuntimeError::new_err("manifest_fs connector closed"));
+    /// Run `queue` with a new task id while the connector is open, and
+    /// return the id. It runs under the open lock (taken only with the GIL
+    /// held, and `queue` neither releases the GIL nor calls Python), so
+    /// close, which takes the writer under it, comes after what it queued.
+    fn submit(&self, queue: impl FnOnce(u64) -> PyResult<()>) -> PyResult<u64> {
+        let mut open = self.open.lock().unwrap();
+        if open.writer.is_none() {
+            return Err(closed());
         }
-        self.next_id += 1;
-        Ok(self.next_id)
+        open.next_id += 1;
+        queue(open.next_id)?;
+        Ok(open.next_id)
     }
 
     fn check_batch(&self, names: usize, views: usize, layouts: usize) -> PyResult<()> {
-        if self.writer.is_none() {
-            return Err(PyRuntimeError::new_err("manifest_fs connector closed"));
+        if self.open.lock().unwrap().writer.is_none() {
+            return Err(closed());
         }
         if names != views || names != layouts {
             return Err(PyValueError::new_err(
@@ -675,12 +694,16 @@ impl Drop for Connector {
     fn drop(&mut self) {
         // A caller that abandons the object without close: the jobs still
         // read and write L1 in place, so wait for them as close does.
-        if self.writer.is_some() {
+        if self.open.get_mut().unwrap().writer.is_some() {
             Python::with_gil(|py| {
                 let _ = self.close(py);
             });
         }
     }
+}
+
+fn closed() -> PyErr {
+    PyRuntimeError::new_err("manifest_fs connector closed")
 }
 
 struct Pending<'a>(&'a Transfers);
@@ -707,6 +730,9 @@ struct Stores {
     limit: usize,
 }
 
+/// Messages taken per pass of the write loop at most.
+const DRAIN: usize = 64;
+
 fn write_loop(
     mut owner: Owner,
     recv: mpsc::Receiver<Mutation>,
@@ -719,11 +745,14 @@ fn write_loop(
     let mut queue = std::collections::VecDeque::new();
     let mut in_flight = 0;
     loop {
+        // Take what has arrived, up to a bound: a steady stream of
+        // submissions must not hold back the publish of written stores.
         let mut done = Vec::new();
-        while let Ok(message) = recv.try_recv() {
-            match message {
-                Mutation::Written(written) => done.push(*written),
-                other => queue.push_back(other),
+        for _ in 0..DRAIN {
+            match recv.try_recv() {
+                Ok(Mutation::Written(written)) => done.push(*written),
+                Ok(other) => queue.push_back(other),
+                Err(_) => break,
             }
         }
         if !done.is_empty() {

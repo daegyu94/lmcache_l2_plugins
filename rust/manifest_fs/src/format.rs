@@ -319,6 +319,9 @@ pub fn replay(
     mut apply: impl FnMut(Record),
 ) -> io::Result<u64> {
     let mut window = 1;
+    // The log file's length in blocks, read once a replay reads more than a
+    // block (a tail poll that finds nothing new costs one read only).
+    let mut blocks = None;
     loop {
         let mut buf = Aligned::new(window * BLOCK)?;
         let n = read_at(file, buf.as_mut(), block * BLOCK as u64)?;
@@ -349,7 +352,13 @@ pub fn replay(
         // objects) took 24 sequential reads, each a round trip, and a
         // filesystem striping files over servers serves a large read from
         // several at once.
-        window = (window * 2).min(MAX_WINDOW);
+        // Never past the file's end: a short log reads no more than it has.
+        let end = match blocks {
+            Some(end) => end,
+            None => *blocks.insert(file.metadata()?.len() / BLOCK as u64),
+        };
+        let left = end.saturating_sub(block).max(1) as usize;
+        window = (window * 2).min(MAX_WINDOW).min(left);
     }
 }
 

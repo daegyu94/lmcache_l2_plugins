@@ -1088,3 +1088,55 @@ def test_native_loads_into_uninitialized_targets(root):
             assert bytes(t) == bytes(src)
     finally:
         client.close()
+
+
+def test_native_lookups_concurrent_with_submits_and_close(root):
+    """Lookups release the GIL inside the connector while other threads
+    store, delete and finally close: none sees "Already borrowed" (or a
+    closed fd); after close, calls fail only as closed."""
+    arena = Arena(32 << 20)
+    adapter = make_native_adapter(root, arena.desc(), capacity_gb=64 / 1024)
+    shape = (2, 16, 64, 8)  # 32 KiB
+    keys = [key(i) for i in range(64)]
+    assert store(adapter, keys[:8], [arena.obj(shape, fill=1.0) for _ in range(8)])
+    srcs = [arena.obj(shape, fill=2.0) for _ in range(8)]
+    stop = threading.Event()
+    errors: list = []
+
+    def guarded(fn):
+        def run():
+            while not stop.is_set():
+                try:
+                    fn()
+                except RuntimeError as err:
+                    if "closed" not in str(err):
+                        errors.append(err)
+                    return
+                except Exception as err:  # noqa: BLE001 - reported below
+                    errors.append(err)
+                    return
+
+        return threading.Thread(target=run, daemon=True)
+
+    def looks():
+        tid = adapter.submit_lookup_and_lock_task(keys, {0: _EMPTY_LAYOUT})
+        adapter.query_lookup_and_lock_result(tid)
+
+    turn = iter(range(1 << 30))
+
+    def writes():
+        i = next(turn) % 7 + 1
+        adapter.submit_store_task(keys[8 * i : 8 * i + 8], srcs)
+        adapter.delete(keys[8 * i : 8 * i + 4])
+
+    threads = [guarded(looks) for _ in range(4)] + [guarded(writes) for _ in range(2)]
+    for t in threads:
+        t.start()
+    time.sleep(1.0)
+    adapter.close()
+    time.sleep(0.2)
+    stop.set()
+    for t in threads:
+        t.join(10)
+        assert not t.is_alive()
+    assert errors == []

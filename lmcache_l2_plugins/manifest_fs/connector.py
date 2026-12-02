@@ -114,6 +114,7 @@ class ManifestFsNativeL2Adapter(L2AdapterInterface):
         self._completed_lookup: dict[L2TaskId, Bitmap] = {}
         self._completed_load: dict[L2TaskId, Bitmap] = {}
         self._stop = threading.Event()
+        self._fds_closed = False
         self._demux = threading.Thread(
             target=self._demux_loop, daemon=True, name="manifest-fs-demux"
         )
@@ -181,6 +182,8 @@ class ManifestFsNativeL2Adapter(L2AdapterInterface):
             if hit:
                 bitmap.set(i)
         with self._lock:
+            if self._fds_closed:
+                raise RuntimeError("manifest_fs adapter closed")
             tid = self._new_task_id()
             self._completed_lookup[tid] = bitmap
             self._lookup_efd.notify()
@@ -313,6 +316,8 @@ class ManifestFsNativeL2Adapter(L2AdapterInterface):
             if self._demux.is_alive():  # stuck in a listener: leave it its fds
                 logger.warning("manifest_fs completion thread still running")
             else:
+                with self._lock:  # a lookup that finishes now must not signal
+                    self._fds_closed = True
                 self._store_efd.close()
                 self._lookup_efd.close()
                 self._load_efd.close()
