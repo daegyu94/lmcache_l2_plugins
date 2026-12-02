@@ -940,7 +940,7 @@ class OwnerPool:
                 if any(r[0] == fmt.REC_DROP for r in recs):
                     # The file is unlinked once its DROP commits: a later start
                     # of the pool may index it, and only super tells.
-                    cur = fmt.read_super(self._super_fd)
+                    cur = self._read_super()
                     if cur is not None and cur.epoch > self._sb.epoch:
                         self._superseded = cur.epoch
                         raise OSError(
@@ -1123,7 +1123,7 @@ class OwnerPool:
                     os.ftruncate(nl.fd, nl.cap * BLOCK)
                 os.fdatasync(nl.fd)
             fault("rotate.log_written")
-            cur = fmt.read_super(self._super_fd)
+            cur = self._read_super()
             if cur is not None and cur.epoch > self._sb.epoch:
                 # A later start owns the pool (our lock did not hold): never
                 # overwrite its super; this owner stores nothing any more.
@@ -1215,6 +1215,18 @@ class OwnerPool:
     # Eviction
     # ------------------------------------------------------------------
 
+    def _read_super(self) -> Optional[fmt.Super]:
+        """The newer valid copy of ``super``, or None.
+
+        Raises:
+            OSError: Also for a malformed copy, which no owner of this pool
+                writes: the caller then publishes and removes nothing.
+        """
+        try:
+            return fmt.read_super(self._super_fd)
+        except fmt.PoolCorruptError as err:
+            raise OSError(errno.EIO, str(err)) from err
+
     def _prune_unsettled(self) -> None:
         """Keep only the unsettled log ``super`` names now, if it can be read.
 
@@ -1222,7 +1234,7 @@ class OwnerPool:
         their logs is named; if the read fails, all are kept.
         """
         try:
-            cur = fmt.read_super(self._super_fd)
+            cur = self._read_super()
         except OSError:
             return
         named = cur.log_name if cur is not None else ""
