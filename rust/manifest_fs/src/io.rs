@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
+use std::cell::RefCell;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, IoSlice, IoSliceMut};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 use std::ptr::NonNull;
 use std::slice;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex};
 
+/// The direct-I/O unit, for all three O_DIRECT conditions. File offsets and
+/// transfer lengths are BLOCK multiples by format (objects start on a block
+/// and occupy whole blocks). Memory addresses must be BLOCK-aligned too:
+/// `check_dio_align` refuses a mount that reports a stricter memory or offset
+/// alignment, and the open probe refuses one without O_DIRECT, so BLOCK is
+/// the stricter of 4096 and what the mount requires.
 pub const BLOCK: usize = 4096;
 
 pub struct Aligned {
@@ -60,6 +69,181 @@ pub fn direct(path: &Path, write: bool, create_new: bool) -> io::Result<File> {
         .mode(0o644)
         .custom_flags(libc::O_DIRECT | libc::O_NOFOLLOW)
         .open(path)
+}
+
+/// Refuse a mount whose reported direct-I/O alignment exceeds BLOCK. Mounts
+/// that do not report it (NFS) rely on the BLOCK-sized open probe.
+pub fn check_dio_align(file: &File) -> io::Result<()> {
+    // SAFETY: statx writes only into `stx`; the path is a valid C string.
+    let mut stx: libc::statx = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        libc::statx(
+            file.as_raw_fd(),
+            c"".as_ptr(),
+            libc::AT_EMPTY_PATH,
+            libc::STATX_DIOALIGN,
+            &mut stx,
+        )
+    };
+    if rc == 0
+        && stx.stx_mask & libc::STATX_DIOALIGN != 0
+        && (stx.stx_dio_mem_align as usize > BLOCK || stx.stx_dio_offset_align as usize > BLOCK)
+    {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            format!(
+                "mount requires direct-I/O alignment of {} (memory) / {} (offset) bytes; \
+                 manifest_fs supports up to {BLOCK}",
+                stx.stx_dio_mem_align, stx.stx_dio_offset_align
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Copies the object I/O could not avoid, reported by report_status.
+#[derive(Default)]
+pub struct Copies {
+    /// Objects whose L1 address is not BLOCK-aligned: moved whole through
+    /// an aligned scratch buffer.
+    pub unaligned: AtomicU64,
+    /// Bytes copied through the tail bounce or the scratch buffers.
+    pub bounce_bytes: AtomicU64,
+}
+
+impl Copies {
+    fn count(&self, unaligned: bool, bytes: usize) {
+        if unaligned {
+            self.unaligned.fetch_add(1, Relaxed);
+        }
+        self.bounce_bytes.fetch_add(bytes as u64, Relaxed);
+    }
+}
+
+thread_local! {
+    /// This thread's reusable aligned block for a payload's last partial block.
+    static TAIL: RefCell<Option<Aligned>> = const { RefCell::new(None) };
+}
+
+fn with_tail<R>(f: impl FnOnce(&mut [u8]) -> io::Result<R>) -> io::Result<R> {
+    TAIL.with(|tail| {
+        let mut tail = tail.borrow_mut();
+        if tail.is_none() {
+            *tail = Some(Aligned::new(BLOCK)?);
+        }
+        f(tail.as_mut().unwrap().as_mut())
+    })
+}
+
+fn misaligned(offset: u64) -> io::Result<()> {
+    if offset % BLOCK as u64 != 0 {
+        // What O_DIRECT would answer; the format never places such an object.
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    Ok(())
+}
+
+fn retry(mut io: impl FnMut() -> isize) -> io::Result<usize> {
+    loop {
+        let n = io();
+        if n >= 0 {
+            return Ok(n as usize);
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() != ErrorKind::Interrupted {
+            return Err(err);
+        }
+    }
+}
+
+/// Write object `data` (any length) at block `offset` with one `pwritev`, as
+/// pool.write_object: the BLOCK-multiple prefix straight from `data`, the
+/// tail through this thread's bounce block padded with zeros. A `data` not
+/// BLOCK-aligned in memory goes whole through a scratch buffer. Never reads
+/// outside `data`; a short write is an error.
+pub fn write_object(file: &File, data: &[u8], offset: u64, copies: &Copies) -> io::Result<()> {
+    misaligned(offset)?;
+    let prefix = data.len() / BLOCK * BLOCK;
+    let tail = data.len() - prefix;
+    if data.as_ptr() as usize % BLOCK != 0 {
+        copies.count(true, data.len());
+        let mut scratch = Aligned::new(data.len().div_ceil(BLOCK) * BLOCK)?;
+        scratch.as_mut()[..data.len()].copy_from_slice(data);
+        return write_at(file, scratch.as_slice(), offset);
+    }
+    with_tail(|pad| {
+        let mut iov = Vec::with_capacity(2);
+        if prefix > 0 {
+            iov.push(IoSlice::new(&data[..prefix]));
+        }
+        if tail > 0 {
+            pad[..tail].copy_from_slice(&data[prefix..]);
+            pad[tail..].fill(0);
+            copies.count(false, tail);
+            iov.push(IoSlice::new(pad));
+        }
+        // SAFETY: IoSlice is ABI-compatible with iovec; every base is
+        // BLOCK-aligned and every length a BLOCK multiple.
+        let n = retry(|| unsafe {
+            libc::pwritev(
+                file.as_raw_fd(),
+                iov.as_ptr().cast(),
+                iov.len() as libc::c_int,
+                offset as libc::off_t,
+            )
+        })?;
+        if n != prefix + if tail > 0 { BLOCK } else { 0 } {
+            return Err(io::Error::new(ErrorKind::WriteZero, "short direct write"));
+        }
+        Ok(())
+    })
+}
+
+/// Read the object occupying `dst.len()` bytes at block `offset` into `dst`
+/// with one `preadv`, as pool._read_object: the BLOCK-multiple prefix
+/// straight into `dst`, the tail through this thread's bounce block. A `dst`
+/// not BLOCK-aligned in memory is read whole through a scratch buffer. Never
+/// writes outside `dst`. Returns the bytes read (the caller checks it is the
+/// whole allocation); on a short read `dst` may hold garbage.
+pub fn read_object(file: &File, dst: &mut [u8], offset: u64, copies: &Copies) -> io::Result<usize> {
+    misaligned(offset)?;
+    let len = dst.len();
+    let prefix = len / BLOCK * BLOCK;
+    let tail = len - prefix;
+    let alloc = len.div_ceil(BLOCK) * BLOCK;
+    if dst.as_ptr() as usize % BLOCK != 0 {
+        copies.count(true, len);
+        let mut scratch = Aligned::new(alloc)?;
+        let n = read_at(file, scratch.as_mut(), offset)?;
+        dst.copy_from_slice(&scratch.as_slice()[..len]);
+        return Ok(n);
+    }
+    with_tail(|bounce| {
+        let (head, rest) = dst.split_at_mut(prefix);
+        let mut iov = Vec::with_capacity(2);
+        if prefix > 0 {
+            iov.push(IoSliceMut::new(head));
+        }
+        if tail > 0 {
+            iov.push(IoSliceMut::new(bounce));
+        }
+        // SAFETY: IoSliceMut is ABI-compatible with iovec; every base is
+        // BLOCK-aligned and every length a BLOCK multiple.
+        let n = retry(|| unsafe {
+            libc::preadv(
+                file.as_raw_fd(),
+                iov.as_mut_ptr().cast(),
+                iov.len() as libc::c_int,
+                offset as libc::off_t,
+            )
+        })?;
+        drop(iov);
+        if tail > 0 && n == alloc {
+            rest.copy_from_slice(&bounce[..tail]);
+            copies.count(false, tail);
+        }
+        Ok(n)
+    })
 }
 
 pub fn write_at(file: &File, data: &[u8], offset: u64) -> io::Result<()> {
@@ -182,5 +366,90 @@ impl Drop for Permit<'_> {
             state.1 -= 1;
         }
         self.gate.changed.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch_file(name: &str) -> File {
+        let dir = std::env::temp_dir().join(format!("manifest-fs-{}-io", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let _ = fs::remove_file(&path);
+        direct(&path, true, true).unwrap()
+    }
+
+    /// An arena of guard bytes around object ranges at chosen addresses.
+    fn arena() -> Aligned {
+        let mut arena = Aligned::new(8 * BLOCK).unwrap();
+        arena.as_mut().fill(0xEE);
+        arena
+    }
+
+    #[test]
+    fn objects_round_trip_in_place_without_touching_neighbours() {
+        let file = scratch_file("roundtrip");
+        // (address offset in the arena, length): aligned, < BLOCK, k * BLOCK,
+        // k * BLOCK + r, then misaligned addresses with and without a tail.
+        let cases = [
+            (0, BLOCK + 100),
+            (0, 100),
+            (0, 2 * BLOCK),
+            (BLOCK, 2 * BLOCK + 7),
+            (8, 2 * BLOCK + 7),
+            (BLOCK + 512, 2 * BLOCK),
+        ];
+        for (n, &(at, len)) in cases.iter().enumerate() {
+            let copies = Copies::default();
+            let mut src = arena();
+            for (i, b) in src.as_mut()[at..at + len].iter_mut().enumerate() {
+                *b = (i * 7 + n) as u8;
+            }
+            let offset = (n * 4 * BLOCK) as u64;
+            write_object(&file, &src.as_slice()[at..at + len], offset, &copies).unwrap();
+            // The padding of the last block is zeros.
+            let alloc = len.div_ceil(BLOCK) * BLOCK;
+            let mut disk = Aligned::new(alloc).unwrap();
+            assert_eq!(read_at(&file, disk.as_mut(), offset).unwrap(), alloc);
+            assert_eq!(&disk.as_slice()[..len], &src.as_slice()[at..at + len]);
+            assert!(disk.as_slice()[len..].iter().all(|&b| b == 0));
+
+            let mut dst = arena();
+            let n_read = read_object(&file, &mut dst.as_mut()[at..at + len], offset, &copies);
+            assert_eq!(n_read.unwrap(), alloc);
+            assert_eq!(&dst.as_slice()[at..at + len], &src.as_slice()[at..at + len]);
+            assert!(dst.as_slice()[..at].iter().all(|&b| b == 0xEE));
+            assert!(dst.as_slice()[at + len..].iter().all(|&b| b == 0xEE));
+
+            let unaligned = at % BLOCK != 0;
+            assert_eq!(copies.unaligned.load(Relaxed), 2 * unaligned as u64);
+            let bounced = if unaligned { len } else { len % BLOCK };
+            assert_eq!(copies.bounce_bytes.load(Relaxed), 2 * bounced as u64);
+        }
+    }
+
+    #[test]
+    fn a_misaligned_file_offset_is_einval_and_writes_nothing() {
+        let file = scratch_file("offset");
+        let copies = Copies::default();
+        let mut buf = Aligned::new(BLOCK).unwrap();
+        let err = write_object(&file, buf.as_slice(), 512, &copies).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::EINVAL));
+        assert_eq!(file.metadata().unwrap().len(), 0);
+        let err = read_object(&file, buf.as_mut(), 512, &copies).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::EINVAL));
+    }
+
+    #[test]
+    fn a_short_read_leaves_the_tail_untouched() {
+        let file = scratch_file("short");
+        let copies = Copies::default();
+        let mut dst = arena();
+        // Nothing on disk: preadv returns 0, the tail stays as it was.
+        let n = read_object(&file, &mut dst.as_mut()[..BLOCK + 9], 0, &copies).unwrap();
+        assert_eq!(n, 0);
+        assert!(dst.as_slice()[BLOCK..].iter().all(|&b| b == 0xEE));
     }
 }

@@ -25,6 +25,7 @@ from lmcache.v1.distributed.api import (
     ObjectKey,
 )
 from lmcache.v1.distributed.internal_api import L1MemoryDesc
+from lmcache.v1.distributed.key_codec import encode_storage_key
 from lmcache.v1.distributed.l2_adapters import create_l2_adapter
 from lmcache.v1.distributed.l2_adapters.config import (
     add_l2_adapters_args,
@@ -50,6 +51,7 @@ from lmcache_l2_plugins.manifest_fs import adapter as adapter_mod
 from lmcache_l2_plugins.manifest_fs import format as fmt
 from lmcache_l2_plugins.manifest_fs import peers as peers_mod
 from lmcache_l2_plugins.manifest_fs import pool as pool_mod
+from lmcache_l2_plugins.manifest_fs.layout import fmt_fingerprint
 
 _EMPTY_LAYOUT = MemoryLayoutDesc(shapes=[], dtypes=[])
 GiB = 1 << 30
@@ -73,11 +75,17 @@ class Arena:
         )
 
     def obj(
-        self, shape, dtype=torch.float16, fill: float = 0.0, fmt=MemoryFormat.KV_2LTD
+        self,
+        shape,
+        dtype=torch.float16,
+        fill: float = 0.0,
+        fmt=MemoryFormat.KV_2LTD,
+        skew: int = 0,
     ):
+        """``skew`` bytes past a page start: an object misaligned in L1."""
         nbytes = torch.Size(shape).numel() * dtype.itemsize
-        start = self._next
-        self._next += -(-nbytes // 4096) * 4096 + 4096  # one guard page each
+        start = self._next + skew
+        self._next += -(-(nbytes + skew) // 4096) * 4096 + 4096  # one guard page
         raw = self.tensor[start : start + nbytes].view(dtype)
         raw.fill_(fill)
         meta = MemoryObjMetadata(
@@ -908,3 +916,135 @@ def test_pool_format_interoperates(root, writer, reader):
             assert torch.equal(objs[i].tensor, destinations[i].tensor)
     finally:
         adapter.close()
+
+
+# =============================================================================
+# Rust connector: in-place L1 I/O
+# =============================================================================
+
+
+def _outside(arena, objs) -> torch.Tensor:
+    """The arena bytes outside every object's range."""
+    mask = torch.ones(arena.tensor.numel(), dtype=torch.bool)
+    for o in objs:
+        mask[o.metadata.address : o.metadata.address + o.metadata.phy_size] = False
+    return arena.tensor[mask].clone()
+
+
+@pytest.mark.parametrize("skew", [0, 8, 512])
+def test_native_objects_round_trip_in_place(root, skew):
+    """Lengths < 4 KiB, k * 4 KiB and k * 4 KiB + r, at aligned and misaligned
+    L1 addresses, load byte-exact and write no L1 byte outside the object;
+    only misaligned objects go through the scratch path."""
+    arena = Arena()
+    adapter = make_native_adapter(root, arena.desc())
+    shapes = [(2, 100), (2, 2048), (2, 1030), (2, 16, 128, 8)]
+    keys = [key(i) for i in range(len(shapes))]
+    objs = [arena.obj(s, fill=i + 1.5, skew=skew) for i, s in enumerate(shapes)]
+    try:
+        assert store(adapter, keys, objs)
+        dst = [arena.obj(s, skew=skew) for s in shapes]
+        arena.tensor[dst[0].metadata.address - 64 :].fill_(0xEE)
+        before = _outside(arena, dst)
+        assert load(adapter, keys, dst) == [True] * len(shapes)
+        for a, b in zip(objs, dst, strict=True):
+            assert torch.equal(a.tensor, b.tensor)
+        assert torch.equal(_outside(arena, dst), before)
+        status = adapter.report_status()
+        sizes = [o.metadata.phy_size for o in objs]
+        if skew:
+            assert status["unaligned_objects"] == 2 * len(shapes)
+            assert status["bounce_bytes"] == 2 * sum(sizes)
+        else:
+            assert status["unaligned_objects"] == 0
+            assert status["bounce_bytes"] == 2 * sum(n % 4096 for n in sizes)
+    finally:
+        adapter.close()
+
+
+def test_native_corrupt_tail_is_a_miss(root):
+    """A flipped byte in the bounced tail fails the check: a miss, deleted."""
+    arena = Arena()
+    adapter = make_native_adapter(root, arena.desc())
+    try:
+        assert store(adapter, [key(1)], [arena.obj((2, 1030), fill=3.0)])
+        pdir = os.path.join(root, "pools", "a")
+        (seg,) = [n for n in os.listdir(pdir) if fmt.SEG_NAME.fullmatch(n)]
+        with open(os.path.join(pdir, seg), "r+b") as f:
+            f.seek(4100)  # in the last, partial block
+            f.write(b"\x01")
+        assert load(adapter, [key(1)], [arena.obj((2, 1030))]) == [False]
+        assert adapter.report_status()["misses"] == {"crc": 1}
+        assert lookup(adapter, [key(1)]) == [False]
+    finally:
+        adapter.close()
+
+
+def test_native_many_tasks_in_flight_round_trip(root):
+    """Rounds of overlapping store and load tasks, each object distinct."""
+    arena = Arena(48 << 20)
+    adapter = make_native_adapter(root, arena.desc(), capacity_gb=64 / 1024)
+    shape = (2, 16, 128, 8)  # 64 KiB
+    try:
+        for r in range(4):
+            arena.reset()
+            tasks = [[key(r * 1000 + t * 10 + i) for i in range(8)] for t in range(8)]
+            src = [
+                [arena.obj(shape, fill=float(r * 64 + t * 8 + i)) for i in range(8)]
+                for t in range(8)
+            ]
+            tids = [
+                adapter.submit_store_task(k, o) for k, o in zip(tasks, src, strict=True)
+            ]
+            done: dict = {}
+            deadline = time.monotonic() + 30
+            while len(done) < len(tids):
+                assert time.monotonic() < deadline
+                done.update(adapter.pop_completed_store_tasks())
+                time.sleep(0.005)
+            assert all(done[t].is_successful() for t in tids)
+            dst = [[arena.obj(shape) for _ in range(8)] for _ in range(8)]
+            tids = [
+                adapter.submit_load_task(k, o) for k, o in zip(tasks, dst, strict=True)
+            ]
+            for tid in tids:
+                while (bitmap := adapter.query_load_result(tid)) is None:
+                    assert time.monotonic() < deadline
+                    time.sleep(0.005)
+                assert all(bitmap.test(i) for i in range(8))
+            for a, b in zip(sum(src, []), sum(dst, []), strict=True):
+                assert torch.equal(a.tensor, b.tensor)
+    finally:
+        adapter.close()
+
+
+@pytest.mark.parametrize("how", ["close", "drop"])
+def test_native_close_waits_for_in_flight_loads(root, how):
+    """close (or dropping the connector unclosed) returns only after every
+    in-place load ended: no L1 byte changes afterwards."""
+    # First Party
+    from lmcache_l2_plugins.manifest_fs._native import Connector
+
+    arena = Arena(48 << 20)
+    shape = (2, 16, 128, 8)
+    adapter = make_native_adapter(root, arena.desc(), capacity_gb=64 / 1024)
+    keys = [key(i) for i in range(64)]
+    try:
+        assert store(adapter, keys, [arena.obj(shape, fill=7.0) for _ in keys])
+    finally:
+        adapter.close()
+    client = Connector(root, "a", 64 << 20, 200, 4, 4, 4, 20, True, True)
+    names = [encode_storage_key(k) for k in keys]
+    fp = fmt_fingerprint(arena.obj(shape).metadata)
+    for _ in range(4):
+        dst = [arena.obj(shape) for _ in keys]
+        views = [memoryview(o.byte_array) for o in dst]
+        client.submit_batch_get_with_fingerprints(names, views, [fp] * len(keys))
+    del views, dst
+    if how == "close":
+        client.close()
+    else:
+        del client
+    after = arena.tensor.clone()
+    time.sleep(0.2)
+    assert torch.equal(arena.tensor, after)

@@ -5,7 +5,7 @@ mod owner;
 mod peers;
 
 use crate::format::{key_hash, Entry, Key, Segment};
-use crate::io::{direct, read_at, Aligned, LoadGate, BLOCK};
+use crate::io::{direct, read_object, Copies, LoadGate};
 use crate::owner::{Config, KeyEvent, Owner, Published, WriteItem};
 use crate::peers::{valid_pool_id, Peers};
 use pyo3::buffer::PyBuffer;
@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
+use std::slice;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock};
 use std::thread;
 use std::time::Duration;
@@ -24,58 +26,47 @@ use std::time::Duration;
 type ResultRow = (u64, bool, String, Option<Vec<bool>>);
 type KeyRow = (String, u64, (u32, u64, u32, u64));
 
-struct Payload {
-    buffer: Aligned,
-    len: usize,
-    layout: u64,
+// Zero copy: the I/O threads read and write LMCache's L1 buffers in place,
+// through the pointer and length of a PyBuffer taken at submit, with the GIL.
+// This is sound because:
+// - LMCache's L2 adapter contract keeps a task's memory objects reserved
+//   (read-locked for a store, write-reserved for a load) until the task's
+//   completion is popped, and no Python code touches those bytes meanwhile;
+//   each object of a task has its own range (no aliasing within or across
+//   in-flight tasks).
+// - The task holds the PyBuffer until its Completion is drained, so the
+//   exporter stays alive (and cannot resize) for the whole I/O; the
+//   completion is created only after the last I/O on the buffer returned.
+//   PyBuffer is Send and Sync (PyO3 0.24); it is released only with the
+//   GIL held: on the draining thread, by close(), or as a queued job is
+//   discarded. I/O threads never release one.
+// - close() (and Drop, which runs close) returns only after every load job
+//   and the writer have ended, so no thread touches L1 after LMCache may
+//   free it.
+// - Alignment is checked per object pointer, not inferred from the L1 base:
+//   see io::read_object and io::write_object.
+
+/// The bytes behind a store's PyBuffer.
+fn l1_bytes(view: &PyBuffer<u8>) -> &[u8] {
+    if view.len_bytes() == 0 {
+        return &[];
+    }
+    // SAFETY: see the zero-copy comment; a C-contiguous export of len_bytes.
+    unsafe { slice::from_raw_parts(view.buf_ptr().cast::<u8>(), view.len_bytes()) }
 }
-
-impl Payload {
-    fn new(len: usize, layout: u64) -> std::io::Result<Self> {
-        let padded = len.div_ceil(BLOCK).max(1) * BLOCK;
-        Ok(Self {
-            buffer: Aligned::new(padded)?,
-            len,
-            layout,
-        })
-    }
-
-    fn data(&self) -> &[u8] {
-        &self.buffer.as_slice()[..self.len]
-    }
-
-    fn data_mut(&mut self) -> &mut [u8] {
-        &mut self.buffer.as_mut()[..self.len]
-    }
-}
-
-type Loaded = Vec<Option<(PyBuffer<u8>, Payload)>>;
 
 struct Completion {
     row: ResultRow,
-    loaded: Loaded,
+    /// The L1 exports of the task, released when the completion is drained.
+    views: Vec<PyBuffer<u8>>,
 }
 
 impl Completion {
     fn new(id: u64, ok: bool, error: String, results: Option<Vec<bool>>) -> Self {
         Self {
             row: (id, ok, error, results),
-            loaded: Vec::new(),
+            views: Vec::new(),
         }
-    }
-
-    fn finish(mut self, py: Python<'_>) -> ResultRow {
-        if let Some(hits) = &mut self.row.3 {
-            for (i, loaded) in self.loaded.into_iter().enumerate() {
-                if let Some((target, payload)) = loaded {
-                    if let Err(err) = target.copy_from_slice(py, payload.data()) {
-                        self.row.2 = err.to_string();
-                        hits[i] = false;
-                    }
-                }
-            }
-        }
-        self.row
     }
 }
 
@@ -130,22 +121,20 @@ impl Output {
         }
     }
 
-    fn drain(&self, py: Python<'_>) -> (Vec<ResultRow>, Vec<KeyEvent>) {
+    /// Drains with the GIL held: releasing the views needs it.
+    fn drain(&self, _py: Python<'_>) -> (Vec<ResultRow>, Vec<KeyEvent>) {
         let Queues { done, events } = {
             let mut queues = self.queues.lock().unwrap();
             let mut count = 0;
             unsafe { libc::eventfd_read(self.fileno(), &mut count) };
             std::mem::take(&mut *queues)
         };
-        (
-            done.into_iter().map(|item| item.finish(py)).collect(),
-            events,
-        )
+        (done.into_iter().map(|item| item.row).collect(), events)
     }
 }
 
 enum Mutation {
-    Store(u64, Vec<String>, Vec<Payload>),
+    Store(u64, Vec<String>, Vec<(PyBuffer<u8>, u64)>),
     Delete(u64, Vec<Key>),
     Repair(Vec<(Key, Entry)>, mpsc::Sender<()>),
     Stop,
@@ -161,6 +150,7 @@ struct Transfers {
     pending: (Mutex<usize>, Condvar),
     misses: Mutex<BTreeMap<&'static str, usize>>,
     peer_read_limit: usize,
+    copies: Arc<Copies>,
 }
 
 impl Transfers {
@@ -176,11 +166,11 @@ impl Transfers {
         key: Key,
         own: Option<&Entry>,
         own_only: bool,
-        len: usize,
+        view: &PyBuffer<u8>,
         layout: u64,
-    ) -> Result<Payload, &'static str> {
+    ) -> Result<(), &'static str> {
         if let Some(entry) = own {
-            return self.read_one(|| self.own_file(entry.seg), key, entry, len, layout);
+            return self.read_one(|| self.own_file(entry.seg), key, entry, view, layout);
         }
         if own_only {
             // Gone since submit: own-load threads never wait on another pool.
@@ -192,8 +182,8 @@ impl Transfers {
                 miss = "busy";
                 continue;
             };
-            match self.read_one(|| peer.file(entry.seg), key, &entry, len, layout) {
-                Ok(payload) => return Ok(payload),
+            match self.read_one(|| peer.file(entry.seg), key, &entry, view, layout) {
+                Ok(()) => return Ok(()),
                 Err(reason) => miss = reason,
             }
         }
@@ -221,19 +211,24 @@ impl Transfers {
         file: impl FnOnce() -> std::io::Result<Arc<File>>,
         key: Key,
         entry: &Entry,
-        len: usize,
+        view: &PyBuffer<u8>,
         layout: u64,
-    ) -> Result<Payload, &'static str> {
-        if len as u64 != entry.len {
+    ) -> Result<(), &'static str> {
+        if view.len_bytes() as u64 != entry.len {
             return Err("length");
         }
         if layout != entry.layout {
             return Err("fmt");
         }
         let _reader = self.gate.read();
-        let mut payload = Payload::new(len, layout).map_err(|_| "allocation")?;
         let file = file().map_err(|_| "errno")?;
-        let read = read_at(&file, payload.buffer.as_mut(), entry.offset).map_err(|err| {
+        // SAFETY: see the zero-copy comment; this job is the only user of the
+        // writable, C-contiguous export, and entry.len > 0 (the format
+        // rejects empty objects), so the pointer is a real buffer.
+        let dst =
+            unsafe { slice::from_raw_parts_mut(view.buf_ptr().cast::<u8>(), view.len_bytes()) };
+        // A miss may leave garbage in dst; LMCache does not use a missed object.
+        let read = read_object(&file, dst, entry.offset, &self.copies).map_err(|err| {
             if err.raw_os_error() == Some(libc::EINVAL) {
                 "einval"
             } else {
@@ -243,10 +238,10 @@ impl Transfers {
         if read as u64 != entry.allocated() {
             return Err("short");
         }
-        if entry.checksum(key, payload.data()) != (entry.crc, entry.digest) {
+        if entry.checksum(key, dst) != (entry.crc, entry.digest) {
             return Err("crc");
         }
-        Ok(payload)
+        Ok(())
     }
 
     fn load(
@@ -261,29 +256,25 @@ impl Transfers {
         let results: Vec<_> = keys
             .par_iter()
             .zip(&own)
-            .zip(requests.into_par_iter())
+            .zip(&requests)
             .map(|((&key, entry), (view, layout))| {
-                self.read(key, entry.as_ref(), own_only, view.len_bytes(), layout)
-                    .map(|data| (view, data))
+                self.read(key, entry.as_ref(), own_only, view, *layout)
             })
             .collect();
         let mut repair = Vec::new();
         let mut accessed = Vec::new();
         let mut hits = Vec::with_capacity(results.len());
-        let mut loaded = Vec::with_capacity(results.len());
         {
             let mut misses = self.misses.lock().unwrap();
             for (i, result) in results.into_iter().enumerate() {
                 hits.push(result.is_ok());
                 match result {
-                    Ok(data) => {
+                    Ok(()) => {
                         if own[i].is_some() {
                             accessed.push((names[i].clone(), 0));
                         }
-                        loaded.push(Some(data));
                     }
                     Err(reason) => {
-                        loaded.push(None);
                         *misses.entry(reason).or_default() += 1;
                         if matches!(reason, "short" | "crc") {
                             if let Some(entry) = &own[i] {
@@ -306,7 +297,7 @@ impl Transfers {
             vec![("accessed", accessed)]
         };
         let mut completion = Completion::new(id, true, String::new(), Some(hits));
-        completion.loaded = loaded;
+        completion.views = requests.into_iter().map(|(view, _)| view).collect();
         self.output.push(Some(completion), events);
     }
 }
@@ -379,6 +370,7 @@ impl Connector {
                 },
             )?;
             let published = owner.published();
+            let copies = owner.copies();
             let initial = published
                 .read()
                 .unwrap()
@@ -409,6 +401,7 @@ impl Connector {
                 pending: (Mutex::new(0), Condvar::new()),
                 misses: Mutex::new(BTreeMap::new()),
                 peer_read_limit: io_threads.saturating_sub(1).max(1),
+                copies,
             });
             let writer = match thread::Builder::new()
                 .name("manifest-fs-owner".into())
@@ -493,6 +486,9 @@ impl Connector {
         status.set_item("peers_not_indexed", peers.not_indexed)?;
         status.set_item("peers_refreshing", peers.refreshing)?;
         status.set_item("misses", self.transfers.misses.lock().unwrap().clone())?;
+        let copies = &self.transfers.copies;
+        status.set_item("unaligned_objects", copies.unaligned.load(Relaxed))?;
+        status.set_item("bounce_bytes", copies.bounce_bytes.load(Relaxed))?;
         Ok(status)
     }
 
@@ -503,14 +499,11 @@ impl Connector {
         layouts: Vec<u64>,
     ) -> PyResult<u64> {
         self.check_batch(keys.len(), views.len(), layouts.len())?;
-        let py = views.py();
-        let mut data = Vec::with_capacity(keys.len());
-        for (view, layout) in views.iter().zip(layouts) {
-            let view = parse_view(&view, false)?;
-            let mut buffer = Payload::new(view.len_bytes(), layout)?;
-            view.copy_to_slice(py, buffer.data_mut())?;
-            data.push(buffer);
-        }
+        let data: Vec<_> = views
+            .iter()
+            .zip(layouts)
+            .map(|(view, fp)| Ok((parse_view(&view, false)?, fp)))
+            .collect::<PyResult<_>>()?;
         let id = self.id()?;
         self.transfers
             .writes
@@ -636,12 +629,12 @@ impl Connector {
 
 impl Drop for Connector {
     fn drop(&mut self) {
-        // Be safe if a caller abandons the object without calling close.
-        // The load jobs own Python buffer exports, and never access them from
-        // the worker. Closing is the synchronous route for LMCache.
+        // A caller that abandons the object without close: the jobs still
+        // read and write L1 in place, so wait for them as close does.
         if self.writer.is_some() {
-            self.transfers.peers.stop();
-            let _ = self.transfers.writes.send(Mutation::Stop);
+            Python::with_gil(|py| {
+                let _ = self.close(py);
+            });
         }
     }
 }
@@ -686,11 +679,10 @@ fn write_loop(
                         names
                             .iter()
                             .zip(data)
-                            .map(|(name, data)| WriteItem {
+                            .map(|(name, (view, layout))| WriteItem {
                                 name,
-                                disk_bytes: &data.buffer,
-                                len: data.len,
-                                layout: data.layout,
+                                data: l1_bytes(view),
+                                layout: *layout,
                             })
                             .collect()
                     })
@@ -699,8 +691,10 @@ fn write_loop(
                 output.push(
                     jobs.into_iter()
                         .zip(results)
-                        .map(|((id, _, _), (ok, error, written))| {
-                            Completion::new(id, ok, error, Some(written))
+                        .map(|((id, _, data), (ok, error, written))| {
+                            let mut done = Completion::new(id, ok, error, Some(written));
+                            done.views = data.into_iter().map(|(view, _)| view).collect();
+                            done
                         }),
                     events,
                 );

@@ -7,9 +7,17 @@ LMCache change. This Python adapter passes each buffer with its canonical key
 and the existing format version 2 layout fingerprint to a Rust connector that
 has the native connector shape (an eventfd, batch submits, drained
 completions).
-Rust uses aligned staging buffers for direct I/O and validates the length,
-layout and both payload checks before copying a successful load to L1 during
-completion drain. Lookup remains a key-existence hint, as in the Python adapter.
+Like the Python adapter, Rust reads and writes the L1 buffers in place on its
+I/O threads: the 4 KiB-multiple prefix of an object goes directly to or from
+L1, and only the last partial block goes through a per-thread aligned bounce
+block, zero-padded on write. An object whose L1 address is not 4 KiB-aligned
+goes whole through an aligned scratch buffer; `report_status` counts these
+copies (`unaligned_objects`, `bounce_bytes`). A load validates the length,
+layout and both payload checks over the L1 bytes; a miss may leave garbage in
+an object that LMCache then does not use. The connector holds each buffer
+export until the task's completion is drained, and `close` returns only after
+every load and store has ended. Lookup remains a key-existence hint, as in the
+Python adapter.
 
 The owner batches queued stores and can prepare a compacted log while old
 log appends continue. When it switches logs, it first appends and syncs the

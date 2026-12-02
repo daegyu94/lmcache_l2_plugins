@@ -4,7 +4,8 @@ use crate::format::{
     Super, MAX_KEY_BYTES,
 };
 use crate::io::{
-    direct, mkdirs, read_at, unlink, write_at, write_blocks, Aligned, LoadGate, BLOCK,
+    check_dio_align, direct, mkdirs, read_at, unlink, write_blocks, write_object, Aligned, Copies,
+    LoadGate, BLOCK,
 };
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -29,8 +30,8 @@ pub struct Config {
 
 pub struct WriteItem<'a> {
     pub name: &'a str,
-    pub disk_bytes: &'a Aligned,
-    pub len: usize,
+    /// The object bytes, exactly its length (an L1 buffer in the connector).
+    pub data: &'a [u8],
     pub layout: u64,
 }
 
@@ -186,6 +187,7 @@ pub struct Owner {
     dir: PathBuf,
     config: Config,
     published: Arc<RwLock<Published>>,
+    copies: Arc<Copies>,
     super_fd: File,
     log: Option<Log>,
     previous_log: String,
@@ -245,6 +247,7 @@ impl Owner {
         {
             return Err(io::Error::other("O_DIRECT probe failed"));
         }
+        check_dio_align(&super_fd)?;
 
         let copies = read_supers(&super_fd)?;
         let mut names = Vec::new();
@@ -343,6 +346,7 @@ impl Owner {
             dir,
             config,
             published,
+            copies: Arc::default(),
             super_fd,
             log: None,
             previous_log,
@@ -370,6 +374,10 @@ impl Owner {
 
     pub fn published(&self) -> Arc<RwLock<Published>> {
         self.published.clone()
+    }
+
+    pub fn copies(&self) -> Arc<Copies> {
+        self.copies.clone()
     }
 
     fn next_super(&mut self) -> io::Result<Super> {
@@ -736,10 +744,11 @@ impl Owner {
         let mut busy = HashSet::new();
         for (b, batch) in batches.iter().enumerate() {
             let error = &mut results[b].0;
-            if batch
-                .iter()
-                .any(|i| i.name.len() > MAX_KEY_BYTES || i.len == 0 || i.len as u64 > max_object)
-            {
+            if batch.iter().any(|i| {
+                i.name.len() > MAX_KEY_BYTES
+                    || i.data.is_empty()
+                    || i.data.len() as u64 > max_object
+            }) {
                 *error = "invalid key or object size".into();
                 continue;
             }
@@ -752,7 +761,7 @@ impl Owner {
                     *error = "duplicate key in an unpublished batch".into();
                     continue;
                 }
-                match self.place(item.len as u64, item.layout, &busy, events) {
+                match self.place(item.data.len() as u64, item.layout, &busy, events) {
                     Ok(Some(entry)) => {
                         placing.insert(key);
                         busy.insert(entry.seg);
@@ -774,11 +783,10 @@ impl Owner {
                 .into_par_iter()
                 .map(|(b, i, key, mut entry)| {
                     let item = &batches[b][i];
-                    (entry.crc, entry.digest) =
-                        entry.checksum(key, &item.disk_bytes.as_slice()[..item.len]);
+                    (entry.crc, entry.digest) = entry.checksum(key, item.data);
                     let fd = self.segments[&entry.seg].fd.as_ref().unwrap();
                     let _writer = gate.write();
-                    let result = write_at(fd, item.disk_bytes.as_slice(), entry.offset);
+                    let result = write_object(fd, item.data, entry.offset, &self.copies);
                     (b, i, key, entry, result)
                 })
                 .collect()
@@ -975,8 +983,7 @@ mod tests {
         let result = owner.store(
             &[vec![WriteItem {
                 name: &name,
-                disk_bytes: &data,
-                len: 4080,
+                data: &data.as_slice()[..4080],
                 layout: 7,
             }]],
             pool,
@@ -1027,8 +1034,7 @@ mod tests {
         let data = Aligned::new(BLOCK).unwrap();
         let write = |name, len| WriteItem {
             name,
-            len,
-            disk_bytes: &data,
+            data: &data.as_slice()[..len],
             layout: 7,
         };
         let mut events = Vec::new();
@@ -1073,8 +1079,7 @@ mod tests {
         let data = Aligned::new(BLOCK).unwrap();
         let item = |name| WriteItem {
             name,
-            disk_bytes: &data,
-            len: 60,
+            data: &data.as_slice()[..60],
             layout: 7,
         };
         let results = owner.store(
@@ -1138,8 +1143,7 @@ mod tests {
         let results = owner.store(
             &[vec![WriteItem {
                 name: "model@00000000@0@63",
-                disk_bytes: &data,
-                len: 60,
+                data: &data.as_slice()[..60],
                 layout: 7,
             }]],
             &pool,
