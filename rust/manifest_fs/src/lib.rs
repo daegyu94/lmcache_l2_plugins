@@ -52,6 +52,8 @@ fn l1_bytes(view: &PyBuffer<u8>) -> &[u8] {
         return &[];
     }
     // SAFETY: see the zero-copy comment; a C-contiguous export of len_bytes.
+    // A store's objects were filled by LMCache before submit, so the bytes
+    // are initialized and only read here.
     unsafe { slice::from_raw_parts(view.buf_ptr().cast::<u8>(), view.len_bytes()) }
 }
 
@@ -222,13 +224,16 @@ impl Transfers {
         }
         let _reader = self.gate.read();
         let file = file().map_err(|_| "errno")?;
+        // The target need not be initialized (an L1 slot, numpy.empty), so no
+        // reference is formed over it until the read has written every byte.
+        // A miss may leave garbage in it; LMCache does not use a missed object.
+        let dst = view.buf_ptr().cast::<u8>();
+        let len = view.len_bytes();
         // SAFETY: see the zero-copy comment; this job is the only user of the
-        // writable, C-contiguous export, and entry.len > 0 (the format
-        // rejects empty objects), so the pointer is a real buffer.
-        let dst =
-            unsafe { slice::from_raw_parts_mut(view.buf_ptr().cast::<u8>(), view.len_bytes()) };
-        // A miss may leave garbage in dst; LMCache does not use a missed object.
-        let read = read_object(&file, dst, entry.offset, &self.copies).map_err(|err| {
+        // writable, C-contiguous export of len bytes, and len == entry.len > 0
+        // (the format rejects empty objects), so dst is a real buffer.
+        let read = unsafe { read_object(&file, dst, len, entry.offset, &self.copies) };
+        let read = read.map_err(|err| {
             if err.raw_os_error() == Some(libc::EINVAL) {
                 "einval"
             } else {
@@ -238,7 +243,9 @@ impl Transfers {
         if read as u64 != entry.allocated() {
             return Err("short");
         }
-        if entry.checksum(key, dst) != (entry.crc, entry.digest) {
+        // SAFETY: the full-length read wrote all len bytes of the target.
+        let data = unsafe { slice::from_raw_parts(dst, len) };
+        if entry.checksum(key, data) != (entry.crc, entry.digest) {
             return Err("crc");
         }
         Ok(())

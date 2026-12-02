@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::cell::RefCell;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, IoSlice, IoSliceMut};
+use std::io::{self, ErrorKind, IoSlice};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
@@ -199,47 +199,68 @@ pub fn write_object(file: &File, data: &[u8], offset: u64, copies: &Copies) -> i
     })
 }
 
-/// Read the object occupying `dst.len()` bytes at block `offset` into `dst`
-/// with one `preadv`, as pool._read_object: the BLOCK-multiple prefix
-/// straight into `dst`, the tail through this thread's bounce block. A `dst`
-/// not BLOCK-aligned in memory is read whole through a scratch buffer. Never
-/// writes outside `dst`. Returns the bytes read (the caller checks it is the
-/// whole allocation); on a short read `dst` may hold garbage.
-pub fn read_object(file: &File, dst: &mut [u8], offset: u64, copies: &Copies) -> io::Result<usize> {
+/// Read the object of `len` bytes at block `offset` into `dst` with one
+/// `preadv`, as pool._read_object: the BLOCK-multiple prefix straight into
+/// `dst`, the tail through this thread's bounce block. A `dst` not
+/// BLOCK-aligned in memory is read whole through a scratch buffer. Never
+/// writes outside `dst..dst + len`. Returns the bytes read; only when that
+/// is the whole allocation (`len` rounded up to BLOCK) has every byte of
+/// `dst` been written. Otherwise `dst` may hold garbage or be left as it was.
+///
+/// `dst` is a raw pointer, not `&mut [u8]`: the target (an L1 slot) need not
+/// be initialized, and no reference is formed over it here.
+///
+/// # Safety
+/// `dst..dst + len` must be valid for writes and used by nothing else for
+/// the duration of the call.
+pub unsafe fn read_object(
+    file: &File,
+    dst: *mut u8,
+    len: usize,
+    offset: u64,
+    copies: &Copies,
+) -> io::Result<usize> {
     misaligned(offset)?;
-    let len = dst.len();
     let prefix = len / BLOCK * BLOCK;
     let tail = len - prefix;
     let alloc = len.div_ceil(BLOCK) * BLOCK;
-    if dst.as_ptr() as usize % BLOCK != 0 {
+    if dst as usize % BLOCK != 0 {
         copies.count(true, len);
         let mut scratch = Aligned::new(alloc)?;
         let n = read_at(file, scratch.as_mut(), offset)?;
-        dst.copy_from_slice(&scratch.as_slice()[..len]);
+        if n == alloc {
+            // SAFETY: the caller's contract; scratch holds at least len bytes.
+            unsafe { std::ptr::copy_nonoverlapping(scratch.as_slice().as_ptr(), dst, len) };
+        }
         return Ok(n);
     }
     with_tail(|bounce| {
-        let (head, rest) = dst.split_at_mut(prefix);
         let mut iov = Vec::with_capacity(2);
         if prefix > 0 {
-            iov.push(IoSliceMut::new(head));
+            iov.push(libc::iovec {
+                iov_base: dst.cast(),
+                iov_len: prefix,
+            });
         }
         if tail > 0 {
-            iov.push(IoSliceMut::new(bounce));
+            iov.push(libc::iovec {
+                iov_base: bounce.as_mut_ptr().cast(),
+                iov_len: BLOCK,
+            });
         }
-        // SAFETY: IoSliceMut is ABI-compatible with iovec; every base is
-        // BLOCK-aligned and every length a BLOCK multiple.
+        // SAFETY: every iovec lies within dst..dst + len or the bounce block;
+        // every base is BLOCK-aligned and every length a BLOCK multiple.
         let n = retry(|| unsafe {
             libc::preadv(
                 file.as_raw_fd(),
-                iov.as_mut_ptr().cast(),
+                iov.as_ptr(),
                 iov.len() as libc::c_int,
                 offset as libc::off_t,
             )
         })?;
-        drop(iov);
         if tail > 0 && n == alloc {
-            rest.copy_from_slice(&bounce[..tail]);
+            // SAFETY: dst + prefix + tail == dst + len, within the target.
+            unsafe { std::ptr::copy_nonoverlapping(bounce.as_ptr(), dst.add(prefix), tail) };
             copies.count(false, tail);
         }
         Ok(n)
@@ -417,7 +438,8 @@ mod tests {
             assert!(disk.as_slice()[len..].iter().all(|&b| b == 0));
 
             let mut dst = arena();
-            let n_read = read_object(&file, &mut dst.as_mut()[at..at + len], offset, &copies);
+            let at_ptr = dst.as_mut()[at..].as_mut_ptr();
+            let n_read = unsafe { read_object(&file, at_ptr, len, offset, &copies) };
             assert_eq!(n_read.unwrap(), alloc);
             assert_eq!(&dst.as_slice()[at..at + len], &src.as_slice()[at..at + len]);
             assert!(dst.as_slice()[..at].iter().all(|&b| b == 0xEE));
@@ -438,7 +460,8 @@ mod tests {
         let err = write_object(&file, buf.as_slice(), 512, &copies).unwrap_err();
         assert_eq!(err.raw_os_error(), Some(libc::EINVAL));
         assert_eq!(file.metadata().unwrap().len(), 0);
-        let err = read_object(&file, buf.as_mut(), 512, &copies).unwrap_err();
+        let err = unsafe { read_object(&file, buf.as_mut().as_mut_ptr(), BLOCK, 512, &copies) };
+        let err = err.unwrap_err();
         assert_eq!(err.raw_os_error(), Some(libc::EINVAL));
     }
 
@@ -448,7 +471,8 @@ mod tests {
         let copies = Copies::default();
         let mut dst = arena();
         // Nothing on disk: preadv returns 0, the tail stays as it was.
-        let n = read_object(&file, &mut dst.as_mut()[..BLOCK + 9], 0, &copies).unwrap();
+        let n = unsafe { read_object(&file, dst.as_mut().as_mut_ptr(), BLOCK + 9, 0, &copies) };
+        let n = n.unwrap();
         assert_eq!(n, 0);
         assert!(dst.as_slice()[BLOCK..].iter().all(|&b| b == 0xEE));
     }

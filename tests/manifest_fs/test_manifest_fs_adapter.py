@@ -1048,3 +1048,43 @@ def test_native_close_waits_for_in_flight_loads(root, how):
     after = arena.tensor.clone()
     time.sleep(0.2)
     assert torch.equal(arena.tensor, after)
+
+
+def test_native_loads_into_uninitialized_targets(root):
+    """The native API loads into buffers never written before (numpy.empty,
+    a fresh mmap), aligned or not, byte-exact."""
+    # Third Party
+    import numpy as np
+
+    # First Party
+    from lmcache_l2_plugins.manifest_fs._native import Connector
+
+    arena = Arena()
+    shapes = [(2, 100), (2, 2048), (2, 1030), (2, 16, 128, 8)]
+    keys = [key(i) for i in range(len(shapes))]
+    objs = [arena.obj(s, fill=i + 2.5) for i, s in enumerate(shapes)]
+    adapter = make_native_adapter(root, arena.desc())
+    try:
+        assert store(adapter, keys, objs)
+    finally:
+        adapter.close()
+    client = Connector(root, "a", 6 << 20, 200, 4, 4, 4, 20, True, True)
+    try:
+        sizes = [o.metadata.phy_size for o in objs]
+        fresh = mmap.mmap(-1, sum(-(-n // 4096) * 4096 for n in sizes))
+        targets, at = [], 0
+        for n in sizes:
+            targets.append(memoryview(fresh)[at : at + n])
+            at += -(-n // 4096) * 4096
+        targets += [memoryview(np.empty(n, dtype=np.uint8)) for n in sizes]
+        names = [encode_storage_key(k) for k in keys] * 2
+        prints = [fmt_fingerprint(o.metadata) for o in objs] * 2
+        fid = client.submit_batch_get_with_fingerprints(names, targets, prints)
+        wait_fd(client.event_fd())
+        ((got, ok, _, hits),) = client.drain_completions()
+        assert got == fid and ok and hits == [True] * len(targets)
+        for i, t in enumerate(targets):
+            src = objs[i % len(objs)].byte_array
+            assert bytes(t) == bytes(src)
+    finally:
+        client.close()
