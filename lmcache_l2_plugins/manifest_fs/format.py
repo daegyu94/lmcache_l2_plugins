@@ -37,10 +37,13 @@ try:
 except ImportError:  # isal is the optional fast path; the values are identical.
     _crc32 = zlib.crc32
 
+# First Party
+from lmcache_l2_plugins.manifest_fs.layout import FORMAT_VERSION as FORMAT_VERSION
+from lmcache_l2_plugins.manifest_fs.layout import fmt_fingerprint as fmt_fingerprint
+
 logger = logging.getLogger(__name__)
 
 BLOCK = 4096
-FORMAT_VERSION = 2
 O_DIRECT = getattr(os, "O_DIRECT", 0)
 
 # The magic stays across formats; the version refuses a pool of another
@@ -94,30 +97,6 @@ def crc32(data: Any, seed: int = 0) -> int:
 def key_hash(storage_key: str) -> bytes:
     """Return the 128-bit hash of ``encode_storage_key(key)``."""
     return hashlib.blake2b(storage_key.encode(), digest_size=16).digest()
-
-
-def fmt_fingerprint(metadata: Any) -> int:
-    """Return the 64-bit fingerprint of a MemoryObj's layout metadata.
-
-    Hashes the per-group shapes and dtypes L1 allocates with (falling back to
-    the single ``shape``/``dtype`` when the lists are unset) and the memory
-    format, so two objects of equal length but different layout differ.
-    Under a serde wrapper the adapter sees only the serialized ``uint8``
-    buffer, so serde settings of equal output size (fp8 ``e4m3fn`` vs
-    ``e5m2``) are not told apart: a namespace needs one serde config.
-    """
-    shapes = metadata.shapes if metadata.shapes is not None else [metadata.shape]
-    dtypes = metadata.dtypes if metadata.dtypes is not None else [metadata.dtype]
-    text = repr(
-        (
-            FORMAT_VERSION,
-            [tuple(int(d) for d in s) for s in shapes],
-            [str(d) for d in dtypes],
-            int(metadata.fmt.value),
-        )
-    )
-    digest = hashlib.blake2b(text.encode(), digest_size=8).digest()
-    return int.from_bytes(digest, "little")
 
 
 def aligned_buffer(size: int) -> mmap.mmap:
