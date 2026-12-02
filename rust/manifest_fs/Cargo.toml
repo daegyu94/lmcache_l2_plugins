@@ -1,0 +1,21 @@
+[package]
+name = "manifest-fs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+rust-version = "1.85"
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+blake2 = "0.10"
+crc32fast = "1.4"
+getrandom = "0.2"
+libc = "0.2"
+pyo3 = { version = "0.24", features = ["extension-module", "abi3-py311"] }
+rayon = "=1.10.0"
+rayon-core = "=1.12.1"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
