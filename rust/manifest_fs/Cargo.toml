@@ -16,6 +16,4 @@ crc32fast = "1.4"
 getrandom = "0.2"
 libc = "0.2"
 pyo3 = { version = "0.24", features = ["extension-module", "abi3-py311"] }
-rayon = "=1.10.0"
-rayon-core = "=1.12.1"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }

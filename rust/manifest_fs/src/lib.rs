@@ -3,16 +3,17 @@ mod format;
 mod io;
 mod owner;
 mod peers;
+mod pool;
 
 use crate::format::{key_hash, Entry, Key, Segment};
 use crate::io::{direct, read_object, Copies, LoadGate};
 use crate::owner::{Config, KeyEvent, Owner, Published, WriteItem};
 use crate::peers::{valid_pool_id, Peers};
+use crate::pool::Pool;
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -153,6 +154,8 @@ struct Transfers {
     misses: Mutex<BTreeMap<&'static str, usize>>,
     peer_read_limit: usize,
     copies: Arc<Copies>,
+    own_io: Pool,
+    peer_io: Pool,
 }
 
 impl Transfers {
@@ -260,14 +263,17 @@ impl Transfers {
         own_only: bool,
     ) {
         let own = self.locate(&keys);
-        let results: Vec<_> = keys
-            .par_iter()
-            .zip(&own)
-            .zip(&requests)
-            .map(|((&key, entry), (view, layout))| {
-                self.read(key, entry.as_ref(), own_only, view, *layout)
-            })
-            .collect();
+        // Each key on its own I/O thread, as Python's run_all; tasks with
+        // peer keys use their own threads, as their task threads do.
+        let io = if own_only {
+            &self.own_io
+        } else {
+            &self.peer_io
+        };
+        let results = io.run_all((0..keys.len()).collect(), |i| {
+            let (view, layout) = &requests[i];
+            self.read(keys[i], own[i].as_ref(), own_only, view, *layout)
+        });
         let mut repair = Vec::new();
         let mut accessed = Vec::new();
         let mut hits = Vec::with_capacity(results.len());
@@ -312,8 +318,11 @@ impl Transfers {
 #[pyclass(module = "lmcache_l2_plugins.manifest_fs._native")]
 struct Connector {
     transfers: Arc<Transfers>,
-    own_load: rayon::ThreadPool,
-    peer_load: rayon::ThreadPool,
+    /// Load task threads, as the Python adapter's: own-only tasks on
+    /// num_workers threads, tasks with peer keys on io_threads more, so a
+    /// hung peer cannot take the threads own loads need. Tasks queue FIFO.
+    own_tasks: Pool,
+    peer_tasks: Pool,
     writer: Option<thread::JoinHandle<()>>,
     next_id: u64,
     initial: Vec<(String, u64)>,
@@ -329,14 +338,6 @@ fn parse_view(view: &Bound<'_, PyAny>, writable: bool) -> PyResult<PyBuffer<u8>>
         ));
     }
     Ok(view)
-}
-
-fn io_pool(name: &'static str, threads: usize) -> PyResult<rayon::ThreadPool> {
-    rayon::ThreadPoolBuilder::new()
-        .thread_name(move |i| format!("manifest-fs-{name}-{i}"))
-        .num_threads(threads)
-        .build()
-        .map_err(|err| PyRuntimeError::new_err(err.to_string()))
 }
 
 #[pymethods]
@@ -388,9 +389,11 @@ impl Connector {
                 .collect();
             let output = Arc::new(Output::new()?);
             let (writes, recv) = mpsc::channel();
-            let write_io = io_pool("write", io_threads)?;
-            let own_load = io_pool("read", io_threads.max(num_workers))?;
-            let peer_load = io_pool("peer-read", io_threads)?;
+            let write_io = Pool::new("write", io_threads)?;
+            let own_tasks = Pool::new("load", num_workers)?;
+            let peer_tasks = Pool::new("peer-load", io_threads)?;
+            let own_io = Pool::new("read", io_threads)?;
+            let peer_io = Pool::new("peer-read", io_threads)?;
             let peers = Peers::start(
                 root.join("pools"),
                 pool_id.clone(),
@@ -409,6 +412,8 @@ impl Connector {
                 misses: Mutex::new(BTreeMap::new()),
                 peer_read_limit: io_threads.saturating_sub(1).max(1),
                 copies,
+                own_io,
+                peer_io,
             });
             let writer = match thread::Builder::new()
                 .name("manifest-fs-owner".into())
@@ -422,8 +427,8 @@ impl Connector {
             };
             Ok(Self {
                 transfers,
-                own_load,
-                peer_load,
+                own_tasks,
+                peer_tasks,
                 writer: Some(writer),
                 next_id: 0,
                 initial,
@@ -536,9 +541,9 @@ impl Connector {
         let id = self.id()?;
         let own_only = own.iter().all(Option::is_some);
         let executor = if own_only {
-            &self.own_load
+            &self.own_tasks
         } else {
-            &self.peer_load
+            &self.peer_tasks
         };
         let state = self.transfers.clone();
         *state.pending.0.lock().unwrap() += 1;
@@ -659,7 +664,7 @@ fn write_loop(
     mut owner: Owner,
     recv: mpsc::Receiver<Mutation>,
     output: Arc<Output>,
-    write_io: rayon::ThreadPool,
+    write_io: Pool,
     gate: Arc<LoadGate>,
     num_workers: usize,
 ) {

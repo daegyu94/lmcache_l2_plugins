@@ -7,7 +7,7 @@ use crate::io::{
     check_dio_align, direct, mkdirs, read_at, unlink, write_blocks, write_object, Aligned, Copies,
     LoadGate, BLOCK,
 };
-use rayon::prelude::*;
+use crate::pool::Pool;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};
@@ -715,7 +715,7 @@ impl Owner {
     pub fn store(
         &mut self,
         batches: &[Vec<WriteItem<'_>>],
-        parallel: &rayon::ThreadPool,
+        parallel: &Pool,
         gate: &LoadGate,
         events: &mut Vec<KeyEvent>,
     ) -> Vec<StoreResult> {
@@ -778,18 +778,14 @@ impl Owner {
                 }
             }
         }
-        let writes: Vec<_> = parallel.install(|| {
-            placed
-                .into_par_iter()
-                .map(|(b, i, key, mut entry)| {
-                    let item = &batches[b][i];
-                    (entry.crc, entry.digest) = entry.checksum(key, item.data);
-                    let fd = self.segments[&entry.seg].fd.as_ref().unwrap();
-                    let _writer = gate.write();
-                    let result = write_object(fd, item.data, entry.offset, &self.copies);
-                    (b, i, key, entry, result)
-                })
-                .collect()
+        let this = &*self;
+        let writes = parallel.run_all(placed, |(b, i, key, mut entry)| {
+            let item = &batches[b][i];
+            (entry.crc, entry.digest) = entry.checksum(key, item.data);
+            let fd = this.segments[&entry.seg].fd.as_ref().unwrap();
+            let _writer = gate.write();
+            let result = write_object(fd, item.data, entry.offset, &this.copies);
+            (b, i, key, entry, result)
         });
         let mut records = Vec::new();
         let mut indices = Vec::new();
@@ -976,7 +972,7 @@ mod tests {
         .unwrap()
     }
 
-    fn put(owner: &mut Owner, number: i32, pool: &rayon::ThreadPool, gate: &LoadGate) {
+    fn put(owner: &mut Owner, number: i32, pool: &Pool, gate: &LoadGate) {
         let name = format!("model@00000000@0@{number:08x}");
         let mut data = Aligned::new(BLOCK).unwrap();
         data.as_mut()[..4080].fill(5);
@@ -1000,10 +996,7 @@ mod tests {
         };
         let point = std::env::var("MANIFEST_FS_TEST_POINT").unwrap();
         let mut owner = open_pool(Path::new(&dir));
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
+        let pool = Pool::new("test", 1).unwrap();
         let gate = LoadGate::new(1, true);
         let count = if point == "drop.after_record" { 12 } else { 2 };
         for i in 0..count {
@@ -1026,10 +1019,7 @@ mod tests {
     fn group_commit_isolates_invalid_store_batches() {
         let dir = std::env::temp_dir().join(format!("manifest-fs-{}-group", std::process::id()));
         let mut owner = open_pool(&dir);
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(2)
-            .build()
-            .unwrap();
+        let pool = Pool::new("test", 2).unwrap();
         let gate = LoadGate::new(2, true);
         let data = Aligned::new(BLOCK).unwrap();
         let write = |name, len| WriteItem {
@@ -1065,10 +1055,7 @@ mod tests {
     fn failed_write_seals_segment_and_releases_never_published_one() {
         let dir = std::env::temp_dir().join(format!("manifest-fs-{}-release", std::process::id()));
         let mut owner = open_pool(&dir);
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
+        let pool = Pool::new("test", 1).unwrap();
         let gate = LoadGate::new(1, true);
         put(&mut owner, 0, &pool, &gate);
         let name = "model@00000000@0@00000000";
@@ -1124,10 +1111,7 @@ mod tests {
     fn zombie_finds_its_successor_before_a_drop() {
         let dir = std::env::temp_dir().join(format!("manifest-fs-{}-zombie", std::process::id()));
         let mut owner = open_pool(&dir);
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
+        let pool = Pool::new("test", 1).unwrap();
         let gate = LoadGate::new(1, true);
         for i in 0..12 {
             put(&mut owner, i, &pool, &gate);
@@ -1161,10 +1145,7 @@ mod tests {
     fn background_rotation_includes_appends_since_snapshot() {
         let dir = std::env::temp_dir().join(format!("manifest-fs-{}-catch-up", std::process::id()));
         let mut owner = open_pool(&dir);
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
+        let pool = Pool::new("test", 1).unwrap();
         let gate = LoadGate::new(1, true);
         put(&mut owner, 0, &pool, &gate);
         owner.start_rotation().unwrap();

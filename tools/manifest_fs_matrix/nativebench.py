@@ -1,20 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Local store/load micro-benchmark of the Python and Rust manifest_fs adapters.
+"""Local micro-benchmarks of the Python and Rust manifest_fs adapters.
 
 Drives both through LMCache's L2 adapter interface (submit_store_task /
-submit_load_task with L1 memory objects) on a local directory and prints
-GiB/s and process CPU s/GiB per phase. Single node, no peers.
+submit_load_task with L1 memory objects) on a local directory. Modes:
 
-    python tools/manifest_fs_matrix/nativebench.py --root /local/dir
+- throughput: store every batch, then load every batch; GiB/s and process
+  CPU s/GiB per phase.
+- gaps: rounds of ``--inflight`` batches (half stores, half loads) separated
+  by ``--gap-ms`` of idle time; GiB/s, CPU s/GiB and CPU by thread group.
+- latency: ``--inflight`` batches always in flight, half stores and half
+  loads; load and store task latency percentiles, GiB/s, CPU s/GiB.
+- index: four pools of ``--entries`` small objects each, filled at once
+  (three by child processes); the reader's resident memory growth per
+  indexed entry (own pool plus three peers), as capsweep measures it.
+
+    python tools/manifest_fs_matrix/nativebench.py --root /local/dir --mode gaps
 """
 
 # Standard
 import argparse
+import collections
 import mmap
 import os
+import re
 import resource
 import select
 import shutil
+import statistics
+import subprocess
+import sys
 import time
 
 # Third Party
@@ -36,11 +50,45 @@ from lmcache_l2_plugins.manifest_fs import (
 )
 
 GiB = 1 << 30
+IMPLS = {"python": ManifestFsL2Adapter, "rust": ManifestFsNativeL2Adapter}
 
 
 def cpu_s() -> float:
     r = resource.getrusage(resource.RUSAGE_SELF)
     return r.ru_utime + r.ru_stime
+
+
+def thread_cpu() -> dict:
+    """CPU seconds per thread id: (name, seconds), from schedstat (exact;
+    the tick-sampled stat fields miss short bursts on many threads)."""
+    out = {}
+    for tid in os.listdir("/proc/self/task"):
+        try:
+            with open(f"/proc/self/task/{tid}/comm") as f:
+                name = f.read().strip()
+            with open(f"/proc/self/task/{tid}/schedstat") as f:
+                ns = int(f.read().split()[0])
+        except OSError:
+            continue
+        out[tid] = (name, ns / 1e9)
+    return out
+
+
+def by_group(before: dict, after: dict) -> dict:
+    """CPU seconds spent between two snapshots, by thread name sans number."""
+    groups: dict = collections.Counter()
+    for tid, (name, s) in after.items():
+        spent = s - before.get(tid, (name, 0.0))[1]
+        groups[re.sub(r"[-_]?\d+$", "", name)] += spent
+    return {k: round(v, 2) for k, v in groups.most_common(8)}
+
+
+def rss_mib() -> float:
+    with open("/proc/self/status") as f:
+        for line in f:
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) / 1024
+    raise RuntimeError("no VmRSS")
 
 
 def make_objs(tensor: torch.Tensor, count: int, size: int, offset: int) -> list:
@@ -69,127 +117,236 @@ def key(i: int) -> ObjectKey:
     )
 
 
-def drive(adapter, op: str, batches: list, slots: list, inflight: int) -> int:
-    """Run every batch with at most ``inflight`` tasks out; return hits."""
-    submit = getattr(adapter, f"submit_{op}_task")
-    fd = adapter.get_store_event_fd() if op == "store" else adapter.get_load_event_fd()
-    poll = select.poll()
-    poll.register(fd, select.POLLIN)
-    free, running, todo, hits = list(range(inflight)), {}, list(batches), 0
-    while todo or running:
-        while todo and free:
-            slot = free.pop()
-            running[submit(todo.pop(0), slots[slot])] = slot
-        poll.poll(1000)
-        try:
-            consume_fd(fd)
-        except BlockingIOError:
-            pass
-        if op == "store":
-            for tid, res in adapter.pop_completed_store_tasks().items():
-                assert res.is_successful()
-                hits += len(slots[running[tid]])
-                free.append(running.pop(tid))
-        else:
-            for tid in list(running):
-                bitmap = adapter.query_load_result(tid)
+class Bench:
+    """One adapter with ``slots`` source and destination batch buffers."""
+
+    def __init__(self, cls, args, root: str, pool: str, size: int, slots: int):
+        fields = dict(root=root, pool_id=pool, capacity_gb=args.capacity_gb)
+        for name in ("num_workers", "io_threads", "open_segments"):
+            if getattr(args, name) is not None:
+                fields[name] = getattr(args, name)
+        self.batch, self.size = args.batch, size
+        per = slots * args.batch
+        self.mm = mmap.mmap(-1, 2 * per * size)
+        tensor = torch.frombuffer(self.mm, dtype=torch.uint8)
+        slot = args.batch * size
+        tensor[:slot].random_(0, 256)
+        for s in range(1, slots):
+            tensor[s * slot : (s + 1) * slot] = tensor[:slot]
+        self.src = [make_objs(tensor, args.batch, size, s * slot) for s in range(slots)]
+        self.dst = [
+            make_objs(tensor, args.batch, size, (slots + s) * slot)
+            for s in range(slots)
+        ]
+        desc = L1MemoryDesc(ptr=tensor.data_ptr(), size=tensor.nbytes, align_bytes=4096)
+        self.adapter = cls(ManifestFsL2AdapterConfig(**fields), desc)
+        self.poll = select.poll()
+        self.fds = [self.adapter.get_store_event_fd(), self.adapter.get_load_event_fd()]
+        for fd in self.fds:
+            self.poll.register(fd, select.POLLIN)
+        self.free = {"store": list(range(slots)), "load": list(range(slots))}
+        self.running: dict = {}  # tid -> (op, slot, submit time)
+        self.lat: dict = {"store": [], "load": []}
+        self.hits = 0
+        self.used: set = set()
+
+    def submit(self, op: str, keys: list) -> None:
+        slot = self.free[op].pop()
+        objs = (self.src if op == "store" else self.dst)[slot]
+        if op == "load":
+            self.used.add(slot)
+        tid = getattr(self.adapter, f"submit_{op}_task")(keys, objs)
+        self.running[tid] = (op, slot, time.perf_counter())
+
+    def reap(self) -> None:
+        self.poll.poll(100)
+        for fd in self.fds:
+            try:
+                consume_fd(fd)
+            except BlockingIOError:
+                pass
+        now = time.perf_counter()
+        done = []
+        for tid, res in self.adapter.pop_completed_store_tasks().items():
+            assert res.is_successful()
+            done.append((tid, self.batch))
+        for tid, (op, _, _) in list(self.running.items()):
+            if op == "load":
+                bitmap = self.adapter.query_load_result(tid)
                 if bitmap is not None:
-                    hits += sum(bitmap.test(i) for i in range(len(slots[0])))
-                    free.append(running.pop(tid))
-    return hits
+                    done.append((tid, bitmap.popcount()))
+        for tid, hits in done:
+            op, slot, t0 = self.running.pop(tid)
+            self.lat[op].append(now - t0)
+            self.free[op].append(slot)
+            self.hits += hits
+
+    def run(self, ops: list, inflight: int, gap_s: float = 0.0) -> None:
+        """Run ``ops`` ((op, keys) pairs) with at most ``inflight`` out; with
+        ``gap_s``, in rounds of ``inflight`` separated by idle time."""
+        ops = list(ops)
+        while ops or self.running:
+            if not gap_s or not self.running:
+                while ops and len(self.running) < inflight and self.free[ops[0][0]]:
+                    self.submit(*ops.pop(0))
+            self.reap()
+            if gap_s and not self.running and ops:
+                time.sleep(gap_s)
+
+    def check(self) -> None:
+        # Every source slot holds the same bytes; byte compare (float16 NaNs).
+        for d in (self.dst[i] for i in self.used):
+            for s, o in zip(self.src[0], d, strict=True):
+                a, b = s.tensor.view(torch.uint8), o.tensor.view(torch.uint8)
+                assert torch.equal(a, b)
+
+    def close(self) -> None:
+        self.adapter.close()
 
 
-def run(cls, args, tensor, src, dst) -> dict:
-    shutil.rmtree(args.root, ignore_errors=True)
-    os.makedirs(args.root)
-    cfg = ManifestFsL2AdapterConfig(
-        root=args.root,
-        pool_id="bench",
-        capacity_gb=args.capacity_gb,
-        num_workers=args.workers,
-        io_threads=args.io_threads,
-        open_segments=args.workers,
-    )
-    desc = L1MemoryDesc(ptr=tensor.data_ptr(), size=tensor.nbytes, align_bytes=4096)
-    adapter = cls(cfg, desc)
-    n = args.batches * args.batch
-    batches = [
-        [key(b * args.batch + i) for i in range(args.batch)]
-        for b in range(args.batches)
-    ]
-    gib = n * args.size / GiB
-    out = {}
-    try:
-        for op, slots in (("store", src), ("load", dst)):
-            t0, c0 = time.perf_counter(), cpu_s()
-            hits = drive(adapter, op, batches, slots, args.inflight)
-            wall, cpu = time.perf_counter() - t0, cpu_s() - c0
-            assert hits == n, (op, hits, n)
-            out[op] = (gib / wall, cpu / gib)
-        status = adapter.report_status()
-        out["copies"] = {
-            k: status[k] for k in ("unaligned_objects", "bounce_bytes") if k in status
-        }
-        # Every source slot holds the same bytes, so each loaded slot equals
-        # slot 0 whichever batch it held.
-        for d in dst:
-            for s, o in zip(src[0], d, strict=True):
-                # Byte compare: random bytes include float16 NaNs.
-                assert torch.equal(
-                    s.tensor.view(torch.uint8), o.tensor.view(torch.uint8)
-                )
-    finally:
-        adapter.close()
-        shutil.rmtree(args.root, ignore_errors=True)
+def batches(first: int, count: int, size: int) -> list:
+    return [[key(first + b * size + i) for i in range(size)] for b in range(count)]
+
+
+def measure(bench: Bench, ops: list, inflight: int, gap_s: float = 0.0) -> dict:
+    t0, c0, th0 = time.perf_counter(), cpu_s(), thread_cpu()
+    bench.lat = {"store": [], "load": []}
+    bench.hits = 0
+    bench.run(ops, inflight, gap_s)
+    wall, cpu = time.perf_counter() - t0, cpu_s() - c0
+    gib = bench.hits * bench.size / GiB
+    out = {"gib_s": gib / wall, "cpu_s_gib": cpu / gib, "wall_s": wall}
+    out["threads"] = by_group(th0, thread_cpu())
+    for op, lat in bench.lat.items():
+        if lat:
+            lat = sorted(lat)
+            out[f"{op}_p50_ms"] = 1000 * statistics.median(lat)
+            out[f"{op}_p99_ms"] = 1000 * lat[int(0.99 * (len(lat) - 1))]
+    status = bench.adapter.report_status()
+    out["copies"] = {
+        k: status[k] for k in ("unaligned_objects", "bounce_bytes") if k in status
+    }
     return out
+
+
+def mixed_ops(stored: int, first_new: int, count: int, batch: int, pct: int) -> list:
+    """``pct`` % stores of new keys, evenly spread, the rest loads of the
+    ``stored`` preloaded batches, round robin."""
+    ops, loads = [], 0
+    for i in range(count):
+        if (i + 1) * pct // 100 > i * pct // 100:
+            ops.append(("store", batches(first_new + i * batch, 1, batch)[0]))
+        else:
+            ops.append(("load", batches(loads % stored * batch, 1, batch)[0]))
+            loads += 1
+    return ops
+
+
+def fresh(root: str) -> None:
+    shutil.rmtree(root, ignore_errors=True)
+    os.makedirs(root)
+
+
+def run_mode(name: str, args) -> dict:
+    fresh(args.root)
+    bench = Bench(IMPLS[name], args, args.root, "bench", args.size, args.inflight)
+    try:
+        if args.mode == "throughput":
+            todo = batches(0, args.batches, args.batch)
+            out = {
+                "store": measure(bench, [("store", k) for k in todo], args.inflight),
+                "load": measure(bench, [("load", k) for k in todo], args.inflight),
+            }
+        else:
+            bench.run([("store", k) for k in batches(0, args.preload, args.batch)], 4)
+            ops = mixed_ops(
+                args.preload, 1 << 24, args.batches, args.batch, args.store_pct
+            )
+            gap = args.gap_ms / 1000 if args.mode == "gaps" else 0.0
+            out = {"mixed": measure(bench, ops, args.inflight, gap)}
+        bench.check()
+        return out
+    finally:
+        bench.close()
+        shutil.rmtree(args.root, ignore_errors=True)
+
+
+def fill(args) -> None:
+    """Child of the index mode: fill one pool with the Rust adapter."""
+    bench = Bench(IMPLS["rust"], args, args.root, args.pool, args.size, 4)
+    try:
+        n = args.entries // args.batch
+        base = int(args.pool[1:]) << 24
+        bench.run([("store", k) for k in batches(base, n, args.batch)], 4)
+    finally:
+        bench.close()
+
+
+def index_mode(name: str, args) -> dict:
+    fresh(args.root)
+    bench = Bench(IMPLS[name], args, args.root, "p0", args.size, 4)
+    try:
+        time.sleep(1)
+        rss0 = rss_mib()
+        cmd = [sys.executable, __file__, "--mode", "fill", "--root", args.root]
+        cmd += ["--size", str(args.size), "--entries", str(args.entries)]
+        cmd += ["--capacity-gb", str(args.capacity_gb), "--batch", str(args.batch)]
+        children = [subprocess.Popen(cmd + ["--pool", f"p{i}"]) for i in (1, 2, 3)]
+        n = args.entries // args.batch
+        bench.run([("store", k) for k in batches(0, n, args.batch)], 4)
+        for child in children:
+            assert child.wait() == 0
+        peers = 3 * n * args.batch
+        deadline = time.monotonic() + 300
+        while bench.adapter.report_status()["peer_entries"] < peers:
+            assert time.monotonic() < deadline, bench.adapter.report_status()
+            time.sleep(0.2)
+        time.sleep(1)
+        grown = rss_mib() - rss0
+        return {
+            "entries": 4 * n * args.batch,
+            "rss_growth_mib": round(grown, 1),
+            "bytes_per_entry": round(grown * (1 << 20) / (4 * n * args.batch)),
+        }
+    finally:
+        bench.close()
+        shutil.rmtree(args.root, ignore_errors=True)
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", required=True)
+    p.add_argument(
+        "--mode",
+        choices=["throughput", "gaps", "latency", "index", "fill"],
+        default="throughput",
+    )
     p.add_argument("--size", type=int, default=4 << 20)
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--batches", type=int, default=32)
+    p.add_argument("--preload", type=int, default=16)
     p.add_argument("--inflight", type=int, default=4)
-    p.add_argument("--workers", type=int, default=4)
-    p.add_argument("--io-threads", type=int, default=4)
-    p.add_argument("--capacity-gb", type=float, default=16)
+    p.add_argument("--gap-ms", type=float, default=50)
+    p.add_argument("--store-pct", type=int, default=50, help="gaps, latency")
+    p.add_argument("--entries", type=int, default=8192, help="index: per pool")
+    p.add_argument("--pool", default="p1", help="fill: the pool id")
+    # Unset: the adapter's defaults, as the cluster runs use.
+    p.add_argument("--num-workers", type=int)
+    p.add_argument("--io-threads", type=int)
+    p.add_argument("--open-segments", type=int)
+    p.add_argument("--capacity-gb", type=float, default=32)
     p.add_argument("--repeat", type=int, default=2)
     p.add_argument("--impl", choices=["python", "rust", "both"], default="both")
     args = p.parse_args()
-
-    per = args.inflight * args.batch
-    mm = mmap.mmap(-1, 2 * per * args.size)
-    tensor = torch.frombuffer(mm, dtype=torch.uint8)
-    slot = args.batch * args.size
-    tensor[:slot].random_(0, 256)
-    for s in range(1, args.inflight):
-        tensor[s * slot : (s + 1) * slot] = tensor[:slot]
-    src = [
-        make_objs(tensor, args.batch, args.size, s * args.batch * args.size)
-        for s in range(args.inflight)
-    ]
-    dst = [
-        make_objs(tensor, args.batch, args.size, (per + s * args.batch) * args.size)
-        for s in range(args.inflight)
-    ]
-    impls = {"python": ManifestFsL2Adapter, "rust": ManifestFsNativeL2Adapter}
-    names = list(impls) if args.impl == "both" else [args.impl]
-    print(
-        f"objects {args.size >> 10} KiB, batch {args.batch}, "
-        f"{args.batches} batches, {args.inflight} in flight, "
-        f"workers {args.workers}, io_threads {args.io_threads}"
-    )
+    if args.mode == "fill":
+        fill(args)
+        return
+    names = list(IMPLS) if args.impl == "both" else [args.impl]
+    print(vars(args), flush=True)
     for r in range(args.repeat):
         for name in names:
-            out = run(impls[name], args, tensor, src, dst)
-            print(
-                f"run {r} {name:6s} "
-                f"store {out['store'][0]:6.2f} GiB/s {out['store'][1]:5.3f} CPU s/GiB  "
-                f"load {out['load'][0]:6.2f} GiB/s {out['load'][1]:5.3f} CPU s/GiB  "
-                f"{out['copies']}",
-                flush=True,
-            )
+            fn = index_mode if args.mode == "index" else run_mode
+            print(f"run {r} {name:6s} {fn(name, args)}", flush=True)
 
 
 if __name__ == "__main__":

@@ -381,12 +381,18 @@ pub struct Permit<'a> {
 impl Drop for Permit<'_> {
     fn drop(&mut self) {
         let mut state = self.gate.state.lock().unwrap();
+        // As pool.LoadFirst: a write's end frees one slot, for one waiter;
+        // the last read's end raises the limit, for all of them. Waking
+        // every waiting writer on every end had them contend for the lock.
         if self.read {
             state.0 -= 1;
+            if state.0 == 0 {
+                self.gate.changed.notify_all();
+            }
         } else {
             state.1 -= 1;
+            self.gate.changed.notify_one();
         }
-        self.gate.changed.notify_all();
     }
 }
 
