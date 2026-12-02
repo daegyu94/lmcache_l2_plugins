@@ -31,6 +31,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import threading
 import time
 
 # Third Party
@@ -132,7 +133,8 @@ class Bench:
         self.mm = mmap.mmap(-1, 2 * per * size)
         tensor = torch.frombuffer(self.mm, dtype=torch.uint8)
         slot = args.batch * size
-        tensor[:slot].random_(0, 256)
+        # The same bytes in every process: a peer pool's fill matches too.
+        tensor[:slot].random_(0, 256, generator=torch.Generator().manual_seed(0))
         for s in range(1, slots):
             tensor[s * slot : (s + 1) * slot] = tensor[:slot]
         self.src = [make_objs(tensor, args.batch, size, s * slot) for s in range(slots)]
@@ -232,15 +234,15 @@ def measure(bench: Bench, ops: list, inflight: int, gap_s: float = 0.0) -> dict:
     return out
 
 
-def mixed_ops(stored: int, first_new: int, count: int, batch: int, pct: int) -> list:
+def mixed_ops(loadable: list, first_new: int, count: int, batch: int, pct: int) -> list:
     """``pct`` % stores of new keys, evenly spread, the rest loads of the
-    ``stored`` preloaded batches, round robin."""
+    ``loadable`` batches, round robin."""
     ops, loads = [], 0
     for i in range(count):
         if (i + 1) * pct // 100 > i * pct // 100:
             ops.append(("store", batches(first_new + i * batch, 1, batch)[0]))
         else:
-            ops.append(("load", batches(loads % stored * batch, 1, batch)[0]))
+            ops.append(("load", loadable[loads % len(loadable)]))
             loads += 1
     return ops
 
@@ -261,10 +263,15 @@ def run_mode(name: str, args) -> dict:
                 "load": measure(bench, [("load", k) for k in todo], args.inflight),
             }
         else:
-            bench.run([("store", k) for k in batches(0, args.preload, args.batch)], 4)
-            ops = mixed_ops(
-                args.preload, 1 << 24, args.batches, args.batch, args.store_pct
-            )
+            own = batches(0, args.preload, args.batch)
+            bench.run([("store", k) for k in own], 4)
+            loadable = own
+            if args.peer_batches:
+                # Another pool (p1, from 1 << 24): loads alternate own, peer.
+                peer = batches(1 << 24, args.peer_batches, args.batch)
+                fill_peer(args, bench, args.peer_batches * args.batch)
+                loadable = [b for pair in zip(own, peer, strict=False) for b in pair]
+            ops = mixed_ops(loadable, 1 << 28, args.batches, args.batch, args.store_pct)
             gap = args.gap_ms / 1000 if args.mode == "gaps" else 0.0
             out = {"mixed": measure(bench, ops, args.inflight, gap)}
         bench.check()
@@ -272,6 +279,18 @@ def run_mode(name: str, args) -> dict:
     finally:
         bench.close()
         shutil.rmtree(args.root, ignore_errors=True)
+
+
+def fill_peer(args, bench: Bench, entries: int) -> None:
+    """Fill pool p1 from a child process; wait until ``bench`` indexes it."""
+    cmd = [sys.executable, __file__, "--mode", "fill", "--root", args.root]
+    cmd += ["--size", str(args.size), "--entries", str(entries), "--pool", "p1"]
+    cmd += ["--capacity-gb", str(args.capacity_gb), "--batch", str(args.batch)]
+    subprocess.run(cmd, check=True)
+    deadline = time.monotonic() + 120
+    while bench.adapter.report_status()["peer_entries"] < entries:
+        assert time.monotonic() < deadline, bench.adapter.report_status()
+        time.sleep(0.1)
 
 
 def fill(args) -> None:
@@ -322,16 +341,29 @@ def index_mode(name: str, args) -> dict:
         shutil.rmtree(args.root, ignore_errors=True)
 
 
-def delay_io(us: int) -> None:
-    """Delay every object read and write of both adapters by ``us``."""
+def delay_io(us: int, gibps: float) -> None:
+    """Model a network filesystem's server for both adapters' object reads
+    and writes, as the Rust connector's bench-delay feature does: objects
+    pass one at a time, in arrival order, through a link of ``gibps``
+    (0: unlimited), then wait about ``us`` (uniform from half to 1.5 times).
+    """
     # First Party
     from lmcache_l2_plugins.manifest_fs import pool as pool_mod
 
     os.environ["MANIFEST_FS_BENCH_DELAY_US"] = str(us)
+    os.environ["MANIFEST_FS_BENCH_GIBPS"] = str(gibps)
+    link = threading.Lock()
+    free = [0.0]
 
     def delayed(fn):
         def call(*args):
-            time.sleep(random.uniform(0.5, 1.5) * us / 1e6)
+            done = time.monotonic()
+            if gibps:
+                with link:
+                    free[0] = max(free[0], done) + args[2].length / (gibps * GiB)
+                    done = free[0]
+            done += random.uniform(0.5, 1.5) * us / 1e6
+            time.sleep(max(0.0, done - time.monotonic()))
             return fn(*args)
 
         return call
@@ -352,6 +384,13 @@ def main() -> None:
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--batches", type=int, default=32)
     p.add_argument("--preload", type=int, default=16)
+    p.add_argument(
+        "--peer-batches",
+        type=int,
+        default=0,
+        help="gaps, latency: batches another pool stores first; loads alternate"
+        " between own and its",
+    )
     p.add_argument("--inflight", type=int, default=4)
     p.add_argument("--gap-ms", type=float, default=50)
     p.add_argument("--store-pct", type=int, default=50, help="gaps, latency")
@@ -375,9 +414,15 @@ def main() -> None:
         " read or write, as a network round trip"
         " (Rust: needs a build with the bench-delay feature)",
     )
+    p.add_argument(
+        "--io-gibps",
+        type=float,
+        default=0,
+        help="objects pass one at a time through a link of this bandwidth",
+    )
     args = p.parse_args()
-    if args.io_delay_us:
-        delay_io(args.io_delay_us)
+    if args.io_delay_us or args.io_gibps:
+        delay_io(args.io_delay_us, args.io_gibps)
     if args.mode == "fill":
         fill(args)
         return

@@ -156,16 +156,33 @@ fn retry(mut io: impl FnMut() -> isize) -> io::Result<usize> {
     }
 }
 
-/// Benchmarks only (cargo feature `bench-delay`, off in builds): sleep
-/// about `MANIFEST_FS_BENCH_DELAY_US` (uniform from half to 1.5 times) before
-/// each object read or write, as a network filesystem's round trip would.
+/// Benchmarks only (cargo feature `bench-delay`, off in builds): model a
+/// network filesystem's server before each object read or write. With
+/// `MANIFEST_FS_BENCH_GIBPS`, objects pass one at a time, in arrival order,
+/// through a link of that bandwidth (reads queue behind writes); then each
+/// waits about `MANIFEST_FS_BENCH_DELAY_US` more (uniform from half to 1.5
+/// times), its round trip.
 #[cfg(feature = "bench-delay")]
-fn bench_delay() {
-    static DELAY: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
-    let delay = *DELAY.get_or_init(|| {
-        let us = std::env::var("MANIFEST_FS_BENCH_DELAY_US").ok();
-        std::time::Duration::from_micros(us.and_then(|us| us.parse().ok()).unwrap_or(0))
+fn bench_delay(bytes: usize) {
+    use std::time::{Duration, Instant};
+    static CONF: std::sync::OnceLock<(Duration, f64)> = std::sync::OnceLock::new();
+    static FREE: Mutex<Option<Instant>> = Mutex::new(None);
+    let (delay, rate) = *CONF.get_or_init(|| {
+        let var = |name| std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok());
+        let us = var("MANIFEST_FS_BENCH_DELAY_US").unwrap_or(0.0);
+        let gibps = var("MANIFEST_FS_BENCH_GIBPS").unwrap_or(0.0);
+        (
+            Duration::from_secs_f64(us / 1e6),
+            gibps * (1u64 << 30) as f64,
+        )
     });
+    let mut done = Instant::now();
+    if rate > 0.0 {
+        let mut free = FREE.lock().unwrap();
+        let start = free.map_or(done, |free| free.max(done));
+        done = start + Duration::from_secs_f64(bytes as f64 / rate);
+        *free = Some(done);
+    }
     if !delay.is_zero() {
         // Uniform in [delay / 2, 3 * delay / 2), from a per-thread xorshift.
         thread_local!(static STATE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
@@ -178,12 +195,13 @@ fn bench_delay() {
             s.set(x);
             x
         });
-        std::thread::sleep(delay / 2 + delay.mul_f64((r >> 11) as f64 / (1u64 << 53) as f64));
+        done += delay / 2 + delay.mul_f64((r >> 11) as f64 / (1u64 << 53) as f64);
     }
+    std::thread::sleep(done.saturating_duration_since(Instant::now()));
 }
 
 #[cfg(not(feature = "bench-delay"))]
-fn bench_delay() {}
+fn bench_delay(_: usize) {}
 
 /// Write object `data` (any length) at block `offset` with one `pwritev`, as
 /// pool.write_object: the BLOCK-multiple prefix straight from `data`, the
@@ -192,7 +210,7 @@ fn bench_delay() {}
 /// outside `data`; a short write is an error.
 pub fn write_object(file: &File, data: &[u8], offset: u64, copies: &Copies) -> io::Result<()> {
     misaligned(offset)?;
-    bench_delay();
+    bench_delay(data.len());
     let prefix = data.len() / BLOCK * BLOCK;
     let tail = data.len() - prefix;
     if data.as_ptr() as usize % BLOCK != 0 {
@@ -251,7 +269,7 @@ pub unsafe fn read_object(
     copies: &Copies,
 ) -> io::Result<usize> {
     misaligned(offset)?;
-    bench_delay();
+    bench_delay(len);
     let prefix = len / BLOCK * BLOCK;
     let tail = len - prefix;
     let alloc = len.div_ceil(BLOCK) * BLOCK;
