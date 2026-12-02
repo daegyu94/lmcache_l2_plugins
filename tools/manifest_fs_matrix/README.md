@@ -29,6 +29,55 @@ stops nfsd if it was stopped before and restores the prior values (if nfsd
 keeps running, they persist until it is stopped and reset). Pass `--lease` to
 `scen.py` to match an already running server.
 
+### pNFS with Lattice (as on the cluster)
+
+knfsd's own pNFS (`pnfs.sh`) is a test-grade flex files server. `lattice.sh`
+runs the cluster's layout instead: the Lattice MDS
+(https://github.com/PEAK-AIO/pnfs-lattice) with a RonDB catalogue and
+`transient_state_cache`, two knfsd data servers (`ds0`, `ds1` under
+`nfs.sh`'s export), NFSv4.2 clients. The MDS and RonDB run in netns
+`lmcmds` (10.77.0.253), as the host's knfsd owns port 2049.
+
+Nothing is installed system-wide. Build once (Ubuntu 24.04, aarch64 or
+x86_64; RonDB names its arm build `arm64_v8`):
+
+```bash
+mkdir -p ~/pnfs-lab/sysroot && cd ~/pnfs-lab
+apt-get download libntirpc-dev libntirpc4.3t64 liblmdb-dev liblmdb0
+for d in *.deb; do dpkg -x $d sysroot; done
+curl -LO https://repo.hops.works/master/rondb-26.02.4-linux-glibc2.28-$(uname -m | sed s/aarch64/arm64_v8/).tar.gz
+t=$(ls rondb-26.02.4-*.tar.gz); tar xzf $t && ln -s $PWD/${t%.tar.gz} rondb
+git clone https://github.com/PEAK-AIO/pnfs-lattice && cd pnfs-lattice
+git apply <this dir>/lattice-nfs-fh-type.patch
+SR=~/pnfs-lab/sysroot/usr
+cmake -S . -B build-rondb -DCMAKE_BUILD_TYPE=Release -DENABLE_RONDB=ON \
+  -DRonDB_ROOT=$HOME/pnfs-lab/rondb -DCMAKE_PREFIX_PATH=$SR \
+  -DCMAKE_LIBRARY_PATH=$SR/lib/$(uname -m)-linux-gnu -DCMAKE_INCLUDE_PATH=$SR/include
+cmake --build build-rondb -j
+```
+
+The repo serves the RonDB tarball (about 740 MB) at about 100 KB/s per
+connection; parallel range requests (`curl -r`) are much faster. The patch
+lets the MDS capture data server file handles: the Linux NFS client reports
+a handle's length in 32-bit words as its type (9 here, 14 on the cluster's
+Ubuntu data servers), which Lattice rejects. Then set `LMC_LATTICE_BIN`,
+`LMC_RONDB` and `LMC_LATTICE_LIBS` in `local.env` (see the example) and:
+
+```bash
+sudo bash nfs.sh up                 # the data servers
+sudo bash lattice.sh up             # RonDB, the MDS (log in $LMC_WORK/lattice)
+sudo bash lattice.sh mount          # prints the number of flex files mounts (4)
+python3 scen.py --fs lattice --scen probe,1,2,3,5,6,7,7b --lease 90
+```
+
+RonDB otherwise sizes itself to almost all host memory (an uncapped ndbmtd
+reached 94 GiB and was OOM-killed): `lattice.sh` sets its memory explicitly
+(about 3 GiB) and runs it in a 4 GiB cgroup. The MDS lease is 90 s, hence
+`--lease 90`. Data goes to the data servers directly: the host's
+`/proc/net/rpc/nfsd` NFSv3 WRITE count grows with client writes while the
+MDS's `write` op count (`ip netns exec lmcmds curl localhost:9090/metrics`)
+stays 0. `lattice.sh down` deletes the catalogue and the data server files.
+
 ## Run
 
 ```bash
@@ -72,7 +121,7 @@ payloads, so `6l`, `7c` and `ops` are Python only.
 ## Cleanup
 
 ```bash
-sudo bash nfs.sh down; sudo bash gluster.sh down; sudo bash net.sh down
+sudo bash lattice.sh down; sudo bash nfs.sh down; sudo bash gluster.sh down; sudo bash net.sh down
 ```
 
 `*.sh down` unmounts, unexports, stops and disables the service and deletes

@@ -1,0 +1,18 @@
+diff --git a/src/mds/proxy_io.c b/src/mds/proxy_io.c
+index bd45232..79134bd 100644
+--- a/src/mds/proxy_io.c
++++ b/src/mds/proxy_io.c
+@@ -1066,8 +1066,12 @@ int mds_proxy_extract_server_fh(const uint8_t *f_handle,
+ 
+     /* Validate handle type -- must be an NFS opaque FH (either
+      * encoding; see the NFS_FH_HANDLE_TYPE* comment above). */
++    /* The Linux NFS client's nfs_encode_fh() returns the handle length
++     * in 32-bit words as its type, so the type follows the DS's FH size
++     * (9 for a 20-byte knfsd FH, 14 for a 40-byte one); accept that too. */
+     if (handle_type != NFS_FH_HANDLE_TYPE &&
+-        handle_type != NFS_FH_HANDLE_TYPE_NOPARENT) {
++        handle_type != NFS_FH_HANDLE_TYPE_NOPARENT &&
++        (handle_type <= 0 || (uint32_t)handle_type * 4 != handle_bytes)) {
+         return -1;
+     }
+ 
