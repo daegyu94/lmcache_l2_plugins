@@ -33,12 +33,7 @@ struct ReadSlots {
 
 impl Peer {
     fn entry(&self, key: &Key) -> Option<Entry> {
-        self.index
-            .read()
-            .unwrap()
-            .keys
-            .get(key)
-            .map(|(e, _)| e.clone())
+        self.index.read().unwrap().get(key)
     }
 
     pub fn file(&self, segment: Segment) -> io::Result<Arc<File>> {
@@ -47,7 +42,7 @@ impl Peer {
         }
         let file = Arc::new(direct(&self.dir.join(segment.name("seg")), false, false)?);
         let index = self.index.read().unwrap();
-        if index.segments.contains_key(&segment) {
+        if index.has_segment(&segment) {
             return Ok(self
                 .files
                 .lock()
@@ -64,7 +59,7 @@ impl Peer {
         self.files
             .lock()
             .unwrap()
-            .retain(|segment, _| index.segments.contains_key(segment));
+            .retain(|segment, _| index.has_segment(segment));
         *old = index;
     }
 
@@ -167,10 +162,7 @@ impl Peers {
         let peers = self.peers.read().unwrap();
         PeerStatus {
             peers: peers.len(),
-            entries: peers
-                .values()
-                .map(|p| p.index.read().unwrap().keys.len())
-                .sum(),
+            entries: peers.values().map(|p| p.index.read().unwrap().len()).sum(),
             failed: peers
                 .iter()
                 .filter(|(_, p)| p.failed.load(Relaxed))

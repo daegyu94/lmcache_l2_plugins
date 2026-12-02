@@ -102,11 +102,10 @@ class ManifestFsNativeL2Adapter(L2AdapterInterface):
         self._tags = MemoryTags(MemorySegment.STORAGE, MemoryResidency.LOCAL)
         self._lock = threading.Lock()  # pending ops and completed results
         # Serializes key events with listener replay. _resident holds the own
-        # objects as the events reported them.
+        # objects as the events reported them, by storage key name: an
+        # ObjectKey costs about 580 bytes, a name about a quarter of that.
         self._key_lock = threading.RLock()
-        self._resident: dict[ObjectKey, int] = {
-            decode_storage_key(name): size for name, size in self._client.initial_keys()
-        }
+        self._resident: dict[str, int] = dict(self._client.initial_keys())
         self._announced = False
         self._next_task_id: L2TaskId = 0
         # future id -> (op, task id, keys, submitted sizes or delete event)
@@ -240,18 +239,14 @@ class ManifestFsNativeL2Adapter(L2AdapterInterface):
                 return
             self._announced = True
             if self._resident:  # recovered, plus what changed since
-                self._notify_keys_stored(
-                    list(self._resident), list(self._resident.values())
-                )
+                self._notify_keys_stored(*self._resident_keys())
 
     def register_listener(self, listener: L2AdapterListener) -> None:
         """Register ``listener`` and replay the resident objects to it."""
         with self._key_lock:
             super().register_listener(listener)
             if self._resident:
-                listener.on_l2_keys_stored(
-                    list(self._resident), list(self._resident.values())
-                )
+                listener.on_l2_keys_stored(*self._resident_keys())
 
     def list_l2_keys(
         self,
@@ -331,15 +326,15 @@ class ManifestFsNativeL2Adapter(L2AdapterInterface):
             for kind, rows in events:
                 if not rows:
                     continue
-                keys = [decode_storage_key(name) for name, _ in rows]
-                sizes = [size for _, size in rows]
                 if kind == "stored":
-                    self._resident.update(zip(keys, sizes, strict=True))
+                    self._resident.update(rows)
                 elif kind == "deleted":
-                    for k in keys:
-                        self._resident.pop(k, None)
+                    for name, _ in rows:
+                        self._resident.pop(name, None)
                 if not self._announced:  # set_backend_identity reports the sum
                     continue
+                keys = [decode_storage_key(name) for name, _ in rows]
+                sizes = [size for _, size in rows]
                 try:
                     if kind == "stored":
                         self._notify_keys_stored(keys, sizes)
@@ -349,6 +344,11 @@ class ManifestFsNativeL2Adapter(L2AdapterInterface):
                         self._notify_keys_accessed(keys)
                 except Exception:  # a listener bug must not stop completions
                     logger.exception("manifest_fs %s listener failed", kind)
+
+    def _resident_keys(self) -> tuple[list[ObjectKey], list[int]]:
+        """The own objects for a replay; under ``_key_lock``."""
+        names = list(self._resident)
+        return [decode_storage_key(n) for n in names], list(self._resident.values())
 
     def _demux_loop(self) -> None:
         poller = select.poll()

@@ -296,7 +296,7 @@ impl Owner {
         }
         let mut segments = BTreeMap::new();
         let mut reserved_bytes = 0u64;
-        for seg in index.segments.keys() {
+        for seg in index.segments() {
             let bytes = fs::metadata(dir.join(seg.name("seg")))?.len();
             segments.insert(
                 *seg,
@@ -402,9 +402,8 @@ impl Owner {
             .read()
             .unwrap()
             .index
-            .keys
             .iter()
-            .map(|(key, (entry, name))| (*key, entry.clone(), name.clone()))
+            .map(|(key, entry, name)| (key, entry, name.to_owned()))
             .collect()
     }
 
@@ -451,7 +450,7 @@ impl Owner {
                 .log
                 .as_ref()
                 .is_some_and(|log| log.next >= 3 * log.cap / 4)
-            && self.published.read().unwrap().index.keys.len() >= BACKGROUND_ROTATION_KEYS
+            && self.published.read().unwrap().index.len() >= BACKGROUND_ROTATION_KEYS
         {
             self.start_rotation()
         } else {
@@ -754,7 +753,7 @@ impl Owner {
             }
             for (i, item) in batch.iter().enumerate() {
                 let key = key_hash(item.name);
-                if self.published.read().unwrap().index.keys.contains_key(&key) {
+                if self.published.read().unwrap().index.contains(&key) {
                     continue;
                 }
                 if placing.contains(&key) {
@@ -868,7 +867,7 @@ impl Owner {
             if let Some(segment) = self.segments.remove(&seg) {
                 self.reserved_bytes -= segment.bytes;
                 published.files.remove(&seg);
-                published.index.segments.remove(&seg);
+                published.index.forget_segment(&seg);
                 unlink(&self.dir.join(seg.name("seg")));
             }
         }
@@ -887,8 +886,8 @@ impl Owner {
         {
             let published = self.published.read().unwrap();
             for (i, (key, expected)) in keys.iter().enumerate() {
-                if let Some((entry, _)) = published.index.keys.get(key) {
-                    if expected.as_ref().is_none_or(|e| e == entry) && seen.insert(*key) {
+                if let Some(entry) = published.index.get(key) {
+                    if expected.as_ref().is_none_or(|e| *e == entry) && seen.insert(*key) {
                         records.push(Record::Del(*key, entry.seg, entry.offset));
                         results[i] = true;
                     }
@@ -1153,7 +1152,7 @@ mod tests {
         owner.rotate().unwrap();
         drop(owner);
         let owner = open_pool(&dir);
-        assert_eq!(owner.published.read().unwrap().index.keys.len(), 2);
+        assert_eq!(owner.published.read().unwrap().index.len(), 2);
         drop(owner);
         fs::remove_dir_all(dir).unwrap();
     }

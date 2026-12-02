@@ -20,6 +20,7 @@ submit_load_task with L1 memory objects) on a local directory. Modes:
 # Standard
 import argparse
 import collections
+import ctypes
 import mmap
 import os
 import re
@@ -293,7 +294,8 @@ def index_mode(name: str, args) -> dict:
         cmd += ["--capacity-gb", str(args.capacity_gb), "--batch", str(args.batch)]
         children = [subprocess.Popen(cmd + ["--pool", f"p{i}"]) for i in (1, 2, 3)]
         n = args.entries // args.batch
-        bench.run([("store", k) for k in batches(0, n, args.batch)], 4)
+        own = n if args.own_pool else 0
+        bench.run([("store", k) for k in batches(0, own, args.batch)], 4)
         for child in children:
             assert child.wait() == 0
         peers = 3 * n * args.batch
@@ -303,10 +305,15 @@ def index_mode(name: str, args) -> dict:
             time.sleep(0.2)
         time.sleep(1)
         grown = rss_mib() - rss0
+        # Freed but retained by malloc (index tables outgrown or replaced).
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+        trimmed = rss_mib() - rss0
+        n_all = (3 * n + own) * args.batch
         return {
-            "entries": 4 * n * args.batch,
+            "entries": n_all,
             "rss_growth_mib": round(grown, 1),
-            "bytes_per_entry": round(grown * (1 << 20) / (4 * n * args.batch)),
+            "bytes_per_entry": round(grown * (1 << 20) / n_all),
+            "after_malloc_trim": round(trimmed * (1 << 20) / n_all),
         }
     finally:
         bench.close()
@@ -330,6 +337,9 @@ def main() -> None:
     p.add_argument("--store-pct", type=int, default=50, help="gaps, latency")
     p.add_argument("--entries", type=int, default=8192, help="index: per pool")
     p.add_argument("--pool", default="p1", help="fill: the pool id")
+    p.add_argument(
+        "--own-pool", type=int, default=1, help="index: 0 = the reader stores nothing"
+    )
     # Unset: the adapter's defaults, as the cluster runs use.
     p.add_argument("--num-workers", type=int)
     p.add_argument("--io-threads", type=int)

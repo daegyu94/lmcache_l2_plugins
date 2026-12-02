@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::io::{read_at, write_blocks, Aligned, BLOCK};
 use blake2::{digest::consts::U16, Blake2b, Digest};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, ErrorKind};
 use xxhash_rust::xxh3::Xxh3;
@@ -337,53 +337,187 @@ pub fn replay(
     }
 }
 
+/// One entry, packed with its key: the segment is an index into the
+/// segment table. 64 bytes.
+#[derive(Clone, Copy)]
+struct Slot {
+    key: Key,
+    seg: u32,
+    crc: u32,
+    offset: u64,
+    len: u64,
+    layout: u64,
+    digest: [u8; 16],
+}
+
+const CHUNK: usize = 1024;
+
+/// A pool's index, compact. Entries are dense 64-byte slots in fixed-size
+/// chunks (no growth slack beyond one chunk, no reallocation of the whole),
+/// found through a map of key hash to slot number (24-byte buckets); a
+/// segment table holds each segment once, with its key hashes for DROP.
+/// Storage key names are kept only for the own pool (a peer's replay skips
+/// them). Python's index (dicts of bytes and tuples) took about 400 bytes
+/// per entry with the own pool's names, and the previous HashMap of full
+/// entries and names, plus a HashSet per segment, about 530.
 #[derive(Default)]
 pub struct Index {
-    pub keys: HashMap<Key, (Entry, String)>,
-    pub segments: BTreeMap<Segment, HashSet<Key>>,
+    map: HashMap<Key, u32>,
+    slots: Vec<Vec<Slot>>,
+    names: HashMap<Key, Box<str>>,
+    seg_ids: HashMap<Segment, u32>,
+    /// By id: the segment and its key hashes, appended by PUT. A key
+    /// deleted or put again elsewhere stays listed; DROP removes only the
+    /// entries still in the segment.
+    seg_table: Vec<Option<(Segment, Vec<Key>)>>,
+    free_ids: Vec<u32>,
 }
 
 impl Index {
     pub fn apply(&mut self, record: Record) -> Vec<(String, u64)> {
         match record {
             Record::Put(key, entry, name) => {
-                self.segments.entry(entry.seg).or_default().insert(key);
-                if let Some((old, _)) = self.keys.insert(key, (entry.clone(), name)) {
-                    if old.seg != entry.seg {
-                        self.segments.entry(old.seg).or_default().remove(&key);
+                let seg = self.seg_id(entry.seg);
+                self.seg_table[seg as usize].as_mut().unwrap().1.push(key);
+                let slot = Slot {
+                    key,
+                    seg,
+                    crc: entry.crc,
+                    offset: entry.offset,
+                    len: entry.len,
+                    layout: entry.layout,
+                    digest: entry.digest,
+                };
+                match self.map.get(&key) {
+                    Some(&n) => *self.slot_mut(n) = slot,
+                    None => {
+                        let n = self.map.len();
+                        if n % CHUNK == 0 {
+                            self.slots.push(Vec::with_capacity(CHUNK));
+                        }
+                        self.slots.last_mut().unwrap().push(slot);
+                        self.map.insert(key, n as u32);
                     }
                 }
-                Vec::new()
-            }
-            Record::Drop(seg) => self
-                .segments
-                .remove(&seg)
-                .into_iter()
-                .flatten()
-                .filter_map(|key| self.keys.remove(&key))
-                .map(|(entry, name)| (name, entry.allocated()))
-                .collect(),
-            Record::Del(key, seg, off) => {
-                if self
-                    .keys
-                    .get(&key)
-                    .is_some_and(|(e, _)| (e.seg, e.offset) == (seg, off))
-                {
-                    let (entry, name) = self.keys.remove(&key).unwrap();
-                    self.segments.entry(seg).or_default().remove(&key);
-                    return vec![(name, entry.allocated())];
+                if name.is_empty() {
+                    self.names.remove(&key);
+                } else {
+                    self.names.insert(key, name.into_boxed_str());
                 }
                 Vec::new()
             }
+            Record::Drop(seg) => {
+                let Some(id) = self.seg_ids.remove(&seg) else {
+                    return Vec::new();
+                };
+                let (_, listed) = self.seg_table[id as usize].take().unwrap();
+                self.free_ids.push(id);
+                listed
+                    .into_iter()
+                    .filter_map(|key| {
+                        let n = *self.map.get(&key)?;
+                        (self.slot(n).seg == id).then(|| self.remove(&key))
+                    })
+                    .collect()
+            }
+            Record::Del(key, seg, off) => match self.get(&key) {
+                Some(e) if (e.seg, e.offset) == (seg, off) => vec![self.remove(&key)],
+                _ => Vec::new(),
+            },
         }
     }
 
-    pub fn ordered(&self) -> Vec<(Key, &Entry, &str)> {
-        let mut rows: Vec<_> = self
-            .keys
-            .iter()
-            .map(|(k, (e, s))| (*k, e, s.as_str()))
-            .collect();
+    fn seg_id(&mut self, seg: Segment) -> u32 {
+        if let Some(&id) = self.seg_ids.get(&seg) {
+            return id;
+        }
+        let id = match self.free_ids.pop() {
+            Some(id) => id,
+            None => {
+                self.seg_table.push(None);
+                (self.seg_table.len() - 1) as u32
+            }
+        };
+        self.seg_table[id as usize] = Some((seg, Vec::new()));
+        self.seg_ids.insert(seg, id);
+        id
+    }
+
+    fn slot(&self, n: u32) -> &Slot {
+        &self.slots[n as usize / CHUNK][n as usize % CHUNK]
+    }
+
+    fn slot_mut(&mut self, n: u32) -> &mut Slot {
+        &mut self.slots[n as usize / CHUNK][n as usize % CHUNK]
+    }
+
+    fn entry(&self, slot: &Slot) -> Entry {
+        Entry {
+            seg: self.seg_table[slot.seg as usize].as_ref().unwrap().0,
+            offset: slot.offset,
+            len: slot.len,
+            layout: slot.layout,
+            crc: slot.crc,
+            digest: slot.digest,
+        }
+    }
+
+    /// Remove a present key: the last slot moves into its place.
+    fn remove(&mut self, key: &Key) -> (String, u64) {
+        let n = self.map.remove(key).unwrap();
+        // The slot alone: DROP has already taken its segment out of the table.
+        let size = self.slot(n).len.div_ceil(BLOCK as u64) * BLOCK as u64;
+        let chunk = self.slots.last_mut().unwrap();
+        let last = chunk.pop().unwrap();
+        if chunk.is_empty() {
+            self.slots.pop();
+        }
+        if last.key != *key {
+            *self.slot_mut(n) = last;
+            self.map.insert(last.key, n);
+        }
+        let name = self.names.remove(key).map(String::from).unwrap_or_default();
+        (name, size)
+    }
+
+    pub fn get(&self, key: &Key) -> Option<Entry> {
+        self.map.get(key).map(|&n| self.entry(self.slot(n)))
+    }
+
+    pub fn contains(&self, key: &Key) -> bool {
+        self.map.contains_key(key)
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn has_segment(&self, seg: &Segment) -> bool {
+        self.seg_ids.contains_key(seg)
+    }
+
+    pub fn segments(&self) -> impl Iterator<Item = &Segment> {
+        self.seg_ids.keys()
+    }
+
+    /// Forget an unpublished segment (it holds no entries).
+    pub fn forget_segment(&mut self, seg: &Segment) {
+        if let Some(id) = self.seg_ids.remove(seg) {
+            self.seg_table[id as usize] = None;
+            self.free_ids.push(id);
+        }
+    }
+
+    /// Every entry with its storage key name ("" in a peer's index).
+    pub fn iter(&self) -> impl Iterator<Item = (Key, Entry, &str)> {
+        self.slots.iter().flatten().map(|slot| {
+            let name = self.names.get(&slot.key).map_or("", |n| &**n);
+            (slot.key, self.entry(slot), name)
+        })
+    }
+
+    pub fn ordered(&self) -> Vec<(Key, Entry, &str)> {
+        let mut rows: Vec<_> = self.iter().collect();
         rows.sort_unstable_by_key(|(_, e, _)| (e.seg, e.offset));
         rows
     }
@@ -393,6 +527,96 @@ impl Index {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn the_compact_index_matches_a_plain_map() {
+        type Model = HashMap<Key, (Entry, String)>;
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        let mut next = |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let mut index = Index::default();
+        let mut model = Model::new();
+        let mut segs = std::collections::BTreeSet::new();
+        for step in 0..200_000 {
+            let key = [next(300) as u8; 16];
+            let seg = Segment(1, 7, next(12) as u32);
+            let (mut got, mut want) = match next(10) {
+                0..=6 => {
+                    let entry = Entry {
+                        seg,
+                        offset: next(64) * BLOCK as u64,
+                        len: 1 + next(3 * BLOCK as u64),
+                        layout: next(4),
+                        crc: next(1 << 31) as u32,
+                        digest: [next(256) as u8; 16],
+                    };
+                    let name = if next(2) == 0 {
+                        format!("k{}", key[0])
+                    } else {
+                        String::new()
+                    };
+                    segs.insert(seg);
+                    model.insert(key, (entry.clone(), name.clone()));
+                    (index.apply(Record::Put(key, entry, name)), Vec::new())
+                }
+                7 => {
+                    segs.remove(&seg);
+                    let gone: Vec<_> = model
+                        .iter()
+                        .filter(|(_, (e, _))| e.seg == seg)
+                        .map(|(k, _)| *k)
+                        .collect();
+                    let want = gone
+                        .iter()
+                        .map(|k| model.remove(k).unwrap())
+                        .map(|(e, n)| (n, e.allocated()))
+                        .collect();
+                    (index.apply(Record::Drop(seg)), want)
+                }
+                _ => {
+                    let (seg, off) = match model.get(&key) {
+                        Some((e, _)) if next(4) > 0 => (e.seg, e.offset),
+                        _ => (seg, next(64) * BLOCK as u64),
+                    };
+                    let want = match model.get(&key) {
+                        Some((e, _)) if (e.seg, e.offset) == (seg, off) => {
+                            let (e, n) = model.remove(&key).unwrap();
+                            vec![(n, e.allocated())]
+                        }
+                        _ => Vec::new(),
+                    };
+                    (index.apply(Record::Del(key, seg, off)), want)
+                }
+            };
+            got.sort();
+            want.sort();
+            assert_eq!(got, want, "step {step}");
+            assert_eq!(index.len(), model.len());
+            if step % 1000 == 0 {
+                for k in 0..=255u8 {
+                    let key = [k; 16];
+                    assert_eq!(index.get(&key), model.get(&key).map(|(e, _)| e.clone()));
+                }
+                let mut rows: Vec<_> = index
+                    .iter()
+                    .map(|(k, e, n)| (k, e.offset, n.to_owned()))
+                    .collect();
+                let mut expect: Vec<_> = model
+                    .iter()
+                    .map(|(k, (e, n))| (*k, e.offset, n.clone()))
+                    .collect();
+                rows.sort();
+                expect.sort();
+                assert_eq!(rows, expect);
+                assert!(segs.iter().all(|s| index.has_segment(s)));
+                assert_eq!(index.segments().count(), segs.len());
+            }
+        }
+    }
 
     fn temp(name: &str) -> (std::path::PathBuf, File) {
         let path = std::env::temp_dir().join(format!("manifest-fs-{}-{name}", std::process::id()));

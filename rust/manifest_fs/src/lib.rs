@@ -161,9 +161,7 @@ struct Transfers {
 impl Transfers {
     fn locate(&self, keys: &[Key]) -> Vec<Option<Entry>> {
         let published = self.published.read().unwrap();
-        keys.iter()
-            .map(|k| published.index.keys.get(k).map(|(e, _)| e.clone()))
-            .collect()
+        keys.iter().map(|k| published.index.get(k)).collect()
     }
 
     fn read(
@@ -205,7 +203,7 @@ impl Transfers {
             false,
         )?);
         let mut published = self.published.write().unwrap();
-        if published.index.segments.contains_key(&segment) {
+        if published.index.has_segment(&segment) {
             return Ok(published.files.entry(segment).or_insert(file).clone());
         }
         Err(std::io::Error::other("segment dropped"))
@@ -472,7 +470,7 @@ impl Connector {
             (
                 state.log_error.clone(),
                 state.epoch,
-                state.index.keys.len(),
+                state.index.len(),
                 state.used_bytes,
                 state.segments,
                 state.dropped,
