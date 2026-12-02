@@ -366,19 +366,34 @@ pub struct Index {
     slots: Vec<Vec<Slot>>,
     names: HashMap<Key, Box<str>>,
     seg_ids: HashMap<Segment, u32>,
-    /// By id: the segment and its key hashes, appended by PUT. A key
-    /// deleted or put again elsewhere stays listed; DROP removes only the
-    /// entries still in the segment.
-    seg_table: Vec<Option<(Segment, Vec<Key>)>>,
+    /// By id: each segment with its key hashes.
+    seg_table: Vec<Option<SegKeys>>,
     free_ids: Vec<u32>,
 }
+
+/// A segment and the key hashes PUT into it, for DROP. A key deleted or
+/// put again elsewhere stays listed (DROP removes only the entries still in
+/// the segment) and counts as dead; once more than half the list, and more
+/// than 32, are dead, the list is compacted. So a list holds at most about
+/// twice its live keys plus 32, with no cost per entry.
+struct SegKeys {
+    seg: Segment,
+    keys: Vec<Key>,
+    dead: usize,
+}
+
+const MIN_DEAD: usize = 32;
 
 impl Index {
     pub fn apply(&mut self, record: Record) -> Vec<(String, u64)> {
         match record {
             Record::Put(key, entry, name) => {
                 let seg = self.seg_id(entry.seg);
-                self.seg_table[seg as usize].as_mut().unwrap().1.push(key);
+                self.seg_table[seg as usize]
+                    .as_mut()
+                    .unwrap()
+                    .keys
+                    .push(key);
                 let slot = Slot {
                     key,
                     seg,
@@ -389,14 +404,18 @@ impl Index {
                     digest: entry.digest,
                 };
                 match self.map.get(&key) {
-                    Some(&n) => *self.slot_mut(n) = slot,
+                    Some(&n) => {
+                        let old = std::mem::replace(self.slot_mut(n), slot);
+                        self.mark_dead(old.seg);
+                    }
                     None => {
                         let n = self.map.len();
                         if n % CHUNK == 0 {
                             self.slots.push(Vec::with_capacity(CHUNK));
                         }
                         self.slots.last_mut().unwrap().push(slot);
-                        self.map.insert(key, n as u32);
+                        let n = u32::try_from(n).expect("manifest_fs index over 2^32 entries");
+                        self.map.insert(key, n);
                     }
                 }
                 if name.is_empty() {
@@ -410,9 +429,10 @@ impl Index {
                 let Some(id) = self.seg_ids.remove(&seg) else {
                     return Vec::new();
                 };
-                let (_, listed) = self.seg_table[id as usize].take().unwrap();
+                let listed = self.seg_table[id as usize].take().unwrap();
                 self.free_ids.push(id);
                 listed
+                    .keys
                     .into_iter()
                     .filter_map(|key| {
                         let n = *self.map.get(&key)?;
@@ -435,12 +455,46 @@ impl Index {
             Some(id) => id,
             None => {
                 self.seg_table.push(None);
-                (self.seg_table.len() - 1) as u32
+                u32::try_from(self.seg_table.len() - 1)
+                    .expect("manifest_fs index over 2^32 segments")
             }
         };
-        self.seg_table[id as usize] = Some((seg, Vec::new()));
+        self.seg_table[id as usize] = Some(SegKeys {
+            seg,
+            keys: Vec::new(),
+            dead: 0,
+        });
         self.seg_ids.insert(seg, id);
         id
+    }
+
+    /// Count a listed key of segment `id` as dead (its entry left the
+    /// segment); compact the list when most of it is dead.
+    fn mark_dead(&mut self, id: u32) {
+        let Some(listed) = self.seg_table[id as usize].as_mut() else {
+            return; // being dropped
+        };
+        listed.dead += 1;
+        if listed.dead <= MIN_DEAD || 2 * listed.dead <= listed.keys.len() {
+            return;
+        }
+        let mut keys = std::mem::take(&mut listed.keys);
+        keys.retain(|k| self.map.get(k).is_some_and(|&n| self.slot(n).seg == id));
+        keys.sort_unstable();
+        keys.dedup();
+        keys.shrink_to_fit();
+        let listed = self.seg_table[id as usize].as_mut().unwrap();
+        listed.keys = keys;
+        listed.dead = 0;
+    }
+
+    #[cfg(test)]
+    fn listed(&self, seg: &Segment) -> usize {
+        self.seg_table[self.seg_ids[seg] as usize]
+            .as_ref()
+            .unwrap()
+            .keys
+            .len()
     }
 
     fn slot(&self, n: u32) -> &Slot {
@@ -453,7 +507,7 @@ impl Index {
 
     fn entry(&self, slot: &Slot) -> Entry {
         Entry {
-            seg: self.seg_table[slot.seg as usize].as_ref().unwrap().0,
+            seg: self.seg_table[slot.seg as usize].as_ref().unwrap().seg,
             offset: slot.offset,
             len: slot.len,
             layout: slot.layout,
@@ -466,7 +520,8 @@ impl Index {
     fn remove(&mut self, key: &Key) -> (String, u64) {
         let n = self.map.remove(key).unwrap();
         // The slot alone: DROP has already taken its segment out of the table.
-        let size = self.slot(n).len.div_ceil(BLOCK as u64) * BLOCK as u64;
+        let (seg, len) = (self.slot(n).seg, self.slot(n).len);
+        let size = len.div_ceil(BLOCK as u64) * BLOCK as u64;
         let chunk = self.slots.last_mut().unwrap();
         let last = chunk.pop().unwrap();
         if chunk.is_empty() {
@@ -476,6 +531,7 @@ impl Index {
             *self.slot_mut(n) = last;
             self.map.insert(last.key, n);
         }
+        self.mark_dead(seg);
         let name = self.names.remove(key).map(String::from).unwrap_or_default();
         (name, size)
     }
@@ -613,6 +669,10 @@ mod tests {
                 expect.sort();
                 assert_eq!(rows, expect);
                 assert!(segs.iter().all(|s| index.has_segment(s)));
+                for s in &segs {
+                    let live = model.values().filter(|(e, _)| e.seg == *s).count();
+                    assert!(index.listed(s) <= 2 * live + 2 * MIN_DEAD + 2, "{s:?}");
+                }
                 assert_eq!(index.segments().count(), segs.len());
             }
         }
