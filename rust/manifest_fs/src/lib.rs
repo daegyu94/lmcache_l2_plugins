@@ -13,7 +13,7 @@ use crate::pool::Pool;
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyBytes, PyDict, PyList};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -733,7 +733,36 @@ fn write_loop(
     }
 }
 
+/// The CRC32 and XXH3-128 of a payload placed at `offset` in `seg`, as the
+/// connector computes them (the tests compare them with Python's).
+#[pyfunction]
+fn payload_checks<'py>(
+    py: Python<'py>,
+    data: Bound<'py, PyAny>,
+    seg: (u32, u64, u32),
+    offset: u64,
+    key: &[u8],
+    layout: u64,
+) -> PyResult<(u32, Bound<'py, PyBytes>)> {
+    let view = parse_view(&data, false)?;
+    let key: Key = key
+        .try_into()
+        .map_err(|_| PyValueError::new_err("a key hash has 16 bytes"))?;
+    let data = l1_bytes(&view);
+    let entry = Entry {
+        seg: Segment(seg.0, seg.1, seg.2),
+        offset,
+        len: data.len() as u64,
+        layout,
+        crc: 0,
+        digest: [0; 16],
+    };
+    let (crc, digest) = entry.checksum(key, data);
+    Ok((crc, PyBytes::new(py, &digest)))
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_class::<Connector>()
+    module.add_class::<Connector>()?;
+    module.add_function(wrap_pyfunction!(payload_checks, module)?)
 }

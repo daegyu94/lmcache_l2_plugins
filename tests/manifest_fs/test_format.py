@@ -5,6 +5,7 @@
 from dataclasses import replace
 from types import SimpleNamespace
 import os
+import random
 import struct
 import zlib
 
@@ -259,3 +260,22 @@ def test_file_names_roundtrip_through_their_patterns():
     for bad in ("log.12", "log.1.zz.2", log + ".tmp", "super", seg):
         assert not fmt.LOG_NAME.fullmatch(bad), bad
     assert not fmt.SEG_NAME.fullmatch(log)
+
+
+def test_rust_payload_checks_equal_python_on_random_sizes_and_alignments():
+    """CRC32 and XXH3-128 of the Rust connector are bit-identical to these,
+    across the block sizes, chunk boundaries and buffer alignments."""
+    native = pytest.importorskip("lmcache_l2_plugins.manifest_fs._native")
+    rng = random.Random(7)
+    arena = bytearray(os.urandom(9 << 20))
+    sizes = [1, 7, 64, 4095, 4096, 4097, 16383, 16384, 16385, 65537, 4 << 20]
+    sizes += [rng.randrange(1, 8 << 20) for _ in range(24)]
+    for n in sizes:
+        at = rng.choice([0, 1, 8, 63, 4096, rng.randrange(0, 4096)])
+        data = memoryview(arena)[at : at + n]
+        seg = (rng.randrange(1 << 32), rng.randrange(1 << 63), rng.randrange(1 << 32))
+        off = rng.randrange(1 << 40) * BLOCK
+        khash = os.urandom(16)
+        fp = rng.randrange(1 << 64)
+        want = fmt.payload_checks(data, seg, off, khash, n, fp)
+        assert native.payload_checks(data, seg, off, khash, fp) == want, (n, at)

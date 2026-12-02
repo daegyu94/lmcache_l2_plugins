@@ -4,7 +4,7 @@ use blake2::{digest::consts::U16, Blake2b, Digest};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, ErrorKind};
-use xxhash_rust::xxh3::Xxh3;
+use twox_hash::XxHash3_128;
 
 const VERSION: u32 = 2;
 const SUPER_MAGIC: &[u8] = b"DFSPSUP3";
@@ -57,6 +57,9 @@ pub struct Entry {
     pub digest: [u8; 16],
 }
 
+/// Bytes per piece of the payload checks' single pass.
+const CHECK_PIECE: usize = 16 << 10;
+
 impl Entry {
     pub fn allocated(&self) -> u64 {
         self.len.div_ceil(BLOCK as u64) * BLOCK as u64
@@ -72,11 +75,16 @@ impl Entry {
         seed.extend(self.layout.to_le_bytes());
         let mut crc = crc32fast::Hasher::new();
         crc.update(&seed);
-        crc.update(payload);
-        let mut digest = Xxh3::new();
-        digest.update(&seed);
-        digest.update(payload);
-        (crc.finalize(), digest.digest128().to_be_bytes())
+        let mut digest = XxHash3_128::new();
+        digest.write(&seed);
+        // One pass in cache-sized pieces: the second check reads each piece
+        // from cache, not memory (a payload is cold: written by the GPU copy
+        // or by the read's DMA).
+        for piece in payload.chunks(CHECK_PIECE) {
+            crc.update(piece);
+            digest.write(piece);
+        }
+        (crc.finalize(), digest.finish_128().to_be_bytes())
     }
 }
 
