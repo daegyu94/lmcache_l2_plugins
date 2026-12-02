@@ -6,3 +6,5 @@ dist/
 e2e-artifacts/
 .venv-docs/
 .venv-e2e/
+rust/manifest_fs/target/
+/lmcache_l2_plugins/manifest_fs/*.so
