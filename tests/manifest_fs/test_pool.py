@@ -2389,6 +2389,24 @@ def test_a_drop_that_outlives_close_leaves_its_segment(root, monkeypatch):
     nxt.close()
 
 
+def test_a_zombie_finds_its_successor_before_a_drop(root, monkeypatch):
+    """Without a rotation in between, a zombie reads super before it commits a
+    DROP: it leaves the segment its successor indexes and stores nothing."""
+    a = make_pool(root)
+    _fill(a, 0, 8)  # two full segments
+    oldest = pool_files(root, kind="seg.")[0]
+    with monkeypatch.context() as m:  # as on two clients: no in-process guard
+        m.setattr(pool_mod, "_owned", set())
+        b = make_pool(root)
+    _fill(a, 8, 4)  # a third segment fits
+    assert a.store([item(99, QUARTER)]) == ([], False)
+    assert oldest in pool_files(root, kind="seg.")
+    for i in range(4):
+        assert read_back(b, item(i, QUARTER)) == (None, bytes(item(i, QUARTER)[2]))
+    a.close()
+    b.close()
+
+
 def test_a_drop_whose_owner_turns_out_superseded_leaves_its_segment(root, monkeypatch):
     """A later start of the pool appears before a zombie's DROP is committed
     (into the zombie's own, by then unlinked, log); the zombie learns of the

@@ -935,8 +935,18 @@ class OwnerPool:
             and (self.log_error is None or self._try_rotate())
         )
         if ok:
+            recs = [r for b in group for r in b.recs]
             try:
-                self._append([r for b in group for r in b.recs])
+                if any(r[0] == fmt.REC_DROP for r in recs):
+                    # The file is unlinked once its DROP commits: a later start
+                    # of the pool may index it, and only super tells.
+                    cur = fmt.read_super(self._super_fd)
+                    if cur is not None and cur.epoch > self._sb.epoch:
+                        self._superseded = cur.epoch
+                        raise OSError(
+                            errno.ESTALE, "superseded by epoch %d" % cur.epoch
+                        )
+                self._append(recs)
             except OSError as err:
                 logger.exception("manifest_fs: log append failed; starting a new log")
                 ok = False
