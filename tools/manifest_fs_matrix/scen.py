@@ -37,7 +37,7 @@ class Agent:
                 str(node),
                 PY,
                 "-u",
-                os.path.join(HERE, "agent.py"),
+                os.path.join(HERE, os.environ.get("LMC_AGENT", "agent.py")),
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

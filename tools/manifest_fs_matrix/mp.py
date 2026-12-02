@@ -34,7 +34,7 @@ def adapter(root: str, pool_id: str) -> dict:
     return {
         "type": "plugin",
         "module_path": "lmcache_l2_plugins.manifest_fs",
-        "class_name": "ManifestFsL2Adapter",
+        "class_name": os.environ.get("LMC_ADAPTER", "ManifestFsL2Adapter"),
         "shared": True,
         "adapter_params": {
             "root": root,

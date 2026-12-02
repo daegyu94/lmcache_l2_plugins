@@ -56,6 +56,19 @@ mount over one peer's pool directory is cut, so only that peer's files hang;
 plugin operation (`--counters nfs|gluster|ceph`).
 Results go to `$LMC_LOGS/<fs>/<scenario>.json`, agent logs next to them.
 
+To run the same scenarios on the Rust connector, use a checkout where
+`lmcache_l2_plugins.manifest_fs._native` is built, and select its agent and
+adapter (use a separate `--fs` name, so the logs do not mix):
+
+```bash
+LMC_AGENT=rust_agent.py python3 scen.py --fs nfs42-rust --scen probe,1,2,3,5,5b,6,7,7b
+LMC_ADAPTER=ManifestFsNativeL2Adapter python3 mp.py --fs nfs42-rust
+```
+
+`rust_agent.py` drives the Rust connector through the same agent protocol.
+It cannot open a reader-only or owner-only pool, tick peers by hand or delay
+payloads, so `6l`, `7c` and `ops` are Python only.
+
 ## Cleanup
 
 ```bash
