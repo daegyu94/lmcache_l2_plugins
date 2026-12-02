@@ -22,16 +22,19 @@ if TYPE_CHECKING:
 
 
 def _adapter_config(root: str, pool_id: str) -> dict[str, object]:
+    # MANIFEST_FS_NATIVE_E2E=0 runs the Python adapter instead of the Rust one.
+    native = os.environ.get("MANIFEST_FS_NATIVE_E2E", "1") != "0"
     return {
         "type": "plugin",
         "module_path": "lmcache_l2_plugins.manifest_fs",
-        "class_name": "ManifestFsL2Adapter",
+        "class_name": "ManifestFsNativeL2Adapter" if native else "ManifestFsL2Adapter",
         "shared": True,
         "adapter_params": {
             "root": root,
             "pool_id": pool_id,
             "capacity_gb": 0.0625,
             "refresh_ms": 100,
+            "io_threads": 4,
         },
     }
 
@@ -128,7 +131,15 @@ def test_cross_server_retrieve(manifest_fs_root: str, tmp_path: Path) -> None:
         ObjectKey(chunk_hash=h, model_name="test-model", kv_rank=rank) for h in hashes
     ]
     pool_a = _backend(manifest_fs_root, "server-a")
-    pool_b = _backend(manifest_fs_root, "server-b")
+    # A second mount of the same namespace lets the two servers observe
+    # independent client caches when the test runs against a DFS.
+    peer_root = os.environ.get("MANIFEST_FS_PEER_ROOT")
+    reader_root = (
+        str(Path(peer_root) / Path(manifest_fs_root).name)
+        if peer_root
+        else manifest_fs_root
+    )
+    pool_b = _backend(reader_root, "server-b")
 
     def client_for(server: tuple[str, str]) -> ServerBenchClient:
         config = BenchConfig(

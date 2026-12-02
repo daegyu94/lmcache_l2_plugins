@@ -1,3 +1,5 @@
 include setup.py
 recursive-include build_support *.py
 recursive-include lmcache_l2_plugins plugin.toml
+include rust/manifest_fs/Cargo.toml rust/manifest_fs/Cargo.lock
+recursive-include rust/manifest_fs/src *.rs
