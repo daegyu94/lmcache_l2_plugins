@@ -6,3 +6,4 @@ dist/
 e2e-artifacts/
 .venv-docs/
 .venv-e2e/
+target/
