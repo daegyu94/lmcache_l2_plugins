@@ -382,69 +382,60 @@ engine), see `native-port.md` section 2.
 
 ## 5. Evaluation
 
-The tables below were measured with the Python engine of the same design
-and format (15 drives). The Rust engine's 8-drive E1/E2 runs are in the
-PR description; its 15-drive matrix is pending.
+Rust engine, 8 NVMe drives on one host, the same harness for every system
+(hugepage buffers, O_DIRECT, every process bound to the drives' NUMA node).
+Baselines are tuned by a sweep first: LMCache `fs_native` on XFS over md
+RAID0 of the same drives, and LMCache `raw_block` with one adapter per
+drive. Every cell is reported, including the ones kvlog loses.
 
-The same harness, hugepage buffers, O_DIRECT, and tuning are used for every
-system. E1 numbers merge two runs; ranges show the spread. Every cell is
-reported, including the ones kvlog loses.
+E1 (GB/s) and E2 (lookup+load p50 of one request):
 
-E1 (GB/s; load at Q1/Q4/Q16):
+| Cell | kvlog | fs_native | raw_block |
+|---|---|---|---|
+| Store, 4 to 80 MiB objects | 44.0 to 47.4 | 46.4 to 49.3 | 27.3 to 46.6 |
+| Store, 1 MiB objects | 26.9 | 16.4 | 7.0 |
+| Load Q1, 4 to 80 MiB | 44.7 to 50.3 | 42.2 to 49.5 | 22.7 to 32.0 |
+| Load Q4/Q16 | 48.6 to 51.5 | 48.1 to 51.4 | 17.5 to 49.0 |
+| E2 TP1 / TP8, 1 chunk | 1.46 / 0.87 ms | 3.07 / 1.15 ms | 5.65 / 2.75 ms |
 
-| System | Store 70B/8B | Store 4 MiB | Store 1 MiB | Load Q1 | Load Q4 | Load Q16 | E2 Q1 TP1/TP8 |
-|---|---|---|---|---|---|---|---|
-| RAID0 + fs_native | 45 to 50 | 37.7 to 39.3 | 9.5 to 10.8 | 48.7 to 51.3 | 53.8 to 54.9 | 50.1 to 53.3 | 4.1 / 1.3 ms |
-| per-device + routing | 43.4 to 48.8 | 46.9 to 48.2 | 11.8 to 12.0 | 17.3 to 29.4 | 37.9 to 51.0 | 44.8 to 51.8 | 9.6 / 3.2 ms |
-| kvlog v4 (PSP) | 41.6 to 48.7 | 27.0 to 38.7 | 8.6 | 17.2 to 43.5 | 52.2 to 54.5 | 49.1 to 53.1 | 9.5 / 2.2 ms |
+E6 open loop (TTFT p50/p99, ms):
 
-E6 open-loop (H100 model; TTFT is p50/p99):
+| Workload | kvlog | fs_native | raw_block |
+|---|---|---|---|
+| 70B TP8, cache hit 0.5 | 78 / 193 | 79 / 188 | 102 / 267 |
+| 70B TP8, cache hit 0.9 | 96 / 244 | 96 / 222 | 118 / 359 |
+| 8B TP1, cache hit 0.5 | 43 / 69 | 43 / 69 | 78 / 301 |
+| 8B TP1, cache hit 0.9 | 54 / 98 | 54 / 96 | 149 / 428 |
 
-| System | 70B cp0.5 | 70B cp0.9 | 8B cp0.9 | store p99 |
-|---|---|---|---|---|
-| RAID0 + fs_native | 78/193 ms | 138/315 ms | 85/300 ms | 6.8 to 9.8 ms |
-| kvlog v4 | 81/207 ms | 145/356 ms | 148/458 ms | 17 to 62 ms |
-| per-device modulo | 100/221 ms | 182/524 ms | 10470/11294 ms | 278 ms |
-| per-device rr | 126/273 ms | 236/605 ms | 12130/13224 ms | 259 ms |
+Mixed read/write at 40 GB/s offered: kvlog and fs_native are within 1 to
+4 % in throughput at every write share; kvlog's read p99 is higher at 40 to
+60 % writes (230 to 275 against 157 to 162 ms).
+
+Faults and pressure (4 MiB TP8 chains):
+
+| Scenario | kvlog | fs_native on md RAID0 |
+|---|---|---|
+| SIGKILL during store, 5 seeded trials | 100 % of acknowledged chunks hit, 0 bad of 91345 checked | 100 %, 0 bad of 112332 |
+| Drive missing at reopen | serves and stores on 7 drives | array does not assemble |
+| Drive fails at runtime | stores continue (12.2 GB/s), earlier TP8 data lost | XFS shuts down |
+| 256 GiB into 240 GiB | 0 partial gangs, peak within cap | 16 partial gangs, peak 5 % over cap |
 
 What this shows:
 
-- RAID0 is the raw ceiling. It wins Q1, short-request latency, store p99
-  and the open-loop tail. kvlog concedes those cells.
-- Per-device adapters plus routing lose request-level parallelism: Q1 17.3
-  to 29.4 GB/s, and both routing variants collapse under the 8B open-loop
-  load (TTFT of 6 to 12 seconds, thousands of dropped arrivals for rr).
-  This is the measured rebuttal to the #3210 direction on this node.
-- kvlog is competitive on large-object store and Q4/Q16. Its weak cells are
-  1 MiB and 4 MiB store, where per-object work dominates.
-- The value claim therefore rests on the properties RAID0 and object-level
-  file caches do not have: gang/prefix closure, durable delete, crash
-  recovery, device failure isolation, and TP-aware placement. S1 to S4
-  measure those.
+- kvlog matches tuned md RAID0 + `fs_native` on large-object throughput and
+  open-loop TTFT p50, and is faster on 1 MiB store and one-chunk latency.
+  It is 4 to 6 % lower on 4 to 80 MiB store and has higher tails under
+  mixed load.
+- The value claim rests on what RAID0 and object-level file caches do not
+  have: gang and prefix closure, durable delete, crash recovery without a
+  journal, and per-device failure isolation.
 
-Scenarios on the 15 drives (v4):
+Per-device adapters plus routing (the #3210 direction) were measured on the
+15-drive node with the same harness: load Q1 17.3 to 29.4 GB/s and Q16 44.8
+to 51.8 GB/s, against 48.7 to 51.3 and 50.1 to 53.3 for md RAID0, and both
+routing variants collapse under the 8B open-loop load (TTFT of 6 to 12 s).
+They lose request-level parallelism.
 
-| Scenario | Result |
-|---|---|
-| S1 startup device failure | adapter starts on the other devices; 64 chains stored/loaded |
-| S2 runtime device failure | busiest device failed; 0 partial gangs, 0 bad payloads, 64 new chains stored |
-| S3 clean restart | 2.0 s recovery; 4096 complete gangs, 0 partial, 0 bad |
-| S3 crash (SIGKILL) | 2.4 s recovery; 3520 complete, 0 partial, 576 absent, 0 bad |
-| S4 capacity pressure | 60 segments reclaimed; 2176 complete, 0 partial, 1920 absent, 0 bad |
-
-Rate-controlled mixed read/write (40 GB/s offered total; achieved mix and
-per-side p99):
-
-| Target write % | Achieved write % | Read GB/s | Write GB/s | Read p99 ms | Write p99 ms |
-|---|---|---|---|---|---|
-| 0 | 0.0 | 31.8 | 0.0 | 267 | - |
-| 20 | 19.2 | 25.2 | 6.0 | 296 | 318 |
-| 40 | 38.6 | 18.7 | 11.7 | 351 | 144 |
-| 60 | 56.8 | 12.3 | 16.2 | 487 | 187 |
-| 80 | 73.3 | 6.1 | 16.6 | 616 | 591 |
-| 100 | 100 | 0.0 | 18.9 | - | 125 |
-
-The mix tracks the offer; neither side collapses while the other dominates.
 ## 6. Related work
 
 - LMCache #3210 (one adapter per device plus routing), #4260 (hash
@@ -462,10 +453,9 @@ and its KV-cache semantics.
 
 ## 7. Limitations
 
-- Single-request latency is worse than RAID0 because a short request is not
-  split across every drive by design.
-- The 1 MiB store numbers above are the Python engine's, limited by
-  per-object Python work; the Rust engine's 15-drive numbers are pending.
+- A failed drive keeps the pool available but loses most of the data
+  stored before: placement spreads a TP gang over all drives. Retention
+  through a drive failure needs redundancy, which is not implemented.
 - Steady-state device WAF is not measured yet; the current WAF 1.000 is a
   fresh-fill result.
 - Parent links, orphan-suffix cleanup, proven reinsertion, TLC/QLC

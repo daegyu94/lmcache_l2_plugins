@@ -1794,11 +1794,11 @@ impl Device {
         (s.reads.len(), s.writes.len())
     }
 
-    /// Stop the workers, fail pending ops, join, write the clean marker
-    /// (see `mark_clean`). Dropping a device never writes the marker.
-    /// Stop the workers and write the clean marker. Only the first call
-    /// marks clean: a device already shut down (crash path, earlier close)
-    /// may now belong to a newer pool that holds it open and dirty.
+    /// Stop the workers, fail pending ops, join, and write the clean marker
+    /// (see `mark_clean`). Only the first call marks clean: a device already
+    /// shut down (crash path, earlier close) may now belong to a newer pool
+    /// that holds it open and dirty. Dropping a device never writes the
+    /// marker.
     pub fn close(&self) {
         if self.shutdown() {
             self.mark_clean();

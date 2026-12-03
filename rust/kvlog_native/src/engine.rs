@@ -1328,9 +1328,6 @@ impl Engine {
         }
     }
 
-    /// Forget `keys` durably: tombstones on every healthy device, then the
-    /// entries are announced dropped. Blocks; gives up silently (the
-    /// controller may retry) as the Python adapter does.
     /// One reclaim pass with the given watermarks (default: configured);
     /// whether it freed a segment. A test seam (Python `_reclaim_once`).
     pub fn reclaim_once(&self, low: Option<f64>, high: Option<f64>) -> bool {
@@ -1341,6 +1338,9 @@ impl Engine {
         )
     }
 
+    /// Forget `keys` durably: tombstones on every healthy device, then the
+    /// entries are announced dropped. Blocks; gives up silently (the
+    /// controller may retry) as the Python adapter does.
     pub fn delete(&self, keys: &[Key]) {
         // Closing: the devices are stopping and the eventfds may be gone.
         if let Some(_submitting) = self.inner.enter() {
