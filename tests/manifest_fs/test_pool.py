@@ -643,6 +643,78 @@ def test_file_names_are_never_reused_across_restarts(root):
     pool.close()
 
 
+def test_a_store_past_its_deadline_drops_and_writes_nothing(root, monkeypatch):
+    """A store that starts after its deadline fails at once: it drops no
+    published segment for room and writes nothing."""
+    pool = make_pool(root)
+    _fill(pool, 0, 12)  # full: the next segment would need a drop
+    writes = []
+    real = fmt.pwrite_full
+    monkeypatch.setattr(fmt, "pwrite_full", lambda *a: writes.append(1) or real(*a))
+    late = time.monotonic() - 1
+    assert pool.store([item(100, QUARTER)], late) == ([], False)
+    assert pool.status()["dropped_segments"] == 0 and writes == []
+    for i in range(12):
+        assert read_back(pool, item(i, QUARTER))[0] is None
+    pool.close()
+
+
+class _ClockPassing:
+    """``time`` whose monotonic() is 0 for ``good`` calls, then 100."""
+
+    def __init__(self, good):
+        self.good = good
+
+    def monotonic(self):
+        self.good -= 1
+        return 0.0 if self.good >= 0 else 100.0
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def test_a_store_expiring_after_placement_leaves_no_capacity_held(root, monkeypatch):
+    """A batch whose deadline passes after it placed its objects writes and
+    publishes nothing, and seals what it placed into: the empty segment is
+    removed, so it holds no capacity until the next drop."""
+    pool = make_pool(root)
+    monkeypatch.setattr(pool_mod, "time", _ClockPassing(1))  # the start check
+    assert pool.store([item(i, QUARTER) for i in range(4)], 1.0) == ([], False)
+    monkeypatch.undo()
+    st = pool.status()
+    assert st["expired_stores"] == 1
+    assert st["segments"] == 0 and st["used_bytes"] == 0
+    assert not pool._placing and not pool._writing
+    for i in range(4):  # the same keys store normally afterwards
+        assert pool.store([item(i, QUARTER)])[1]
+    pool.close()
+
+
+def test_a_read_past_its_deadline_leaves_dst_untouched(root, monkeypatch):
+    """The deadline is checked right before the read into ``dst``, after a
+    slow open of the segment (own and peer reads both go through
+    read_object)."""
+    pool = make_pool(root)
+    it = item(1, QUARTER)
+    ((_, e),) = pool.store([it])[0]
+    pool.close()
+    pool = make_pool(root)  # no cached fd: the read opens the segment
+    real = fmt.open_file
+
+    def slow_open(path, flags):
+        time.sleep(0.3)
+        return real(path, flags)
+
+    monkeypatch.setattr(fmt, "open_file", slow_open)
+    dst = memoryview(bytearray(b"\x07" * QUARTER))
+    deadline = time.monotonic() + 0.1  # passes during the open
+    assert pool.read(it[0], e, dst, 7, deadline) == "expired"
+    assert bytes(dst) == b"\x07" * QUARTER
+    monkeypatch.undo()
+    assert pool.read(it[0], e, dst, 7, time.monotonic() + 60) is None
+    pool.close()
+
+
 def test_a_malformed_super_fails_a_drop_closed(root):
     """A super copy no owner writes (CRC-valid, naming another epoch's log)
     found before a DROP commits fails the store like a log error: nothing is

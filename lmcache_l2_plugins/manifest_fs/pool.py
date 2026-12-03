@@ -163,6 +163,7 @@ def read_object(
     dst: memoryview,
     fmt_fp: int,
     gate: Optional[LoadFirst] = None,
+    deadline: Optional[float] = None,
 ) -> Optional[str]:
     """Read and validate one object into ``dst``.
 
@@ -171,21 +172,27 @@ def read_object(
     with fingerprint ``fmt_fp``. Bytes outside ``dst`` are never written; on
     a miss ``dst`` may hold garbage.
 
+    Args:
+        deadline: ``time.monotonic()`` after which ``dst`` may hold another
+            object (its buffer reused): checked right before the read.
+
     Returns:
         None on success, else the miss reason: ``length``, ``fmt``, ``short``,
-        ``crc``, ``einval`` or ``errno``.
+        ``crc``, ``einval``, ``errno`` or ``expired``.
     """
     if dst.nbytes != e.length:
         return "length"
     if fmt_fp != e.fmt_fp:
         return "fmt"
-    if gate is None:
-        return _read_object(fd, khash, e, dst)
-    gate.read_begin()
+    if gate is not None:
+        gate.read_begin()
     try:
+        if deadline is not None and time.monotonic() > deadline:
+            return "expired"
         return _read_object(fd, khash, e, dst)
     finally:
-        gate.read_end()
+        if gate is not None:
+            gate.read_end()
 
 
 def _read_object(fd: int, khash: bytes, e: Entry, dst: memoryview) -> Optional[str]:
@@ -429,7 +436,7 @@ class OwnerPool:
         self._rr = 0
         self._seg_n = 0
         self._closed = False
-        self.counts = {"dropped_segments": 0, "sealed": 0}
+        self.counts = {"dropped_segments": 0, "sealed": 0, "expired_stores": 0}
         self._freed = 0  # times the segments' total size went down
         _makedirs(self.dir)
         # fcntl locks never conflict within a process: guard a second owner here.
@@ -471,7 +478,9 @@ class OwnerPool:
         return self._sb.epoch
 
     def store(
-        self, items: list[tuple[bytes, str, memoryview, int]]
+        self,
+        items: list[tuple[bytes, str, memoryview, int]],
+        deadline: Optional[float] = None,
     ) -> tuple[list[tuple[int, Entry]], bool]:
         """Write a batch, then publish it with one synced append (group commit).
 
@@ -482,12 +491,16 @@ class OwnerPool:
         Args:
             items: ``(key_hash, storage_key, payload, fmt_fp)`` per object;
                 indexed keys are skipped (they count as stored).
+            deadline: ``time.monotonic()`` after which the payloads may no
+                longer hold the objects (their buffers may be reused): a
+                batch whose writes end later publishes nothing.
 
         Returns:
             ``(stored, ok)``: indices and entries of the published objects;
             ``ok`` is False if an object was not published: a write or the
-            publish failed, the pool is full of segments still being written,
-            or a concurrent store of the same key has not published it yet.
+            publish failed, the deadline passed, the pool is full of segments
+            still being written, or a concurrent store of the same key has
+            not published it yet.
 
         Raises:
             ValueError: An object exceeds ``max_object_bytes`` or a key
@@ -504,6 +517,9 @@ class OwnerPool:
                 )
             if len(skey.encode()) > fmt.MAX_KEY_BYTES:
                 raise ValueError("storage key longer than %d bytes" % fmt.MAX_KEY_BYTES)
+        if deadline is not None and time.monotonic() > deadline:
+            self._expired_store()  # nothing to drop or write for
+            return [], False
         if self.log_error is not None:
             # Nothing could be published: try a new log first, else fail
             # before writing data or dropping segments for it.
@@ -536,10 +552,15 @@ class OwnerPool:
                         n += 1
                 if n == len(items):
                     break
+                if deadline is not None and time.monotonic() > deadline:
+                    ok = False  # never drop published objects for it
+                    if not placed:  # else counted after its skipped writes
+                        self._expired_store()
+                    break
                 if not self._evict_one(seen):  # nothing can drop: the rest fail
                     ok = False
                     break
-            stored, published = self._write_and_publish(placed)
+            stored, published = self._write_and_publish(placed, deadline)
             # Before _release: a segment drops only after its stores are reported.
             self._report()
             return stored, ok and published
@@ -577,19 +598,28 @@ class OwnerPool:
             _unlink(os.path.join(self.dir, fmt.seg_name(seg)))
 
     def _write_and_publish(
-        self, placed: list[tuple[int, bytes, str, memoryview, Entry]]
+        self,
+        placed: list[tuple[int, bytes, str, memoryview, Entry]],
+        deadline: Optional[float] = None,
     ) -> tuple[list[tuple[int, Entry]], bool]:
+        def expired() -> bool:
+            return deadline is not None and time.monotonic() > deadline
+
         def write(
             item: tuple[int, bytes, str, memoryview, Entry],
         ) -> Optional[tuple[int, bytes, str, Entry]]:
             i, khash, skey, src, at = item
+            if expired():
+                return None  # its payload may be another object's now
             crc, digest = fmt.payload_checks(
                 src, at.seg, at.off, khash, at.length, at.fmt_fp
             )
             e = Entry(at.seg, at.off, at.length, at.fmt_fp, crc, digest)
             try:
-                self.gate.write_begin()
+                self.gate.write_begin()  # may wait for loads
                 try:
+                    if expired():
+                        return None
                     write_object(self._seg_fd(e.seg), khash, e, src)
                 finally:
                     self.gate.write_end()
@@ -611,8 +641,17 @@ class OwnerPool:
         else:
             results = [write(item) for item in placed]
         written = [r for r in results if r is not None]
-        ok = len(written) == len(placed)
         fault("store.after_data")
+        if placed and expired():
+            # The payloads were read when their buffers may have held other
+            # objects: publishing could name those bytes by these keys. Seal
+            # the segments holding the ranges left unwritten or unpublished,
+            # as after a failed write, so they do not hold capacity.
+            for seg in {at.seg for *_, at in placed}:
+                self._seal(seg)
+            self._expired_store()
+            written = []
+        ok = len(written) == len(placed)
         batch = _Batch(
             [fmt.encode_put(k, e, s) for _, k, s, e in written],
             [(k, s, e) for _, k, s, e in written],
@@ -623,6 +662,11 @@ class OwnerPool:
         stored = [(i, e) for i, _, _, e in written] if batch.ok else []
         return stored, ok and (batch.ok or not written)
 
+    def _expired_store(self) -> None:
+        logger.warning("manifest_fs: a store outlived its deadline; nothing published")
+        with self._lock:
+            self.counts["expired_stores"] += 1
+
     def lookup(self, khash: bytes) -> Optional[Entry]:
         """The entry of an own key, or None."""
         with self._lock:
@@ -630,14 +674,19 @@ class OwnerPool:
             return got[0] if got else None
 
     def read(
-        self, khash: bytes, e: Entry, dst: memoryview, fmt_fp: int
+        self,
+        khash: bytes,
+        e: Entry,
+        dst: memoryview,
+        fmt_fp: int,
+        deadline: Optional[float] = None,
     ) -> Optional[str]:
         """Read an own object (see ``read_object``)."""
         try:
             fd = self._seg_fd(e.seg)
         except (OSError, KeyError):
             return "errno"  # its segment dropped meanwhile
-        return read_object(fd, khash, e, dst, fmt_fp, self.gate)
+        return read_object(fd, khash, e, dst, fmt_fp, self.gate, deadline)
 
     def discard(self, khash: bytes, e: Entry) -> Optional[str]:
         """Delete entry ``e`` of ``khash`` if it is still current (self-heal).

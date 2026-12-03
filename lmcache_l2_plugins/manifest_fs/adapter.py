@@ -20,8 +20,10 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any, Callable, Optional
 import logging
+import math
 import re
 import threading
+import time
 
 if TYPE_CHECKING:
     from lmcache.v1.distributed.internal_api import (
@@ -83,7 +85,12 @@ def _order(e: fmt.Entry) -> tuple[int, int, int, int]:
 
 def _positive(d: dict, name: str, default: Any, kind: type) -> Any:
     value = d.get(name, default)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
         raise ValueError("%s must be a positive number" % name)
     if kind is int and value != int(value):
         raise ValueError("%s must be an integer" % name)
@@ -119,6 +126,7 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
         miss_refresh_ms: int = 20,
         sync_log: bool = True,
         load_priority: bool = True,
+        max_task_age_s: float = 240.0,
     ) -> None:
         super().__init__()
         self.root = root
@@ -131,6 +139,7 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
         self.miss_refresh_ms = miss_refresh_ms
         self.sync_log = sync_log
         self.load_priority = load_priority
+        self.max_task_age_s = max_task_age_s
 
     @classmethod
     def from_dict(cls, d: dict) -> "ManifestFsL2AdapterConfig":
@@ -161,6 +170,7 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
             miss_refresh_ms=_nonnegative(d, "miss_refresh_ms", 20),
             sync_log=_bool(d, "sync_log", True),
             load_priority=_bool(d, "load_priority", True),
+            max_task_age_s=_positive(d, "max_task_age_s", 240.0, float),
         )
 
     @classmethod
@@ -192,6 +202,10 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
             "- miss_refresh_ms (int): a lookup miss refreshes the other pools "
             "not refreshed within this time, at most once per this time (0: "
             "only every refresh_ms; default 20)\n"
+            "- max_task_age_s (float): a store publishes nothing and a load "
+            "reads nothing into L1 once its task is this old, as LMCache may "
+            "then reuse the task's L1 buffers; keep it below the L1 "
+            "read_ttl_seconds, 300 by default (default 240)\n"
             "Set shared: true on the outer plugin entry when several "
             "servers mount the same root."
         )
@@ -276,6 +290,7 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         self._completed_lookup: dict[L2TaskId, Bitmap] = {}
         self._completed_load: dict[L2TaskId, Bitmap] = {}
         self._misses: dict[str, int] = {}
+        self._max_task_age = config.max_task_age_s
         self._workers = ThreadPoolExecutor(
             max_workers=config.num_workers, thread_name_prefix="lmcache-manifest-fs"
         )
@@ -589,8 +604,10 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         self, workers: ThreadPoolExecutor, run: Callable[..., None], *args: Any
     ) -> L2TaskId:
         tid = self._new_task_id()
+        # LMCache holds the task's L1 buffers for a TTL counted from about now.
+        deadline = time.monotonic() + self._max_task_age
         with self._lock:  # with the add, so close() sees every submitted task
-            fut = workers.submit(run, tid, *args)
+            fut = workers.submit(run, tid, deadline, *args)
             self._tasks.add(fut)
         fut.add_done_callback(self._task_done)
         return tid
@@ -610,7 +627,11 @@ class ManifestFsL2Adapter(L2AdapterInterface):
             self._misses[reason] = self._misses.get(reason, 0) + 1
 
     def _run_store(
-        self, tid: L2TaskId, keys: list[ObjectKey], objects: list[MemoryObj]
+        self,
+        tid: L2TaskId,
+        deadline: float,
+        keys: list[ObjectKey],
+        objects: list[MemoryObj],
     ) -> None:
         ok = False
         nbytes = 0
@@ -622,7 +643,8 @@ class ManifestFsL2Adapter(L2AdapterInterface):
                 items.append(
                     (fmt.key_hash(skey), skey, view, fmt.fmt_fingerprint(obj.metadata))
                 )
-            stored, ok = self._pool.store(items)  # reports them via on_stored
+            # Reports them via on_stored.
+            stored, ok = self._pool.store(items, deadline)
             nbytes = sum(e.length for _, e in stored)
         except Exception:
             logger.exception("manifest_fs store task %d failed", tid)
@@ -652,6 +674,7 @@ class ManifestFsL2Adapter(L2AdapterInterface):
     def _run_load(
         self,
         tid: L2TaskId,
+        deadline: float,
         keys: list[ObjectKey],
         objects: list[MemoryObj],
         own_only: bool,
@@ -661,12 +684,15 @@ class ManifestFsL2Adapter(L2AdapterInterface):
 
         def load(key: ObjectKey, obj: MemoryObj) -> tuple[Optional[str], bool]:
             """Read one key: (miss reason or None, whether it was own)."""
+            if time.monotonic() > deadline:
+                # LMCache may have given the L1 buffer to another object.
+                return "expired", False
             khash = _hash(key)
             e = self._pool.lookup(khash)
             dst = memoryview(obj.byte_array).cast("B")
             fp = fmt.fmt_fingerprint(obj.metadata)
             if e is not None:
-                reason = self._pool.read(khash, e, dst, fp)
+                reason = self._pool.read(khash, e, dst, fp, deadline)
                 if reason in ("short", "crc"):
                     # Self-heal: the stored bytes are not this object.
                     self._pool.discard(khash, e)  # reports via on_deleted
@@ -675,7 +701,7 @@ class ManifestFsL2Adapter(L2AdapterInterface):
                 # Gone since submit: this task runs on the own pool's
                 # threads, which never wait on another pool's files.
                 return "absent", False
-            return self._peers.read(khash, dst, fp), False
+            return self._peers.read(khash, dst, fp, deadline), False
 
         try:
             pairs = list(zip(keys, objects, strict=True))

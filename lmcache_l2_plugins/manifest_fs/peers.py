@@ -182,13 +182,20 @@ class PeerSet:
                     return True
         return False
 
-    def read(self, khash: bytes, dst: memoryview, fmt_fp: int) -> Optional[str]:
+    def read(
+        self,
+        khash: bytes,
+        dst: memoryview,
+        fmt_fp: int,
+        deadline: Optional[float] = None,
+    ) -> Optional[str]:
         """Validated read of a peer object into ``dst``.
 
         Returns:
             None on success, else the miss reason: ``absent``, ``busy`` (too
             many stuck peer reads), ``errno`` (its segment is gone) or a
-            reason of ``read_object``.
+            reason of ``read_object`` (``expired``: past ``deadline``, no
+            further peer is tried).
         """
         reason = "absent"
         for peer in self._snapshot():
@@ -205,11 +212,11 @@ class PeerSet:
                 except OSError:
                     reason = "errno"  # dropped meanwhile; another peer may have it
                     continue
-                reason = read_object(fd, khash, e, dst, fmt_fp, self._gate)
+                reason = read_object(fd, khash, e, dst, fmt_fp, self._gate, deadline)
             finally:
                 self._exit_read(peer)
-            if reason is None:
-                return None
+            if reason is None or reason == "expired":
+                return reason
         return reason
 
     def tick(self) -> None:
