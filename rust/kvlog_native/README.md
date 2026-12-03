@@ -12,7 +12,7 @@ the other.
 - `format.rs`: superblock, segment header, object/tombstone records,
   identity (xxh3-128) and gang (xxh3-64) hashes.
 - `device.rs`: one device or file. Superblock load/format, clean marker,
-  scan with bounded resync (1 MiB probes at 4 KiB candidates, 128 MiB),
+  scan with resync to the end of the segment (1 MiB probes at 4 KiB candidates),
   allocate/release, run I/O through io_uring (O_DIRECT with page-aligned
   scratch when `use_odirect`), and the read-first I/O queue with
   read/write in-flight budgets and write aging.
