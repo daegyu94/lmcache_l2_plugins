@@ -1,0 +1,6 @@
+# Packaging and CPU verification requirements for this plugin only.
+dependencies = ["lmcache>=0.5.7", "xxhash>=3.0"]
+
+[verification]
+imports = ["lmcache_l2_plugins.kvlog"]
+dependencies = []
