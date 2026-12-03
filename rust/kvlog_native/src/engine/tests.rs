@@ -266,6 +266,30 @@ fn prefix_striped_placement_balances_any_prefix() {
     assert_eq!(stats(&e).hint_hits, chunks * world);
 }
 
+/// Review f5: an infinite hint ttl used to panic in lookup (`now + ttl`)
+/// after taking locks. Hints now never expire with it.
+#[test]
+fn infinite_hint_ttl_keeps_hints() {
+    let (chunks, world) = (4u64, 2u64);
+    let e = Engine::open(Config {
+        stripe_unit_target_bytes: 1,
+        chain_hint_ttl_sec: f64::INFINITY,
+        ..cfg(&devices("psp_inf_ttl", 2, 4))
+    })
+    .unwrap();
+    let rows: Vec<Vec<Key>> = (0..world)
+        .map(|r| (0..chunks).map(|c| key(c, r, world, 0)).collect())
+        .collect();
+    let flat: Vec<Key> = rows.concat();
+    assert!(!lookup(&e, &flat).iter().any(|x| *x));
+    for row in &rows {
+        store(&e, row, &mut objs(&[4096; 4], 0));
+    }
+    assert_eq!(stats(&e).hint_hits, chunks * world);
+    assert!(lookup(&e, &flat).iter().all(|x| *x));
+    e.unlock(&flat);
+}
+
 #[test]
 fn hash_placement_is_available_for_comparison() {
     let e = Engine::open(Config {

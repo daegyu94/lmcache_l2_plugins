@@ -325,7 +325,14 @@ class KvlogNativeL2Adapter(L2AdapterInterface):
     # ------------------------------------------------------------------
 
     def delete(self, keys: list[ObjectKey]) -> None:
-        """Forget ``keys`` durably; listeners hear it before this returns."""
+        """Forget ``keys`` durably; listeners hear it before this returns.
+
+        Best effort, and it may return with keys still present (the
+        controller may retry): a locked key, or a key stored again with a
+        later seq, stays; if an earlier store of any key is still in flight
+        past ``delete_wait_ms``, or tombstone space cannot be reserved, the
+        whole call keeps its keys.
+        """
         if not keys:
             return
         self._engine.delete(_encode(keys))

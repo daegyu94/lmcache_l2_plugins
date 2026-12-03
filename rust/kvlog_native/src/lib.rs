@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Native segment-log connector for the kvlog L2 adapter.
+//! Rust engine of the kvlog L2 adapter.
 //!
-//! The Python shell owns the LMCache API and placement policy. This crate
-//! owns the on-disk bytes: a pool directory with `super`, `log`, and
-//! `segment.<idx>` files. Every segment file starts with a 16 KiB segment
-//! header and holds object/tombstone records, mirroring the Python v4
-//! format. The Python adapter uses the same seq/tombstone rules.
+//! `format` (on-disk records), `device` (one io_uring segment log per
+//! device), `engine` (index, placement, gangs, reclaim, recovery) and the
+//! pyo3 binding `NativeEngine` (`pyengine`), which the Python shell uses.
+//! See docs/design/kvlog/native-port.md.
 //!
-//! This is stage 1 of the transition in docs/design/kvlog/rust_port.md:
-//! buffered file I/O first; O_DIRECT and the native index follow.
+//! `NativePool` below is the earlier file-backed connector (a pool
+//! directory with `super`, `log` and `segment.<idx>` files, buffered I/O);
+//! the adapter does not use it.
 
 pub mod device;
 pub mod engine;

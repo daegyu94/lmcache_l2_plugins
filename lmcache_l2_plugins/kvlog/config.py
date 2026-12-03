@@ -149,7 +149,8 @@ class KvlogL2AdapterConfig(L2AdapterConfigBase):
         if high <= low:
             raise ValueError("reclaim_high_watermark must exceed the low one")
         ttl = d.get("chain_hint_ttl_sec", 300.0)
-        if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or ttl <= 0:
+        # `not ttl > 0` also refuses NaN; an infinite ttl never expires.
+        if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not ttl > 0:
             raise ValueError("chain_hint_ttl_sec must be positive")
         return cls(
             pool_name=pool_name,

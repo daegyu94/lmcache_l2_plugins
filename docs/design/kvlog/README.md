@@ -456,6 +456,12 @@ and its KV-cache semantics.
 - A failed drive keeps the pool available but loses most of the data
   stored before: placement spreads a TP gang over all drives. Retention
   through a drive failure needs redundancy, which is not implemented.
+- Gang closure covers the ranks indexed when a gang is dropped (reclaim,
+  device failure, a torn payload). A rank whose write is still in flight
+  then is indexed without its dropped siblings when it lands. Its bytes
+  are its own, so no wrong data is served: LMCache uses it only for a
+  chunk whose other ranks it finds in L1 or L2; otherwise it costs space
+  until it is evicted or its segment is reclaimed.
 - Steady-state device WAF is not measured yet; the current WAF 1.000 is a
   fresh-fill result.
 - Parent links, orphan-suffix cleanup, proven reinsertion, TLC/QLC

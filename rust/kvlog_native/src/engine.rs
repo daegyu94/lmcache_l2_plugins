@@ -296,8 +296,11 @@ struct Entry {
     /// above then name piece 0 and `length` is the whole object.
     pieces: Vec<Spot>,
     /// Another copy of this write (same seq) is on the media: it landed on
-    /// a device that failed under it and was retried here. A gang drop
-    /// then always tombstones it, as if it reached outside its segment.
+    /// a device that failed under it and was retried here. A gang drop of
+    /// two or more members then tombstones it on its device if healthy,
+    /// as if it reached outside its segment. Alone in its gang it gets
+    /// none: the other copy, if its device comes back, restores the same
+    /// bytes as a lone object.
     orphan: bool,
 }
 
@@ -317,7 +320,8 @@ struct Hint {
     pos: usize,
     ranks: usize,
     rank: usize,
-    expires: Instant,
+    /// When the lookup made it; it expires `chain_hint_ttl_sec` later.
+    made: Instant,
 }
 
 /// Bounded, insertion-ordered hint map (Python's OrderedDict).
@@ -1726,7 +1730,7 @@ impl Inner {
             .div_ceil(length.max(1))
             .max(1) as usize;
         if let Some(h) = st.hints.pop(ident) {
-            if h.expires >= Instant::now() {
+            if h.made.elapsed().as_secs_f64() <= self.cfg.chain_hint_ttl_sec {
                 st.stats.hint_hits += 1;
                 return (
                     h.base,
@@ -1763,7 +1767,8 @@ impl Inner {
                 });
             chains[id].1.entry(k.kv_rank).or_default().push(i);
         }
-        let expires = Instant::now() + Duration::from_secs_f64(self.cfg.chain_hint_ttl_sec);
+        // No `now + ttl`: any ttl, however large, cannot overflow `Instant`.
+        let made = Instant::now();
         for (ranks, rows) in chains {
             let ranks = ranks as usize;
             let ordered: Vec<&Vec<usize>> = rows.values().collect();
@@ -1811,7 +1816,7 @@ impl Inner {
                             pos,
                             ranks,
                             rank,
-                            expires,
+                            made,
                         },
                     );
                 }

@@ -987,3 +987,17 @@ def test_wait_closed_returns_after_a_listener_close(tmp_path):
     assert adapter.wait_closed(10)
     assert not adapter._event_thread.is_alive()
     assert _marker(paths[0]) == b"KVLOGCLEAN"
+
+
+@pytest.mark.parametrize("ttl", [float("nan"), 0, -1.0])
+def test_chain_hint_ttl_must_be_positive(tmp_path, ttl):
+    # Review f5: NaN passed the old `ttl <= 0` check.
+    with pytest.raises(ValueError, match="chain_hint_ttl_sec"):
+        _config(_devices(tmp_path, 1, 2), chain_hint_ttl_sec=ttl)
+
+
+def test_infinite_chain_hint_ttl_is_accepted(tmp_path):
+    adapter = KvlogNativeL2Adapter(
+        _config(_devices(tmp_path, 1, 2), chain_hint_ttl_sec=float("inf"))
+    )
+    adapter.close()
