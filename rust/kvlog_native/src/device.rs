@@ -254,6 +254,8 @@ fn split(v: &[libc::iovec], off: u64, max: usize) -> Vec<Part> {
 pub struct RunIo {
     write: bool,
     off: u64,
+    /// The whole run as one vector, for `run_sync`.
+    #[cfg(test)]
     iov: Vec<libc::iovec>,
     parts: Vec<Part>,
     total: usize,
@@ -276,6 +278,7 @@ impl RunIo {
             write: false,
             off: 0,
             parts: split(&v, 0, usize::MAX),
+            #[cfg(test)]
             iov: v,
             total: buf.len(),
             plans: Vec::new(),
@@ -1589,6 +1592,7 @@ impl Device {
             write: true,
             off,
             parts: split(&v, off, self.max_io),
+            #[cfg(test)]
             iov: v,
             total,
             plans,
@@ -1649,6 +1653,7 @@ impl Device {
             write: false,
             off,
             parts: split(&v, off, self.max_io),
+            #[cfg(test)]
             iov: v,
             total,
             plans,
@@ -1697,8 +1702,9 @@ impl Device {
         Ok((ok, false))
     }
 
-    /// Run a request synchronously (`preadv`/`pwritev`), outside the ring:
-    /// for callers without an I/O thread (`NativeV4Device`, tests).
+    /// Run a request synchronously (`preadv`/`pwritev`), outside the ring
+    /// (tests).
+    #[cfg(test)]
     fn run_sync(&self, io: &RunIo) -> io::Result<usize> {
         #[allow(unused_mut)]
         let mut fd = self.file.as_raw_fd();
@@ -1722,6 +1728,7 @@ impl Device {
 
     /// Write contiguous objects at `off` synchronously:
     /// `(per-object ok, device failed)`.
+    #[cfg(test)]
     pub fn write_run(
         &self,
         off: u64,
@@ -1733,6 +1740,7 @@ impl Device {
     }
 
     /// Read contiguous objects at `off` synchronously (see `finish_read`).
+    #[cfg(test)]
     pub fn read_run(&self, off: u64, items: &mut [ReadItem<'_>]) -> io::Result<(Vec<bool>, bool)> {
         let io = self.prepare_read(off, items);
         let res = self.run_sync(&io);
@@ -1742,6 +1750,7 @@ impl Device {
     /// Read `length` payload bytes of the object at segment offset `off`;
     /// an invalid header, other length or payload hash mismatch (a torn
     /// write) is `InvalidData`, never returned bytes.
+    #[cfg(test)]
     pub fn read_payload(&self, seg: usize, off: u64, length: u64) -> io::Result<Vec<u8>> {
         let span = object_span(length, self.align) as usize;
         let mut b = AlignedBuf::new(span);

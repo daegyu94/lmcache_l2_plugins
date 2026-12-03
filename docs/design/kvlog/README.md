@@ -1,9 +1,8 @@
 # kvlog: a KV-aware, log-structured multi-NVMe L2 adapter
 
 Status: implemented in Rust (`rust/kvlog_native`) behind a thin Python L2
-shell, and under evaluation (2026-12-03). The Korean draft `design.ko.md` is
-the long-form design; this note is the English summary that ships with the
-plugin; `native-port.md` lists the engine's contract and tests.
+shell, and under evaluation (2026-12-03). This note is the design;
+`native-port.md` lists the engine's contract and tests.
 
 ## 1. Problem
 
@@ -442,8 +441,7 @@ They lose request-level parallelism.
   striping), #4752 (rendezvous hashing), #4832 (gang eviction).
 - Mooncake RFC #1772/#1998, Dynamo KVBM, llm-d, SGLang hierarchical cache.
 - Log-structured and KV-aware SSD work: KVell, Range, FDP-CacheLib, SARIA,
-  Gandalf, Swarm, Mooncake. The design document's section 15 has the full
-  list and the delta.
+  Gandalf, Swarm, Mooncake.
 
 The novelty is the combination: chain-position striping, gang- and
 prefix-closed reclaim across independent segment logs with no copying, a

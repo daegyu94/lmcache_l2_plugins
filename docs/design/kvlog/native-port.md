@@ -180,8 +180,8 @@ keeps the L2 API, key encoding, eventfd dispatch and listener plumbing.
 event_efd)`: `submit_store`, `lookup_and_lock`, `submit_load`, `unlock`,
 `touch`, `delete`, `pop_store_results`, `pop_load_results`, `pop_events`,
 `usage`, `list_keys`, `status`, `close`. Python passes key bytes and
-buffers; Rust never holds the GIL during I/O. `NativeV4Device` exposes one
-device (scan, read) for offline checks.
+buffers; Rust never holds the GIL during I/O. `NativeV4Device` lists one
+device's records for the crash tests.
 
 ### 3.3 Threads and the GIL
 
@@ -225,7 +225,7 @@ queue (README section 2.7), where Python held `io_threads_per_device` runs
 and released a run's bytes when it ended. A submit or delete after `close`
 started is refused (failed result, no eventfd write) and a second `close`
 waits for the first. `rust/kvlog_native/README.md` lists the recovery
-differences (sticky dirty marker, payload check in `NativeV4Device`).
+differences (sticky dirty marker).
 
 Review fixes after the oracle was frozen are in the Rust engine only, and
 the differential runs do not reach these races: read pins, owed gang

@@ -80,9 +80,6 @@ class RustEngine:
     def store(self, skeys, datas) -> int:
         return self.wait_store(self.submit_store(skeys, datas))
 
-    def lookup(self, skeys) -> list[bool]:
-        return list(self.e.lookup_and_lock(self._b(skeys))[1])
-
     def load(self, skeys, sizes) -> tuple[list[bool], list[bytes]]:
         bufs = [bytearray(s) for s in sizes]
         tid = self.e.submit_load(self._b(skeys), bufs, list(skeys))
@@ -94,29 +91,8 @@ class RustEngine:
             time.sleep(0.0005)
         return self._load_done.pop(tid), [bytes(b) for b in bufs]
 
-    def unlock(self, skeys) -> None:
-        self.e.unlock(self._b(skeys))
-
-    def touch(self, skeys) -> None:
-        self.e.touch(self._b(skeys))
-
     def delete(self, skeys) -> None:
         self.e.delete(self._b(skeys))
-
-    def reclaim_once(self, low: float, high: float) -> bool:
-        return self.e._reclaim_once(low, high)
-
-    def events(self):
-        # Store and load events carry the names passed above (the string
-        # keys, picked by the engine's key positions); others carry bytes.
-        return [
-            (kind, [k if named else bytes(k).decode() for k in keys], list(sizes))
-            for kind, keys, sizes, named in self.e.pop_events()
-        ]
-
-    def usage(self) -> tuple[int, int, dict[str, int]]:
-        used, cap, salts = self.e.usage()
-        return used, cap, dict(salts)
 
     def live(self) -> dict[str, int]:
         return {bytes(k).decode(): s for k, s in self.e.list_keys()}
@@ -126,9 +102,6 @@ class RustEngine:
 
     def close(self) -> None:
         self.e.close()
-
-
-ENGINES = {"rust": RustEngine}
 
 
 def settle(eng, quiet: float = 0.3, timeout: float = 20.0) -> None:

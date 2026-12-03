@@ -21,7 +21,7 @@ import threading
 import time
 
 # Third Party
-from engines import ENGINES, payload, settle  # the script's own directory
+from engines import RustEngine, payload, settle  # the script's own directory
 
 
 def die() -> None:
@@ -46,12 +46,12 @@ def store_all(eng, items, version, log, tag, per_call=16) -> None:
 
 
 def main() -> None:
-    engine, spec_path = sys.argv[1], sys.argv[2]
+    spec_path = sys.argv[2]  # argv[1] names the engine (always rust)
     spec = json.loads(open(spec_path).read())
     log = Journal(spec["journal"])
     scenario = spec["scenario"]
     delay = spec.get("delay_ms", 0) / 1000
-    eng = ENGINES[engine](spec["config"])
+    eng = RustEngine(spec["config"])
     log("open")
     store_all(eng, spec["base"], 1, log, "stored")
 

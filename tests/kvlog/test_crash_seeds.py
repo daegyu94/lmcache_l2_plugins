@@ -162,7 +162,7 @@ def _copy(src: Path, dst: Path) -> list[str]:
 def _reopen(engine: str, paths: list[str]):
     """Recover ``paths`` with ``engine``; live set, loads, and torn drops."""
     cfg = E.config(paths, format_if_empty=False, **REOPEN_WATERMARKS)
-    e = E.ENGINES[engine](cfg)
+    e = E.RustEngine(cfg)
     try:
         live = e.live()
         keys = sorted(live)

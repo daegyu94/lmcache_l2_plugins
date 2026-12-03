@@ -20,9 +20,8 @@ the other.
   hints, reclaim, durable delete with tombstones, recovery, failure
   isolation, status counters. Tests in `engine/tests.rs`.
 - `pyengine.rs`: the `NativeEngine` PyO3 class for the Python shell.
-- `lib.rs`: `NativeV4Device` (one device, for offline scans and golden
-  checks) and `NativePool` (a separate file-per-segment DFS experiment,
-  not used by the adapter).
+- `lib.rs`: the module and `NativeV4Device` (one device's records, for
+  the crash tests).
 
 ## Device I/O (io_uring)
 
@@ -57,10 +56,9 @@ the other.
   and `-EAGAIN` are resubmitted; consecutive errors fail the device at
   `fail_threshold`; a full device (no I/O) neither adds nor resets.
 - Only runs use the ring. Superblock, clean marker, segment header,
-  tombstone, scan and `read_payload` I/O stay synchronous `pread`/`pwrite`
-  on the same fd, with aligned buffers. `write_run`/`read_run` (used by
-  `NativeV4Device` and tests) share the run build and classification and
-  issue them with `pwritev`/`preadv`.
+  tombstone and scan I/O stay synchronous `pread`/`pwrite` on the same
+  fd, with aligned buffers. The test-only `write_run`/`read_run` share the
+  run build and classification and issue them with `pwritev`/`preadv`.
 - No SQPOLL (it burns a CPU; one `io_uring_enter` per batch costs
   microseconds against millisecond runs) and no IOPOLL (NVMe
   `poll_queues=0`), no registered buffers (`RLIMIT_MEMLOCK` 8 MiB).
@@ -80,8 +78,6 @@ the other.
   next open resyncs again. Python marks it clean and the next open loses
   the records after the torn one. Rust never writes the marker on drop, on
   a failed scan, or when the pool constructor aborts.
-- `NativeV4Device.read_object` checks the header and payload hash and
-  raises on a torn payload.
 
 ## Dependencies
 
