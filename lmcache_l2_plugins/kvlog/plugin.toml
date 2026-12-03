@@ -1,0 +1,8 @@
+# Packaging and CPU verification requirements for this plugin only.
+# The Rust engine (rust/kvlog_native) is a separate wheel.
+dependencies = ["lmcache>=0.5.7", "lmcache-kvlog-native==0.1.0"]
+
+[verification]
+imports = ["lmcache_l2_plugins.kvlog"]
+# Built from source until the engine wheel is published.
+dependencies = ["./rust/kvlog_native"]

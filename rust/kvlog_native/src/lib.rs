@@ -13,6 +13,7 @@
 pub mod device;
 pub mod engine;
 pub mod format;
+mod pyengine;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -713,6 +714,7 @@ impl NativeV4Device {
 fn kvlog_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<NativePool>()?;
     m.add_class::<NativeV4Device>()?;
+    m.add_class::<pyengine::NativeEngine>()?;
     Ok(())
 }
 

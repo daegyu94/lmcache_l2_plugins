@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "lmcache-kvlog-native"
+# Taken from Cargo.toml.
+dynamic = ["version"]
+description = "Native (Rust, PyO3) engine of the kvlog L2 plugin in lmcache-l2-plugins."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.maturin]
+bindings = "pyo3"
+module-name = "kvlog_native"
+features = ["extension-module"]
