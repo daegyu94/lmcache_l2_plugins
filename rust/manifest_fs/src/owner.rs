@@ -13,6 +13,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -211,7 +212,29 @@ pub struct Owner {
     writing: HashMap<Segment, usize>,
     /// Keys between placement and publish.
     placing: HashSet<Key>,
+    /// The publish whose log append runs on `log_thread`; at most one.
+    commit: Option<Commit>,
+    /// Publishes that ended, by ticket, for `take_finished`.
+    finished: Vec<Finished>,
+    log_thread: Pool,
     _ownership: Ownership,
+}
+
+/// A publish's stores: (ticket, each batch's result, key events).
+pub type Finished = (u64, Vec<StoreResult>, Vec<KeyEvent>);
+
+/// A publish between `publish_start` and its end: the log append runs on
+/// the log thread (and holds the log) while the owner places more stores,
+/// as Python's commit holds only the log lock. Its keys stay in `placing`
+/// and its segments in `writing` until it ends.
+struct Commit {
+    ticket: u64,
+    keys: Vec<Key>,
+    segments: Vec<Segment>,
+    touched: HashSet<Segment>,
+    results: Vec<(String, Vec<bool>)>,
+    indices: Vec<(usize, usize)>,
+    done: mpsc::Receiver<(Log, Vec<Record>, io::Result<()>)>,
 }
 
 /// A placed object's entry (with its checks) and its write's result.
@@ -227,6 +250,7 @@ pub struct Placed {
 
 impl Drop for Owner {
     fn drop(&mut self) {
+        self.settle();
         // Finish the log writer before the pool lock is released.
         if let Some(rotation) = self.rotation.take() {
             let _ = rotation.worker.join();
@@ -383,6 +407,9 @@ impl Owner {
             superseded: false,
             writing: HashMap::new(),
             placing: HashSet::new(),
+            commit: None,
+            finished: Vec::new(),
+            log_thread: Pool::new("log", 1)?,
             _ownership: ownership,
         };
         owner.rotate()?;
@@ -451,7 +478,11 @@ impl Owner {
     }
 
     pub fn maintain_log(&mut self) {
-        if self.superseded || self.published.read().unwrap().log_error.is_some() {
+        // The log thread holds the log: a later call does it.
+        if self.commit.is_some()
+            || self.superseded
+            || self.published.read().unwrap().log_error.is_some()
+        {
             return;
         }
         let result = if self
@@ -480,6 +511,7 @@ impl Owner {
     }
 
     fn rotate(&mut self) -> io::Result<()> {
+        self.settle();
         if let Some(rotation) = self.rotation.take() {
             let healthy = self.published.read().unwrap().log_error.is_none();
             if healthy {
@@ -499,6 +531,7 @@ impl Owner {
     /// Start a new log after a log error; tries are rate-limited because
     /// each may rewrite the compacted index.
     fn try_rotate(&mut self) -> io::Result<()> {
+        self.settle();
         let now = Instant::now();
         if self.superseded || now < self.rotate_after {
             let error = self.published.read().unwrap().log_error.clone();
@@ -581,56 +614,71 @@ impl Owner {
     }
 
     fn append(&mut self, records: &[Record]) -> io::Result<()> {
+        self.settle();
         if records.is_empty() {
             return Ok(());
         }
         if self.superseded {
             return Err(io::Error::other("owner superseded by a newer pool epoch"));
         }
-        let result = (|| {
-            if self.published.read().unwrap().log_error.is_some() {
-                self.try_rotate()?;
+        let result = self
+            .prepare_append(records)
+            .and_then(|sync| Self::append_to(self.log.as_mut().unwrap(), records, sync));
+        self.appended(records, result)
+    }
+
+    /// Before an append: a new log if the current one failed or is full.
+    /// Returns whether the append syncs.
+    fn prepare_append(&mut self, records: &[Record]) -> io::Result<bool> {
+        if self.published.read().unwrap().log_error.is_some() {
+            self.try_rotate()?;
+        }
+        let log = self.log.as_ref().unwrap();
+        // Every record fits a block. Delay exact packing until the
+        // target log is known unless the worst case would cross its cap.
+        let slots = log.cap.saturating_sub(log.next);
+        if records.len() as u64 > slots
+            && (pack(records, &log.sb, log.next).len() / BLOCK) as u64 > slots
+        {
+            self.rotate()?;
+        }
+        let has_drop = records.iter().any(|r| matches!(r, Record::Drop(_)));
+        if has_drop {
+            // The file is unlinked once its DROP commits: a later start of
+            // the pool may index it, and only super tells.
+            self.check_epoch()?;
+        }
+        Ok(self.config.sync_log || has_drop)
+    }
+
+    /// After an append: a running rotation gets the records too; a failed
+    /// append retires the log.
+    fn appended(&mut self, records: &[Record], result: io::Result<()>) -> io::Result<()> {
+        match &result {
+            Ok(()) => {
+                if let Some(rotation) = &mut self.rotation {
+                    rotation.delta.extend_from_slice(records);
+                }
             }
-            let log = self.log.as_ref().unwrap();
-            // Every record fits a block. Delay exact packing until the
-            // target log is known unless the worst case would cross its cap.
-            let slots = log.cap.saturating_sub(log.next);
-            if records.len() as u64 > slots
-                && (pack(records, &log.sb, log.next).len() / BLOCK) as u64 > slots
-            {
-                self.rotate()?;
-            }
-            let has_drop = records.iter().any(|r| matches!(r, Record::Drop(_)));
-            if has_drop {
-                // The file is unlinked once its DROP commits: a later start of
-                // the pool may index it, and only super tells.
-                self.check_epoch()?;
-            }
-            Self::append_to(
-                self.log.as_mut().unwrap(),
-                records,
-                self.config.sync_log || has_drop,
-            )?;
-            if let Some(rotation) = &mut self.rotation {
-                rotation.delta.extend_from_slice(records);
-            }
-            Ok(())
-        })();
-        if let Err(err) = &result {
-            // Retire a log with an uncertain tail. Readers may have observed
-            // all or part of the failed append until the next rotation.
-            let mut published = self.published.write().unwrap();
-            if published.log_error.is_none() {
-                eprintln!("manifest_fs: log append failed; starting a new log: {err}");
-                published.log_error = Some(format!("append failed: {err}"));
-                drop(published);
-                let _ = self.try_rotate();
+            Err(err) => {
+                // Retire a log with an uncertain tail. Readers may have
+                // observed all or part of the failed append until the next
+                // rotation.
+                let mut published = self.published.write().unwrap();
+                if published.log_error.is_none() {
+                    eprintln!("manifest_fs: log append failed; starting a new log: {err}");
+                    published.log_error = Some(format!("append failed: {err}"));
+                    drop(published);
+                    let _ = self.try_rotate();
+                }
             }
         }
         result
     }
 
     fn evict(&mut self, events: &mut Vec<KeyEvent>) -> io::Result<bool> {
+        // The DROP applies after the PUTs being committed, as it logs.
+        self.settle();
         // A newer owner holds the pool: drop nothing more and create no files.
         if self.superseded {
             return Ok(false);
@@ -784,43 +832,146 @@ impl Owner {
         placed
     }
 
-    /// Publish placed batches whose writes ended, with one log append:
-    /// `writes[b]` holds each placed object's entry (with its checks) and
-    /// write result, in `placed[b].items` order.
-    pub fn publish(
+    /// Start publishing placed batches whose writes ended, with one log
+    /// append on the log thread: `writes[b]` holds each placed object's
+    /// entry (with its checks) and write result, in `placed[b].items` order.
+    /// `nudge` runs once the append ended; `poll` or `settle` then ends the
+    /// publish, and `take_finished` returns its results under `ticket`.
+    /// Waits for an earlier publish first.
+    pub fn publish_start(
         &mut self,
+        ticket: u64,
         done: Vec<(Placed, Vec<Write>, Vec<&str>)>,
-        events: &mut Vec<KeyEvent>,
-    ) -> Vec<StoreResult> {
-        let mut results: Vec<_> = done
-            .iter()
-            .map(|(placed, _, _)| (placed.error.clone(), vec![false; placed.len]))
-            .collect();
+        nudge: impl FnOnce() + Send + 'static,
+    ) {
+        self.settle();
+        let mut commit = Commit {
+            ticket,
+            keys: Vec::new(),
+            segments: Vec::new(),
+            touched: HashSet::new(),
+            results: done
+                .iter()
+                .map(|(placed, _, _)| (placed.error.clone(), vec![false; placed.len]))
+                .collect(),
+            indices: Vec::new(),
+            done: mpsc::channel().1,
+        };
         let mut records = Vec::new();
-        let mut indices = Vec::new();
-        let mut touched = HashSet::new();
         for (b, (placed, writes, names)) in done.into_iter().enumerate() {
             for ((i, key, _, _), (entry, result)) in placed.items.into_iter().zip(writes) {
-                self.placing.remove(&key);
-                if let Some(n) = self.writing.get_mut(&entry.seg) {
-                    *n -= 1;
-                    if *n == 0 {
-                        self.writing.remove(&entry.seg);
-                    }
-                }
-                touched.insert(entry.seg);
+                commit.keys.push(key);
+                commit.segments.push(entry.seg);
+                commit.touched.insert(entry.seg);
                 if let Err(err) = result {
                     eprintln!("manifest_fs: segment write failed; sealing it: {err}");
                     self.seal(entry.seg);
-                    results[b].0 = err.to_string();
+                    commit.results[b].0 = err.to_string();
                     continue;
                 }
-                indices.push((b, i));
+                commit.indices.push((b, i));
                 records.push(Record::Put(key, entry, names[i].to_owned()));
             }
         }
         fault("store.after_data");
-        match self.append(&records) {
+        let prepared = if records.is_empty() {
+            Ok(None)
+        } else if self.superseded {
+            Err(io::Error::other("owner superseded by a newer pool epoch"))
+        } else {
+            self.prepare_append(&records).map(Some)
+        };
+        match prepared {
+            Ok(Some(sync)) => {
+                let (send, done) = mpsc::channel();
+                commit.done = done;
+                let mut log = self.log.take().unwrap();
+                self.log_thread.spawn(move || {
+                    let result = Self::append_to(&mut log, &records, sync);
+                    let _ = send.send((log, records, result));
+                    nudge();
+                });
+                self.commit = Some(commit);
+            }
+            Ok(None) => self.finish(commit, records, Ok(())),
+            Err(err) => {
+                let result = self.appended(&records, Err(err));
+                self.finish(commit, records, result);
+            }
+        }
+    }
+
+    /// Whether a publish's append is running.
+    pub fn committing(&self) -> bool {
+        self.commit.is_some()
+    }
+
+    /// End the running publish if its append ended.
+    pub fn poll(&mut self) {
+        self.complete(false);
+    }
+
+    /// End the running publish, waiting for its append.
+    pub fn settle(&mut self) {
+        self.complete(true);
+    }
+
+    /// The publishes that ended since the last call.
+    pub fn take_finished(&mut self) -> Vec<Finished> {
+        std::mem::take(&mut self.finished)
+    }
+
+    fn complete(&mut self, wait: bool) {
+        let Some(commit) = &self.commit else {
+            return;
+        };
+        let got = if wait {
+            commit.done.recv().ok()
+        } else {
+            match commit.done.try_recv() {
+                Ok(got) => Some(got),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => None,
+            }
+        };
+        let commit = self.commit.take().unwrap();
+        match got {
+            Some((log, records, result)) => {
+                self.log = Some(log);
+                let result = self.appended(&records, result);
+                self.finish(commit, records, result);
+            }
+            None => {
+                // The log thread died holding the log: start a new one.
+                let result = self.appended(&[], Err(io::Error::other("log writer failed")));
+                self.finish(commit, Vec::new(), result);
+            }
+        }
+    }
+
+    fn finish(&mut self, commit: Commit, records: Vec<Record>, result: io::Result<()>) {
+        let Commit {
+            ticket,
+            keys,
+            segments,
+            touched,
+            mut results,
+            indices,
+            ..
+        } = commit;
+        for key in keys {
+            self.placing.remove(&key);
+        }
+        for seg in segments {
+            if let Some(n) = self.writing.get_mut(&seg) {
+                *n -= 1;
+                if *n == 0 {
+                    self.writing.remove(&seg);
+                }
+            }
+        }
+        let mut events = Vec::new();
+        match result {
             Ok(()) => {
                 fault("store.after_put");
                 let mut published = self.published.write().unwrap();
@@ -851,10 +1002,11 @@ impl Owner {
             }
         }
         self.release_empty(touched);
-        results
+        let results = results
             .into_iter()
             .map(|(error, written)| (error.is_empty(), error, written))
-            .collect()
+            .collect();
+        self.finished.push((ticket, results, events));
     }
 
     /// Place, write (on `parallel`) and publish batches in one call.
@@ -878,7 +1030,11 @@ impl Owner {
                 (placed, writes, names)
             })
             .collect();
-        self.publish(done, events)
+        self.publish_start(0, done, || {});
+        self.settle();
+        let (_, results, finished) = self.take_finished().pop().unwrap();
+        events.extend(finished);
+        results
     }
 
     /// Its failed range is never written again; the segment counts only what
@@ -926,6 +1082,8 @@ impl Owner {
         keys: &[(Key, Option<Entry>)],
         events: &mut Vec<KeyEvent>,
     ) -> Vec<bool> {
+        // Deletes see the stores being committed, as they log after them.
+        self.settle();
         let mut records = Vec::new();
         let mut results = vec![false; keys.len()];
         let mut seen = HashSet::new();
@@ -1077,6 +1235,53 @@ mod tests {
             put(&mut owner, count, &pool, &gate);
         }
         panic!("fault did not interrupt the writer");
+    }
+
+    #[test]
+    fn placement_overlaps_a_running_publish_and_deletes_wait_for_it() {
+        let dir = std::env::temp_dir().join(format!("manifest-fs-{}-overlap", std::process::id()));
+        let mut owner = open_pool(&dir);
+        let pool = Pool::new("test", 1).unwrap();
+        let gate = LoadGate::new(1, true);
+        let data = Aligned::new(BLOCK).unwrap();
+        let item = |name| WriteItem {
+            name,
+            data: &data.as_slice()[..60],
+            layout: 7,
+        };
+        let copies = owner.copies();
+        let (a, b) = ("model@00000000@0@0a", "model@00000000@0@0b");
+        let placed = owner.place(&[item(a)], &mut Vec::new());
+        let writes = write_placed(&pool, &gate, &copies, placed.items.iter().collect(), |_| {
+            &data.as_slice()[..60]
+        });
+        // Hold the log thread: the publish's append waits behind it.
+        let (release, held) = mpsc::channel::<()>();
+        owner.log_thread.spawn(move || {
+            let _ = held.recv();
+        });
+        owner.publish_start(1, vec![(placed, writes, vec![a])], || {});
+        assert!(owner.committing());
+        // The owner places while the append is pending; the key being
+        // published is not placed again.
+        let other = owner.place(&[item(b)], &mut Vec::new());
+        assert!(other.error.is_empty() && other.items.len() == 1, "{}", other.error);
+        let again = owner.place(&[item(a)], &mut Vec::new());
+        assert!(again.items.is_empty() && !again.error.is_empty());
+        owner.poll();
+        assert!(owner.committing() && owner.take_finished().is_empty());
+        release.send(()).unwrap();
+        // A delete waits for the publish, then removes the stored key.
+        let hits = owner.delete(&[(key_hash(a), None)], &mut Vec::new());
+        assert_eq!(hits, vec![true]);
+        let finished = owner.take_finished();
+        assert_eq!(finished.len(), 1);
+        assert_eq!(finished[0].0, 1);
+        assert!(finished[0].1[0].0, "{}", finished[0].1[0].1);
+        assert!(!owner.published.read().unwrap().index.contains(&key_hash(a)));
+        drop(other);
+        drop(owner);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -14,7 +14,7 @@ use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
@@ -140,6 +140,8 @@ enum Mutation {
     Store(u64, Vec<String>, Vec<(PyBuffer<u8>, u64)>),
     /// A placed store whose writes ended (sent by its store task).
     Written(Box<Written>),
+    /// A publish's log append ended (sent by the log thread).
+    Committed,
     Delete(u64, Vec<Key>),
     Repair(Vec<(Key, Entry)>, mpsc::Sender<()>),
     Stop,
@@ -740,37 +742,61 @@ fn write_loop(
     stores: Stores,
 ) {
     // Received, not yet started, in order. A store starts while fewer than
-    // `limit` are in flight; a delete, repair or stop waits until none is,
-    // so it applies after every store submitted before it.
+    // `limit` are writing; a delete, repair or stop waits until none is
+    // writing or waiting to publish (it waits for a running publish
+    // itself), so it applies after every store submitted before it.
     let mut queue = std::collections::VecDeque::new();
     let mut in_flight = 0;
+    // Written stores waiting for the running publish to end: the next one
+    // takes them all, as Python's group commit.
+    let mut written: Vec<Written> = Vec::new();
+    // Publishes started, by ticket: their stores' ids and buffers.
+    let mut publishing = HashMap::new();
+    let mut ticket = 0u64;
     loop {
         // Take what has arrived, up to a bound: a steady stream of
         // submissions must not hold back the publish of written stores.
-        let mut done = Vec::new();
         for _ in 0..DRAIN {
             match recv.try_recv() {
-                Ok(Mutation::Written(written)) => done.push(*written),
+                Ok(Mutation::Written(store)) => {
+                    in_flight -= 1;
+                    written.push(*store);
+                }
+                Ok(Mutation::Committed) => {}
                 Ok(other) => queue.push_back(other),
                 Err(_) => break,
             }
         }
-        if !done.is_empty() {
-            in_flight -= done.len();
-            publish(&mut owner, &output, done);
+        owner.poll();
+        complete(&mut owner, &output, &mut publishing);
+        if !written.is_empty() && !owner.committing() {
+            owner.maintain_log();
+            ticket += 1;
+            let nudge = stores.written.clone();
+            publish(
+                &mut owner,
+                ticket,
+                std::mem::take(&mut written),
+                &mut publishing,
+                move || {
+                    let _ = nudge.send(Mutation::Committed);
+                },
+            );
+            complete(&mut owner, &output, &mut publishing);
             continue;
         }
         let ready = match queue.front() {
             Some(Mutation::Store(..)) => in_flight < stores.limit,
-            Some(_) => in_flight == 0,
+            Some(_) => in_flight == 0 && written.is_empty(),
             None => false,
         };
         if !ready {
             match recv.recv() {
-                Ok(Mutation::Written(written)) => {
+                Ok(Mutation::Written(store)) => {
                     in_flight -= 1;
-                    publish(&mut owner, &output, vec![*written]);
+                    written.push(*store);
                 }
+                Ok(Mutation::Committed) => {}
                 Ok(other) => queue.push_back(other),
                 // Unreachable while `stores.written` lives; stop as for Stop.
                 Err(_) => break,
@@ -810,6 +836,7 @@ fn write_loop(
                 });
                 continue;
             }
+            // Delete and repair wait for the running publish (Owner::settle).
             Mutation::Delete(id, keys) => {
                 let keys: Vec<_> = keys.into_iter().map(|key| (key, None)).collect();
                 let hits = owner.delete(&keys, &mut events);
@@ -825,19 +852,33 @@ fn write_loop(
                     output.push(None, events);
                 }
                 let _ = done.send(());
+                complete(&mut owner, &output, &mut publishing);
                 continue;
             }
-            Mutation::Stop => break,
-            Mutation::Written(_) => unreachable!("written stores are published, not queued"),
+            Mutation::Stop => {
+                owner.settle();
+                complete(&mut owner, &output, &mut publishing);
+                break;
+            }
+            Mutation::Written(_) | Mutation::Committed => {
+                unreachable!("written stores are published, not queued")
+            }
         };
         output.push(Some(done), events);
+        complete(&mut owner, &output, &mut publishing);
     }
 }
 
-/// Publish stores whose writes ended, with one log append, and complete them.
-fn publish(owner: &mut Owner, output: &Output, done: Vec<Written>) {
-    owner.maintain_log();
-    let mut events = Vec::new();
+type Publishing = HashMap<u64, Vec<(u64, Vec<(PyBuffer<u8>, u64)>)>>;
+
+/// Start publishing written stores with one log append (Owner::publish_start).
+fn publish(
+    owner: &mut Owner,
+    ticket: u64,
+    done: Vec<Written>,
+    publishing: &mut Publishing,
+    nudge: impl FnOnce() + Send + 'static,
+) {
     let mut tasks = Vec::with_capacity(done.len());
     let mut batches = Vec::with_capacity(done.len());
     for Written {
@@ -851,7 +892,8 @@ fn publish(owner: &mut Owner, output: &Output, done: Vec<Written>) {
         tasks.push((id, names, views));
         batches.push((placed, writes));
     }
-    let results = owner.publish(
+    owner.publish_start(
+        ticket,
         batches
             .into_iter()
             .zip(&tasks)
@@ -859,19 +901,30 @@ fn publish(owner: &mut Owner, output: &Output, done: Vec<Written>) {
                 (placed, writes, names.iter().map(String::as_str).collect())
             })
             .collect(),
-        &mut events,
+        nudge,
     );
-    output.push(
-        tasks
-            .into_iter()
-            .zip(results)
-            .map(|((id, _, views), (ok, error, written))| {
-                let mut done = Completion::new(id, ok, error, Some(written));
-                done.views = views.into_iter().map(|(view, _)| view).collect();
-                done
-            }),
-        events,
+    publishing.insert(
+        ticket,
+        tasks.into_iter().map(|(id, _, views)| (id, views)).collect(),
     );
+}
+
+/// Complete the stores of every publish that ended.
+fn complete(owner: &mut Owner, output: &Output, publishing: &mut Publishing) {
+    for (ticket, results, events) in owner.take_finished() {
+        let tasks = publishing.remove(&ticket).unwrap();
+        output.push(
+            tasks
+                .into_iter()
+                .zip(results)
+                .map(|((id, views), (ok, error, written))| {
+                    let mut done = Completion::new(id, ok, error, Some(written));
+                    done.views = views.into_iter().map(|(view, _)| view).collect();
+                    done
+                }),
+            events,
+        );
+    }
 }
 
 /// The CRC32 and XXH3-128 of a payload placed at `offset` in `seg`, as the
