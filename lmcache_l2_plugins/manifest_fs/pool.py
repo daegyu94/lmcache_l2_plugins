@@ -16,7 +16,7 @@ read checks the payload's CRC32 and XXH3-128, bound to its identity (design
 from __future__ import annotations
 
 # Standard
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from concurrent.futures import Executor, ThreadPoolExecutor
 from typing import Any, Callable, Optional
 import errno
@@ -395,10 +395,16 @@ class OwnerPool:
         self._prev_log = ""  # named by the other super copy: kept one rotation
         self._bg: Optional[_NewLog] = None  # the background rotation's log
         self._bg_after = 0.0  # no background rotation before (a failed one)
-        # Called with (storage keys, sizes) of published objects while their
-        # segments cannot drop yet, so a drop is never reported before them.
+        # Called with (storage keys, sizes) of keys indexed (on_stored), and
+        # of keys unindexed by a delete or a self-heal (on_deleted) or by a
+        # segment drop (on_dropped), in the order the index changed.
         self.on_stored: Optional[Callable[[list[str], list[int]], None]] = None
+        self.on_deleted: Optional[Callable[[list[str], list[int]], None]] = None
         self.on_dropped: Optional[Callable[[list[str], list[int]], None]] = None
+        # Index changes not reported yet, queued under _lock as they happen;
+        # _report drains them in that order, one reporter at a time.
+        self._events: deque[tuple[str, list[str], list[int]]] = deque()
+        self._report_lock = threading.RLock()
         self._lock = threading.Lock()  # index, segments, placement, fds
         self._log_lock = threading.Lock()  # appends and rotation
         self._pending_lock = threading.Lock()
@@ -533,11 +539,8 @@ class OwnerPool:
                     ok = False
                     break
             stored, published = self._write_and_publish(placed)
-            if stored and self.on_stored is not None:
-                skeys = {i: skey for i, _, skey, _, _ in placed}
-                self.on_stored(
-                    [skeys[i] for i, _ in stored], [e.alloc for _, e in stored]
-                )
+            # Before _release: a segment drops only after its stores are reported.
+            self._report()
             return stored, ok and published
         finally:
             self._release(placed)
@@ -645,7 +648,9 @@ class OwnerPool:
             if got is None or got[0] != e:
                 return None
             del self._index[khash]
+            self._events.append(("deleted", [got[1]], [e.alloc]))
         self._commit(_Batch([fmt.encode_del(khash, e)]))
+        self._report()
         return got[1]
 
     def delete(self, khashes: list[bytes]) -> list[tuple[bytes, Entry, str]]:
@@ -663,20 +668,40 @@ class OwnerPool:
                 got = self._index.pop(k, None)
                 if got is not None:
                     gone.append((k, got[0], got[1]))
+            if gone:
+                self._events.append(
+                    ("deleted", [s for _, _, s in gone], [e.alloc for _, e, _ in gone])
+                )
         if gone:
             self._commit(_Batch([fmt.encode_del(k, e) for k, e, _ in gone]))
+            self._report()
         return gone
 
     def live(self) -> list[tuple[bytes, str, Entry]]:
         """Every indexed object, oldest segment first."""
         with self._lock:
-            # A segment lists a key once per PUT: stored, deleted, stored again.
-            return [
-                (k, self._index[k][1], self._index[k][0])
-                for seg, keys in self._segs.items()
-                for k in dict.fromkeys(keys)
-                if k in self._index and self._index[k][0].seg == seg
-            ]
+            return self._live_locked()
+
+    def announce(self, cb: Callable[[list[tuple[bytes, str, Entry]]], None]) -> None:
+        """Call ``cb`` with ``live()`` in place of the changes not reported yet.
+
+        Under the reporter's lock, so the changes queued so far are those the
+        snapshot holds, and every later one is reported after ``cb``.
+        """
+        with self._report_lock:
+            with self._lock:
+                live = self._live_locked()
+                self._events.clear()
+            cb(live)
+
+    def _live_locked(self) -> list[tuple[bytes, str, Entry]]:
+        # A segment lists a key once per PUT: stored, deleted, stored again.
+        return [
+            (k, self._index[k][1], self._index[k][0])
+            for seg, keys in self._segs.items()
+            for k in dict.fromkeys(keys)
+            if k in self._index and self._index[k][0].seg == seg
+        ]
 
     def status(self) -> dict:
         """Pool metrics for ``report_status``."""
@@ -959,6 +984,10 @@ class OwnerPool:
                     for khash, skey, e in b.puts:
                         self._index[khash] = (e, skey)
                         self._segs[e.seg].append(khash)
+                    if b.puts:
+                        skeys = [s for _, s, _ in b.puts]
+                        sizes = [e.alloc for *_, e in b.puts]
+                        self._events.append(("stored", skeys, sizes))
         for b in group:
             b.ok, b.done = ok, True
         if (
@@ -1289,6 +1318,10 @@ class OwnerPool:
             self._seg_size.pop(victim, None)
             fd = self._seg_fds.pop(victim, None)
             self.counts["dropped_segments"] += 1
+            if gone:
+                self._events.append(
+                    ("dropped", [s for s, _ in gone], [n for _, n in gone])
+                )
         batch = _Batch([fmt.encode_drop(victim)])
         self._commit(batch)
         fault("drop.after_record")
@@ -1301,5 +1334,25 @@ class OwnerPool:
         # index the segment, so the file stays; a restart reclaims it.
         if batch.ok and not self._superseded:
             _unlink(os.path.join(self.dir, fmt.seg_name(victim)))
-        if gone and self.on_dropped is not None:
-            self.on_dropped([s for s, _ in gone], [n for _, n in gone])
+        self._report()
+
+    def _report(self) -> None:
+        """Report queued index changes, in order, before returning.
+
+        One reporter at a time: whichever caller holds the lock drains every
+        change queued so far, so a caller's own changes are reported when this
+        returns. Reentrant, for a callback that changes the index. A callback
+        that raises is logged: the caller may be another operation's.
+        """
+        with self._report_lock:
+            while True:
+                with self._lock:
+                    if not self._events:
+                        return
+                    kind, skeys, sizes = self._events.popleft()
+                cb = getattr(self, "on_" + kind)
+                if cb is not None:
+                    try:
+                        cb(skeys, sizes)
+                    except Exception:
+                        logger.exception("manifest_fs: reporting %s keys failed", kind)
