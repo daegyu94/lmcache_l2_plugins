@@ -430,6 +430,7 @@ class OwnerPool:
         self._seg_n = 0
         self._closed = False
         self.counts = {"dropped_segments": 0, "sealed": 0}
+        self._freed = 0  # times the segments' total size went down
         _makedirs(self.dir)
         # fcntl locks never conflict within a process: guard a second owner here.
         self._real_dir = os.path.realpath(self.dir)
@@ -528,7 +529,7 @@ class OwnerPool:
                             continue
                         at = self._place(src.nbytes, fp)
                         if at is None:  # needs a new segment beyond the capacity
-                            seen = self.counts["dropped_segments"]
+                            seen = self._freed
                             break
                         self._placing.add(khash)
                         placed.append((n, khash, skey, src, at))
@@ -564,6 +565,7 @@ class OwnerPool:
                     # against the capacity and push published segments out.
                     self._segs.pop(seg, None)
                     self._seg_size.pop(seg, None)
+                    self._freed += 1
                     empty.append(seg)
                     if seg in self._seg_fds:
                         late.append(self._seg_fds.pop(seg))
@@ -899,7 +901,10 @@ class OwnerPool:
                 if cur is not None and cur[0] == seg:
                     self._open[i] = None
                     # It counts only what was placed in it from now on.
-                    self._seg_size[seg] = max(cur[1], BLOCK)
+                    size = max(cur[1], BLOCK)
+                    if size < self._seg_size[seg]:
+                        self._seg_size[seg] = size
+                        self._freed += 1
                     self.counts["sealed"] += 1
 
     def _seg_fd(self, seg: SegId) -> int:
@@ -1273,18 +1278,19 @@ class OwnerPool:
         self._unsettled = [n for n in self._unsettled if n == named]
 
     def _evict_one(self, seen: int) -> bool:
-        """Make room for a placement that failed when ``seen`` segments had dropped.
+        """Make room for a placement that failed when ``_freed`` was ``seen``.
 
         Returns:
-            True if a segment dropped since (by another store, or now: the
-            oldest one no store is using); False if none can.
+            True if room was made since (a drop, a seal or a removed empty
+            segment by another store, or now: a drop of the oldest segment no
+            store is using); False if none can drop.
         """
         with self._evict_lock:  # one drop at a time
             with self._lock:
                 if self._closed or self._superseded:
                     return False  # a later owner may index these segments
-                if self.counts["dropped_segments"] != seen:
-                    return True  # another store made room: place again first
+                if self._freed != seen:
+                    return True  # room was made meanwhile: place again first
                 busy = {c[0] for c in self._open if c is not None} | set(self._writing)
                 victim = next((s for s in self._segs if s not in busy), None)
             if victim is None:
@@ -1318,6 +1324,7 @@ class OwnerPool:
             self._seg_size.pop(victim, None)
             fd = self._seg_fds.pop(victim, None)
             self.counts["dropped_segments"] += 1
+            self._freed += 1
             if gone:
                 self._events.append(
                     ("dropped", [s for s, _ in gone], [n for _, n in gone])

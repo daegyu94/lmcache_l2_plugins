@@ -1722,6 +1722,45 @@ def test_a_long_enospc_keeps_every_published_object(root, monkeypatch):
     pool.close()
 
 
+def test_room_a_failed_store_gives_back_is_used_before_evicting(root, monkeypatch):
+    """A store that finds the pool full while another store's failed batch
+    still holds a new segment places into the room that batch gives back,
+    instead of dropping a published segment."""
+    pool = make_pool(root)
+    _fill(pool, 0, 8)  # two full segments; the third is free
+    holding, evicting = threading.Event(), threading.Event()
+    real = fmt.pwrite_full
+
+    def fail_in_a(fd, bufs, off, n):  # a's writes run on the writer threads
+        if threading.current_thread() is not main:
+            holding.set()
+            assert evicting.wait(10)
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return real(fd, bufs, off, n)
+
+    main = threading.current_thread()
+    monkeypatch.setattr(fmt, "pwrite_full", fail_in_a)
+    batch = [item(100, SEG // 2), item(101, QUARTER)]
+    a = threading.Thread(target=pool.store, args=(batch,))
+    a.start()
+    assert holding.wait(10)  # a's new segment takes the free third
+    evict = pool._evict_one
+
+    def evict_after_a(seen):
+        evicting.set()
+        a.join(10)  # a sealed and removed its segment meanwhile
+        return evict(seen)
+
+    monkeypatch.setattr(pool, "_evict_one", evict_after_a)
+    big = item(200, SEG // 2)  # does not fit after a's batch
+    assert pool.store([big])[1]
+    assert pool.status()["dropped_segments"] == 0
+    for i in range(8):
+        assert read_back(pool, item(i, QUARTER))[0] is None
+    assert read_back(pool, big) == (None, bytes(big[2]))
+    pool.close()
+
+
 def _fds_in(path):
     """This process's fds on files under ``path``."""
     out = []
