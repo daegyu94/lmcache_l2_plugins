@@ -731,6 +731,11 @@ impl Owner {
             current
         } else {
             let want = self.segment_bytes.max(4 * size).min(self.max_segment);
+            if want > self.config.capacity.saturating_sub(self.reserved_bytes) {
+                // Ending the running publish may free room (a failed one
+                // releases its segments): evict only what is still needed.
+                self.settle();
+            }
             while want > self.config.capacity.saturating_sub(self.reserved_bytes) {
                 if !self.evict(events)? {
                     return Ok(None);
@@ -887,9 +892,19 @@ impl Owner {
                 commit.done = done;
                 let mut log = self.log.take().unwrap();
                 self.log_thread.spawn(move || {
+                    // Nudges even if the append panics: the owner then sees
+                    // the channel closed and starts a new log.
+                    struct Nudge<F: FnOnce()>(Option<F>);
+                    impl<F: FnOnce()> Drop for Nudge<F> {
+                        fn drop(&mut self) {
+                            if let Some(nudge) = self.0.take() {
+                                nudge();
+                            }
+                        }
+                    }
+                    let _nudge = Nudge(Some(nudge));
                     let result = Self::append_to(&mut log, &records, sync);
                     let _ = send.send((log, records, result));
-                    nudge();
                 });
                 self.commit = Some(commit);
             }

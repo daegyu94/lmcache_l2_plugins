@@ -817,6 +817,9 @@ fn write_loop(
                     })
                     .collect();
                 let placed = owner.place(&batch, &mut events);
+                // An eviction waits for the running publish: its stores'
+                // events go out before the eviction's.
+                complete(&mut owner, &output, &mut publishing);
                 if !events.is_empty() {
                     output.push(None, std::mem::take(&mut events));
                 }
@@ -836,10 +839,12 @@ fn write_loop(
                 });
                 continue;
             }
-            // Delete and repair wait for the running publish (Owner::settle).
+            // Delete and repair wait for the running publish (Owner::settle):
+            // its stores complete first.
             Mutation::Delete(id, keys) => {
                 let keys: Vec<_> = keys.into_iter().map(|key| (key, None)).collect();
                 let hits = owner.delete(&keys, &mut events);
+                complete(&mut owner, &output, &mut publishing);
                 Completion::new(id, true, String::new(), Some(hits))
             }
             Mutation::Repair(keys, done) => {
@@ -848,11 +853,11 @@ fn write_loop(
                     .map(|(key, entry)| (key, Some(entry)))
                     .collect();
                 owner.delete(&keys, &mut events);
+                complete(&mut owner, &output, &mut publishing);
                 if !events.is_empty() {
                     output.push(None, events);
                 }
                 let _ = done.send(());
-                complete(&mut owner, &output, &mut publishing);
                 continue;
             }
             Mutation::Stop => {
@@ -865,7 +870,6 @@ fn write_loop(
             }
         };
         output.push(Some(done), events);
-        complete(&mut owner, &output, &mut publishing);
     }
 }
 
