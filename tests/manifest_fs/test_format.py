@@ -141,6 +141,30 @@ def test_read_log_stops_at_the_first_invalid_block(tmp_path):
         os.close(fd)
 
 
+def test_read_blocks_bounds_each_read_and_reads_the_whole_log(tmp_path, monkeypatch):
+    """Reads double only up to READ_MAX_BLOCKS: a log longer than the largest
+    read is read in full, in reads no larger than the bound."""
+    monkeypatch.setattr(fmt, "READ_MAX_BLOCKS", 4)
+    sizes = []
+    preadv = os.preadv
+
+    def counted(fd, bufs, off):
+        sizes.append(sum(len(b) for b in bufs))
+        return preadv(fd, bufs, off)
+
+    monkeypatch.setattr(fmt.os, "preadv", counted)
+    path = str(tmp_path / "log")
+    with open(path, "wb") as f:
+        f.write(b"\x01" * (23 * BLOCK))
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        got, nxt = fmt.read_blocks(fd, 0, lambda b, n: n)
+    finally:
+        os.close(fd)
+    assert got == list(range(23)) and nxt == 23
+    assert max(sizes) == 4 * BLOCK
+
+
 def test_unknown_record_type_fails_closed():
     data = fmt.pack_blocks([b"\x09" + bytes(20)], SB, first_block=0)
     with pytest.raises(ValueError):

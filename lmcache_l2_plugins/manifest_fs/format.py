@@ -49,6 +49,10 @@ O_DIRECT = getattr(os, "O_DIRECT", 0)
 SUPER_MAGIC = b"DFSPSUP3"
 LOG_MAGIC = b"DFSL"
 REC_PUT, REC_DROP, REC_DEL = 1, 2, 3
+# Largest log read (8 MiB). Doubling without a bound would allocate twice
+# the log, and a read past 0x7ffff000 bytes returns short, which ends a
+# replay early.
+READ_MAX_BLOCKS = 2048
 
 _CRC = struct.Struct("<I")
 _BODY_END = BLOCK - _CRC.size
@@ -393,8 +397,8 @@ def read_blocks(
 ) -> tuple[list[Any], int]:
     """Decode blocks from ``first`` until ``decode`` returns None.
 
-    Reads 1 block first and doubles while every block is valid, so polling an
-    unchanged tail costs one small read.
+    Reads 1 block first and doubles, up to ``READ_MAX_BLOCKS``, while every
+    block is valid, so polling an unchanged tail costs one small read.
 
     Returns:
         ``(decoded, next_block)``.
@@ -412,7 +416,7 @@ def read_blocks(
             block_no += 1
         if n < want * BLOCK:
             return out, block_no
-        want *= 2
+        want = min(2 * want, READ_MAX_BLOCKS)
 
 
 def read_log(
