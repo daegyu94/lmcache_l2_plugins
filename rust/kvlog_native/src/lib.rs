@@ -11,6 +11,7 @@
 //! buffered file I/O first; O_DIRECT and the native index follow.
 
 pub mod device;
+pub mod engine;
 pub mod format;
 
 use std::fs::{self, File, OpenOptions};
