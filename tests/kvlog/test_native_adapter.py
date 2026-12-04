@@ -172,7 +172,8 @@ def test_shed_store_reports_failure(tmp_path):
     try:
         # A 40 MiB object never fits a 32 MiB segment: rejected at submit,
         # not an I/O error, so the device stays healthy and untouched.
-        tid = adapter.submit_store_task([_key(1)], [_obj(40 << 20, 1)])
+        objs = [_obj(40 << 20, 1)]  # byte_array does not own the memory
+        tid = adapter.submit_store_task([_key(1)], objs)
         while (done := adapter.pop_completed_store_tasks()).get(tid) is None:
             _wait(adapter.get_store_event_fd())
         assert not done[tid].is_successful()
@@ -249,7 +250,8 @@ def test_store_sheds_and_fails_when_no_device_can_take_it(tmp_path):
     missing = [str(tmp_path / "gone0"), str(tmp_path / "gone1")]
     adapter = KvlogNativeL2Adapter(_config(missing))
     try:
-        tid = adapter.submit_store_task([_key(1)], [_obj(4096, 1)])
+        objs = [_obj(4096, 1)]  # byte_array does not own the memory
+        tid = adapter.submit_store_task([_key(1)], objs)
         while (done := adapter.pop_completed_store_tasks()).get(tid) is None:
             _wait(adapter.get_store_event_fd())
         assert not done[tid].is_successful()
@@ -416,14 +418,17 @@ def test_notifications_precede_results(tmp_path):
     try:
         for c in range(20):
             keys = [_key(c), _key(1000 + c)]
-            tid = adapter.submit_store_task(keys, [_obj(4096, 0), _obj(4096, 1)])
+            # byte_array does not own the memory: keep it until the result.
+            objs = [_obj(4096, 0), _obj(4096, 1)]
+            tid = adapter.submit_store_task(keys, objs)
             while (done := adapter.pop_completed_store_tasks()).get(tid) is None:
                 _wait(adapter.get_store_event_fd())
             assert done[tid].is_successful()
             assert set(keys) <= set(rec.stored)
         keys = [_key(c) for c in range(20)]
         assert _lookup(adapter, keys) == [True] * 20
-        tid = adapter.submit_load_task(keys, [_obj(4096, 0) for _ in keys])
+        objs = [_obj(4096, 0) for _ in keys]  # kept until the result
+        tid = adapter.submit_load_task(keys, objs)
         while (bitmap := adapter.query_load_result(tid)) is None:
             _wait(adapter.get_load_event_fd())
         assert bitmap.popcount() == 20
@@ -575,14 +580,16 @@ def test_listeners_get_the_callers_keys(tmp_path):
 def test_eventfds_signal_each_completion(tmp_path):
     adapter = KvlogNativeL2Adapter(_config(_devices(tmp_path, 1, 2)))
     try:
-        tid = adapter.submit_store_task([_key(1)], [_obj(4096, 1)])
+        objs = [_obj(4096, 1)]  # byte_array does not own the memory
+        tid = adapter.submit_store_task([_key(1)], objs)
         _wait(adapter.get_store_event_fd())
         assert adapter.pop_completed_store_tasks()[tid].is_successful()
         tid = adapter.submit_lookup_and_lock_task([_key(1)], {})
         _wait(adapter.get_lookup_and_lock_event_fd())
         assert adapter.query_lookup_and_lock_result(tid).test(0)
         assert adapter.query_lookup_and_lock_result(tid) is None
-        tid = adapter.submit_load_task([_key(1)], [_obj(4096, 0)])
+        objs = [_obj(4096, 0)]  # kept until the result
+        tid = adapter.submit_load_task([_key(1)], objs)
         _wait(adapter.get_load_event_fd())
         assert adapter.query_load_result(tid).test(0)
         assert adapter.query_load_result(tid) is None
