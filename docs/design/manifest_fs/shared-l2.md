@@ -75,11 +75,17 @@ single-process tier, and sharing it would tie a POSIX DFS tier to NIXL.
 - `<e>` is the owner's epoch (previous + 1 at every start) and `<nonce>` a random
   63-bit number of that start, so no segment or log name is ever used twice,
   even by two owners of one pool that started at the same epoch.
-- Object: one `pwritev(header 4 KiB, payload[:aligned], tail bounce)`. The
-  header is sealed (CRC) and holds magic, key hash, segment, offset, length,
-  layout fingerprint and the payload CRC, seeded with segment, offset and key.
-- Every block another process reads ends with a CRC, so torn or unwritten
-  (zero) blocks are invalid. A log block also carries the epoch and nonce of
+- Object: its payload alone, one `pwritev(payload[:aligned], tail bounce)`,
+  padded to 4 KiB; the PUT carries two checks of it, both bound to its
+  identity M = (segment, offset, key hash, length, layout fingerprint): CRC32
+  seeded with M, and XXH3-128 of M followed by the payload. With no header in
+  front, a payload whose size is a multiple of a filesystem's I/O unit (a 4
+  MiB RADOS object, a 1 MiB rsize) starts and ends on unit boundaries when the
+  objects before it in its segment do too (segments start at offset 0); a
+  4 KiB header made every such object span one more unit (format 1: CephFS
+  4 MiB loads 34 % below fs_native, 14 % without the header, across nodes).
+- Every super and log block ends with a CRC, so torn or unwritten (zero)
+  metadata blocks are invalid (objects are checked as a whole, §5). A log block also carries the epoch and nonce of
   the start that wrote it and its block number; a start rewrites its log
   only by naming a new one in `super`, and an old log is never appended to
   after a failed append, so a block of another start or position is invalid.
@@ -93,54 +99,172 @@ single-process tier, and sharing it would tie a POSIX DFS tier to NIXL.
 
 1. Place each object of the batch at the next offset of the next open
    segment (under the pool lock; no allocator, no free list).
-2. Compute the seeded payload CRC and write the object. A failed or short
+2. Compute the payload's two checks and write the object. A failed or short
    write **seals** its segment: nothing new is placed in it (objects already
    placed there still finish), the failed object is not published, and the
    segment counts only the bytes placed in it, so failed stores do not use
    up the capacity.
 3. Append PUT records for the written objects and `fdatasync` the log, one
-   append for every batch waiting (group commit).
+   append for every batch waiting (group commit). `sync_log: false` skips
+   that sync (a cache can recompute what it loses): an acknowledged store
+   then survives an owner crash, as its bytes reached the server, but a
+   storage server crash or power loss may keep only a prefix of the log;
+   a torn or lost block stops replay and readers there, so each entry is
+   kept or lost whole and S is unaffected. Rotation, the super and the
+   directory are synced either way. (RWF_DSYNC was tried and
+   dropped: the Linux NFS O_DIRECT path and FUSE can report such a write as
+   done without a failed sync, and a refused flag is no proof that nothing
+   was written.)
 4. Index the objects; the store is acknowledged.
 
 Data is never synced: a reader that sees a PUT before the data landed reads
-an invalid header or CRC (a miss, §5), and a power loss under a synced PUT
+bytes that fail the checks (a miss, §5), and a power loss under a synced PUT
 leaves a key whose first load fails and deletes it. A failed log append is
 never followed by another append to that log (its next block may have
 landed): commits try to start a new log, at most once a second, and fail
 until one is written (§8); while that fails, stores fail before writing any
 data. The log is preallocated to 8x its compacted start (at least 4096
-blocks); an append that would pass it first writes a compacted log of the
-live index under a new name and names it in `super`.
+blocks) and then rotated: a compacted log of the live index is written under
+a new name and named in `super` (§4.1).
+
+### 4.1 Log rotation
+
+A compacted log holds one PUT per live key, so writing it takes time
+proportional to the live set (about 1 s for 300k keys on a local NVMe disk,
+seconds at millions). Done under the log lock, it stalls every store's
+commit for that long. So from `BACKGROUND_ROTATE_KEYS` (4096) live keys on,
+the commit that takes the log past 3/4 of its size starts a rotation thread
+and returns:
+
+1. **Start** (log lock held, the commit's PUTs already indexed): name the next
+   log `L'` and its `super` (`seq + 1`), and copy the index and the segment
+   order under the pool lock (a C-level dict copy: about 21 ms at 1M keys).
+   From here every append to the current log `L` that succeeds is also kept
+   in memory, in order (the catch-up list).
+2. **Write** (no log lock; stores keep appending to `L`): pack the copy's
+   PUTs, oldest segment first, `LIVE_CHUNK` records at a time (yielding the
+   GIL between chunks), write `L'`, preallocate it, `fdatasync` it and the
+   directory.
+3. **Switch** (log lock held): append the catch-up list to `L'` and
+   `fdatasync` it; reread `super` (a later epoch: stop, as in §8); write and
+   sync `super` naming `L'`; append to `L'` from now on. This holds the lock
+   for one small write, two syncs and the `super` write.
+
+The copy is the index at one instant, as a synchronous rotation reads it:
+every PUT appended so far is indexed (they are indexed under the log lock),
+and a delete or drop takes all its keys out of the index at once, so the
+copy has all or none of them, also while its DEL or DROP still waits for
+the log. `L'` is then the copy followed by every record `L` took after it,
+in `L`'s order. A delete or drop that was out of the index but not yet
+appended at step 1 is applied early, whole, as in a synchronous rotation.
+(A read of the index in chunks without one copy was tried first: it could
+see one key of a multi-key delete and not the other, a state no prefix of
+the log produces.) A segment dropped during step 2 has its DROP in the
+catch-up list, so its file is unlinked only after a synced DROP in `L`,
+and `L'` drops it too.
+
+A commit that finds `L` full while step 2 runs waits for the write, then
+does step 3 itself, so `L` is never appended to past its size and the work
+is not repeated; if the write failed it rotates synchronously as below. A
+failed write removes `L'` and leaves `L` current, with no `log_error`; the
+next try is at least `ROTATE_RETRY_S` later. A failed step 3 is handled as a
+synchronous rotation's (§8: removed before naming; kept as unsettled and
+`log_error` after a failed `super` write). After a failed append
+(`log_error`) `L'` is removed, not named: the failed batch may be a DEL
+whose key is out of the index but still in `L'`'s copy; the recovery
+rotation does not wait for `L'` (its write may hang), copies the index
+again and rotates at once, and the thread removes `L'` when it ends. A
+failed `super` write records `log_error` and the unsettled log before it
+closes `L'`, so a failing close cannot skip them. A switch that finds a later epoch in
+`super` marks the owner superseded, and from then on no commit is
+acknowledged (its records would go to a log nobody follows). `close()` waits
+up to `CLOSE_LOG_WAIT_S` for the thread (`_bg` is set only after the thread
+started), which stops at its next chunk; a thread that ends after `close()` removes `L'`, which nothing
+names. Smaller pools, the start and rotations after an error do steps 1 to 3
+in one go under the log lock.
+
+*Crash ordering.* `super` names `L'` only after all of `L'`, the compacted
+part and the catch-up, is synced and its name is durable; until then
+`super` names `L`, which holds every acknowledged record, and the next start
+replays `L` and removes `L'` like any log it does not name. After the
+`super` write, `L'` holds every acknowledged record: PUTs and DELs before
+step 1 through the index, later ones through the catch-up list (synced
+there even with `sync_log: false`). Readers follow `super` and read `L'`
+from block 0, as for any rotation. Tests crash at `rotate.background_written`
+(after step 2) and `rotate.log_written` (after the catch-up is synced,
+before `super`), and simulate power loss at both.
+
+*Cost* (`tools/manifest_fs_matrix/rotbench.py`, ext4 on NVMe, 1-block
+objects, 4 threads storing batches of 32, 2 cores of a loaded host; store
+p50 9 to 11 ms):
+
+| live keys | synchronous: rotation under the lock / overlapping stores max | background: index copy + locked switch / write / overlapping stores p50, p99 |
+|---|---|---|
+| 300k | 1.08 s / 1.33 s | 7 + 6 ms / 0.64 s / 11 ms, 38 ms |
+| 1M | 3.5 s / 4.3 s | 21 + 8 ms / 2.4 s / 11 ms, 42 ms |
+
+Stores overlapping the write are slower because the packing competes for
+the GIL; it buckets keys only (bytes), as a tuple per key made the cyclic
+garbage collector rescan millions of objects (p99 200 to 440 ms). That
+collector, scanning the index itself, still pauses single stores (170 ms
+at 300k keys, gone with `gc.freeze()`; up to about 540 ms at 1M), with or
+without a rotation.
 
 ## 5. Validated read and why S holds
 
-Accept a read only if it returns `alloc` bytes, the header equals the index
-entry field by field, and the seeded payload CRC matches.
+Accept a read only if it returns `alloc` bytes and both checks of the payload,
+computed with the identity M the index entry names, equal the entry's.
 
 *Argument.* An entry names segment s, offset o and length n. The byte range
-[o, o + 4 KiB + n) of s is written once, by the start that s's name carries,
+[o, o + n) of s is written once, by the start that s's name carries,
 before its PUT exists, and never again: placement only moves forward, a sealed
 segment is never written, a restarted owner never appends to an old segment,
 and names are never reused. So any version of those bytes a read can return is
 either that object's bytes or bytes that were never a complete write of them:
 zeros, a hole, a partial or late write, a reader-side stale cache, a stale
-replica, corruption. Every one of those fails the header or the CRC unless a
-2^-32 collision happens: CRC32 detects every error burst up to 32 bits, and a
-larger one, such as a zeroed or torn block, passes with probability 2^-32 per
-bad read. That bound holds for accidental damage only (§10: the CRC is not a
-MAC). If s was dropped, the read fails (ENOENT, ESTALE) or
-returns s's bytes through a held fd; a handle that came to refer to another
-file would carry another segment's header. Hence S, with nothing assumed of
-the filesystem's visibility, ordering or locking.
+replica, corruption, or another object's bytes. Where those bytes differ from
+the object's (a hole read before an all-zero payload landed equals it, and
+returns the right bytes), they fail the checks unless both collide: CRC32 detects every error burst up to 32 bits in
+the payload, and XXH3-128, prefixed with M, makes any other accidental
+difference (a zeroed or torn block, a whole foreign object) pass with
+probability about 2^-128 in the model of an ideal 128-bit digest. Neither
+check suffices alone. XXH3 is not ideal: where a lane's input matches its
+secret in the low 32 bits, its multiply term vanishes, and two bit flips in
+such lanes of one block can cancel; the CRC detects every error of up to
+three bits. A CRC32 alone passes a whole foreign object with probability
+2^-32 per read, which a fleet reaches. The bound
+is for accidental damage only: a writer that crafts payloads for a known M
+can make both match (§10: neither check is a MAC). If s was dropped, the read
+fails (ENOENT, ESTALE) or returns s's bytes through a held fd; a handle that
+came to refer to another file returns bytes written for another M, which
+fail the checks. Hence S, with nothing assumed of the filesystem's
+visibility, ordering or locking. Format 1 carried a 4 KiB header per object
+instead of binding M into a 128-bit digest; a pool of another format version
+is refused at start in both directions (a format 1 owner refuses a format 2
+pool, and the reverse), and a reader fails such a peer once. The super's
+magic is kept across formats, so its copies are never taken for absent ones
+and the pool's files never for leftovers.
 
-What validation costs is the CRC (§1.2). It is kept deliberately:
+What validation costs is the two checks (§1.2; XXH3 is faster than the
+CRC: 36 and 48 GiB/s per core for 4 MiB on aarch64). They are kept deliberately:
 dropping it (and syncing data before the PUT instead) would make S depend on
 an honest `fdatasync`, no reader-side caching and no stale replicas, which
 GlusterFS with default volume options, AFR heal windows and lying device
 flushes all violate; §11.
 
-Own reads are validated the same way; an own object that fails with `short`,
-`header` or `crc` is deleted (self-heal).
+Own reads are validated the same way; an own object that fails with `short`
+or `crc` is deleted (self-heal).
+
+### 5.1 Loads first
+
+A load is on a request's critical path; a store is not. On one filesystem's
+bandwidth, `io_threads` object writes in flight queue the loads behind them
+(pNFS, 16 batches in flight per instance: load p50 30 to 210 ms). While any
+object data read runs (own or peer, not the wait for a peer slot), at most
+`io_threads / 8` (at least 2) object writes run at once; stores keep going.
+Writes already running finish; closing the pool fails writes still waiting
+for a slot. Loads of own keys also run on task threads of their own, never
+behind store tasks. `load_priority: false` turns the limit off.
 
 ## 6. Readers
 
@@ -166,17 +290,37 @@ Own reads are validated the same way; an own object that fails with `short`,
   for them at most `refresh_ms` and skips a peer whose last refresh has not
   returned, so a peer whose files block (a partitioned owner's caps, a hung
   `hard` mount) delays only itself.
+- **Refresh on demand.** A lookup that misses any key sets an event; the
+  refresh loop wakes and kicks every idle, non-failed peer whose last
+  refresh started more than `miss_refresh_ms` ago (default 20), through the
+  same per-peer thread as the tick. The lookup only sets the event and never
+  waits, so the miss is still a miss and the keys a peer has just published
+  are found by the next lookup instead of after the next tick. Misses
+  within `miss_refresh_ms` of the last such pass do nothing, so a miss
+  storm costs at most one refresh per peer per `miss_refresh_ms`; an idle
+  fleet keeps the `refresh_ms` polling only. A refresh that finds nothing
+  new reads the super and one log block.
 - **Peer reads** run on their own executor (loads of own keys only never use
-  it): a new read is refused (`busy`) while `max_reads - 1` reads (at least
-  1) are in flight on its peer. One hung pool therefore leaves a thread for
-  the others, but two hung pools, or `num_workers = 1`, can take every peer
-  thread; own stores and own loads keep running either way. A load task
+  it): at most `io_threads - 1` reads (at least 1) run on one peer; a further
+  read waits up to 1 s for a slot and then misses (`busy`); after such a
+  timeout the peer counts as stalled and its reads at the cap miss at once
+  until one of its reads returns. Loads of a busy but healthy peer therefore
+  queue rather than miss, and one hung pool leaves a thread for the others
+  and holds no thread per key, but two hung pools, or `io_threads = 1`, can
+  take every peer thread. The objects of one store batch, and the keys of
+  one load task, run in parallel; the batch is published, and the task
+  completes, only after every one of them returned; own stores and own loads keep running either way. A load task
   holds own and peer keys together when any of its keys is a peer's, so a
   hung peer can delay the own keys of that task. A peer whose log fails to
   parse is closed: its keys miss and its segment fds are released until its
   `super` changes.
 - Peer files are opened read-only (no write caps held by readers). The index
   stores one packed entry per key (about 170 bytes).
+- A new log is applied to the fresh table one block at a time, as it is
+  parsed. Parsing the whole log first left its records' memory, about 400
+  bytes per entry, with the allocator after they were freed
+  (`tools/manifest_fs_matrix/indexmem.py`: 595 instead of 212 bytes of RSS
+  per entry).
 
 ## 7. Eviction
 
@@ -265,7 +409,8 @@ Own reads are validated the same way; an own object that fails with `short`,
   an fd on a hung mount) after its wait expired.
 - **Log errors:** after a failed append the log is never appended to again
   (its next block may have landed); each commit first tries to start a new
-  log (at most once a second), and stores fail until one does (`log_error` in
+  log (at most once a second; a background rotation that finishes meanwhile
+  also counts, §4.1), and stores fail until one does (`log_error` in
   the status). A failure while writing `super` during a rotation leaves it
   unknown which log a restart follows, so the new log is kept and stores fail
   until a later rotation succeeds. After such a failure the owner rereads
@@ -301,7 +446,7 @@ disable client caching, Lustre `flock`).
   weight version in the LMCache key (cache salt or model id per step), which
   needs no revocation; otherwise readers need a bounded-staleness view of a
   namespace generation (a freshness rule like the one this design removed).
-- The CRC is 32-bit and not a MAC: anyone who can write `root` can inject
+- Neither check is a MAC: anyone who can write `root` can inject
   KV that validates. One namespace per tenant. A 64-bit check would make a
   false accept 2^-64 at about 1.5x the CPU (§11).
 - Hit feedback: remote hits do not keep an object across its segment's drop;

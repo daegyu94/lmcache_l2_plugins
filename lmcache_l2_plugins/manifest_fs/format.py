@@ -28,6 +28,9 @@ import re
 import struct
 import zlib
 
+# Third Party
+import xxhash
+
 try:
     # Third Party
     from isal.isal_zlib import crc32 as _crc32
@@ -37,21 +40,27 @@ except ImportError:  # isal is the optional fast path; the values are identical.
 logger = logging.getLogger(__name__)
 
 BLOCK = 4096
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 O_DIRECT = getattr(os, "O_DIRECT", 0)
 
+# The magic stays across formats; the version refuses a pool of another
+# format (a new magic would make its supers look absent, and a start would
+# then remove its files as leftovers).
 SUPER_MAGIC = b"DFSPSUP3"
-OBJ_MAGIC = b"DFSPOBJ3"
 LOG_MAGIC = b"DFSL"
 REC_PUT, REC_DROP, REC_DEL = 1, 2, 3
 
 _CRC = struct.Struct("<I")
 _BODY_END = BLOCK - _CRC.size
 _SUPER = struct.Struct("<8sIQIQ64s")  # magic, version, seq, epoch, nonce, log name
-_HDR = struct.Struct("<8s16sIQIQQQI")  # magic, key hash, segment, off, len, fp, crc
-_SEED = struct.Struct("<IQIQ16s")  # segment, offset, key hash
+# What an object is and where it lives (M): seeds the CRC and prefixes the
+# digest, so bytes written for any other object, offset, length or format
+# never validate.
+_SEED = struct.Struct("<8sIQIQ16sQQ")  # tag, segment, offset, key hash, length, fp
+_SEED_TAG = b"MFSOBJ2\0"
+DIGEST_BYTES = 16
 _BLK = struct.Struct("<4sIQQH")  # magic, epoch, nonce, block number, records
-_PUT = struct.Struct("<B16sIQIQQQIH")  # type, key hash, entry, key length
+_PUT = struct.Struct("<B16sIQIQQQI16sH")  # type, key hash, entry, key length
 _DROP = struct.Struct("<BIQI")  # type, segment
 _DEL = struct.Struct("<B16sIQIQ")  # type, key hash, segment, offset
 # Longest storage key a PUT can carry: a record never spans blocks.
@@ -149,23 +158,54 @@ def log_name(epoch: int, nonce: int, n: int) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Entry:
-    """Where one object lives: its segment, header offset and payload length."""
+    """Where one object lives and its two payload checks.
+
+    An object is its payload alone, padded to ``BLOCK``: a payload whose size
+    is a multiple of a filesystem's I/O unit (a RADOS object, an rsize) starts
+    and ends on unit boundaries, as segments start at offset 0.
+    """
 
     seg: SegId
     off: int
     length: int
     fmt_fp: int
-    crc: int
+    crc: int  # CRC32 seeded with M: bursts up to 32 bits always detected
+    digest: bytes  # XXH3-128 of M || payload: accidental damage (not a MAC)
 
     @property
     def alloc(self) -> int:
-        """Bytes the object takes in its segment: header and padded payload."""
-        return BLOCK + round_up(self.length, BLOCK)
+        """Bytes the object takes in its segment: its padded payload."""
+        return round_up(self.length, BLOCK)
 
 
-def payload_crc(data: Any, seg: SegId, off: int, khash: bytes) -> int:
-    """CRC of a payload seeded with where it lives, so foreign bytes never match."""
-    return crc32(data, crc32(_SEED.pack(*seg, off, khash)))
+def _seed(seg: SegId, off: int, khash: bytes, length: int, fp: int) -> bytes:
+    return _SEED.pack(_SEED_TAG, *seg, off, khash, length, fp)
+
+
+def payload_checks_parts(
+    parts: list[Any], seg: SegId, off: int, khash: bytes, length: int, fp: int
+) -> tuple[int, bytes]:
+    """``(crc, digest)`` of a payload given as consecutive parts.
+
+    Both bind the bytes to what they are and where they live (M): CRC32 seeded
+    with M, and XXH3-128 over M followed by the payload. They detect
+    accidental damage (zeros, holes, torn, late or misdirected writes, stale
+    caches or replicas, another object's bytes); neither is a MAC.
+    """
+    m = _seed(seg, off, khash, length, fp)
+    crc = crc32(m)
+    h = xxhash.xxh3_128(m)
+    for p in parts:
+        crc = crc32(p, crc)
+        h.update(p)
+    return crc, h.digest()
+
+
+def payload_checks(
+    data: Any, seg: SegId, off: int, khash: bytes, length: int, fp: int
+) -> tuple[int, bytes]:
+    """``payload_checks_parts`` of a payload in one piece."""
+    return payload_checks_parts([data], seg, off, khash, length, fp)
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +240,11 @@ class Super:
         f = _SUPER.unpack_from(body)
         if f[0] != SUPER_MAGIC:
             return None
+        if f[1] != FORMAT_VERSION:
+            raise PoolCorruptError(
+                "pool of manifest_fs format %d, this is format %d: remove it or "
+                "use another root" % (f[1], FORMAT_VERSION)
+            )
         return cls(f[2], f[3], f[4], f[5].rstrip(b"\0").decode(), f[1])
 
 
@@ -230,25 +275,13 @@ def write_super(fd: int, sb: Super) -> None:
     os.fdatasync(fd)
 
 
-def encode_header(khash: bytes, e: Entry) -> bytes:
-    """Return the sealed 4 KiB header written in front of a payload."""
-    return seal(_HDR.pack(OBJ_MAGIC, khash, *e.seg, e.off, e.length, e.fmt_fp, e.crc))
-
-
-def header_matches(block: Any, khash: bytes, e: Entry) -> bool:
-    """Whether a header block is the one written for entry ``e``."""
-    body = unseal(block)
-    if body is None:
-        return False
-    want = (OBJ_MAGIC, khash, *e.seg, e.off, e.length, e.fmt_fp, e.crc)
-    return _HDR.unpack_from(body) == want
-
-
 def encode_put(khash: bytes, e: Entry, storage_key: str) -> bytes:
     """Encode a PUT record."""
     key = storage_key.encode()
     return (
-        _PUT.pack(REC_PUT, khash, *e.seg, e.off, e.length, e.fmt_fp, e.crc, len(key))
+        _PUT.pack(
+            REC_PUT, khash, *e.seg, e.off, e.length, e.fmt_fp, e.crc, e.digest, len(key)
+        )
         + key
     )
 
@@ -321,11 +354,12 @@ def parse_block(
             if kind == REC_PUT:
                 f = _PUT.unpack_from(body, pos)
                 pos += _PUT.size
-                if pos + f[9] > len(body):
+                if pos + f[10] > len(body):
                     raise ValueError("key runs past the block end")
-                key = bytes(body[pos : pos + f[9]]).decode() if keys else ""
-                pos += f[9]
-                out.append((REC_PUT, bytes(f[1]), Entry(f[2:5], *f[5:9]), key))
+                key = bytes(body[pos : pos + f[10]]).decode() if keys else ""
+                pos += f[10]
+                e = Entry(f[2:5], f[5], f[6], f[7], f[8], bytes(f[9]))
+                out.append((REC_PUT, bytes(f[1]), e, key))
             elif kind == REC_DROP:
                 f = _DROP.unpack_from(body, pos)
                 pos += _DROP.size

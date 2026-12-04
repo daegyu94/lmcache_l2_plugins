@@ -1,0 +1,289 @@
+{
+ "fs": "ceph-newcode",
+ "scenario": "s1_cross",
+ "ns": "ceph-newcode_s1_cross_1796079900",
+ "t0": 1796079900.1202724,
+ "sweep": {
+  "1": {
+   "own_ok": 64,
+   "peer_ok": 192
+  },
+  "2": {
+   "peer_ok": 192,
+   "own_ok": 64
+  },
+  "3": {
+   "peer_ok": 192,
+   "own_ok": 64
+  },
+  "4": {
+   "peer_ok": 192,
+   "own_ok": 64
+  }
+ },
+ "cross_hits_ok": 768,
+ "own_hits_ok": 256,
+ "wrong": 0,
+ "poll_counts": {
+  "1": {
+   "ok": 192
+  },
+  "2": {
+   "ok": 192
+  },
+  "3": {
+   "ok": 192
+  },
+  "4": {
+   "ok": 192
+  }
+ },
+ "visibility_lookup_s": {
+  "n": 768,
+  "p50": 0.1588,
+  "p90": 0.2743,
+  "p99": 0.3383,
+  "max": 0.3712,
+  "mean": 0.1725
+ },
+ "visibility_load_s": {
+  "n": 768,
+  "p50": 0.1625,
+  "p90": 0.2775,
+  "p99": 0.3414,
+  "max": 0.3758,
+  "mean": 0.1764
+ },
+ "status": {
+  "1": {
+   "log_error": null,
+   "objects": 64,
+   "segments": 2,
+   "used_bytes": 89473024,
+   "dropped_segments": 0,
+   "sealed": 0,
+   "live": 64,
+   "usage": 67108864,
+   "peers": 3,
+   "peer_entries": 192,
+   "peers_failed": [],
+   "peers_not_indexed": 0,
+   "peers_refreshing": 0,
+   "rid": 8
+  },
+  "2": {
+   "log_error": null,
+   "objects": 64,
+   "segments": 2,
+   "used_bytes": 89473024,
+   "dropped_segments": 0,
+   "sealed": 0,
+   "live": 64,
+   "usage": 67108864,
+   "peers": 3,
+   "peer_entries": 192,
+   "peers_failed": [],
+   "peers_not_indexed": 0,
+   "peers_refreshing": 0,
+   "rid": 8
+  },
+  "3": {
+   "log_error": null,
+   "objects": 64,
+   "segments": 2,
+   "used_bytes": 89473024,
+   "dropped_segments": 0,
+   "sealed": 0,
+   "live": 64,
+   "usage": 67108864,
+   "peers": 3,
+   "peer_entries": 192,
+   "peers_failed": [],
+   "peers_not_indexed": 0,
+   "peers_refreshing": 3,
+   "rid": 8
+  },
+  "4": {
+   "log_error": null,
+   "objects": 64,
+   "segments": 2,
+   "used_bytes": 89473024,
+   "dropped_segments": 0,
+   "sealed": 0,
+   "live": 64,
+   "usage": 67108864,
+   "peers": 3,
+   "peer_entries": 192,
+   "peers_failed": [],
+   "peers_not_indexed": 0,
+   "peers_refreshing": 0,
+   "rid": 8
+  }
+ },
+ "events": [
+  {
+   "t": 3.728,
+   "what": "open",
+   "node": 1,
+   "res": {
+    "ok": true,
+    "busy": 0,
+    "waited_s": 0.01928257942199707,
+    "epoch": 1,
+    "recovered": 0,
+    "rid": 2
+   }
+  },
+  {
+   "t": 3.77,
+   "what": "open",
+   "node": 2,
+   "res": {
+    "ok": true,
+    "busy": 0,
+    "waited_s": 0.03477621078491211,
+    "epoch": 1,
+    "recovered": 0,
+    "rid": 2
+   }
+  },
+  {
+   "t": 3.81,
+   "what": "open",
+   "node": 3,
+   "res": {
+    "ok": true,
+    "busy": 0,
+    "waited_s": 0.03368496894836426,
+    "epoch": 1,
+    "recovered": 0,
+    "rid": 2
+   }
+  },
+  {
+   "t": 3.843,
+   "what": "open",
+   "node": 4,
+   "res": {
+    "ok": true,
+    "busy": 0,
+    "waited_s": 0.028731584548950195,
+    "epoch": 1,
+    "recovered": 0,
+    "rid": 2
+   }
+  },
+  {
+   "t": 5.067,
+   "what": "stored",
+   "node": 1,
+   "stored": 64,
+   "failed": 0,
+   "errors": []
+  },
+  {
+   "t": 5.069,
+   "what": "stored",
+   "node": 2,
+   "stored": 64,
+   "failed": 0,
+   "errors": []
+  },
+  {
+   "t": 5.072,
+   "what": "stored",
+   "node": 3,
+   "stored": 64,
+   "failed": 0,
+   "errors": []
+  },
+  {
+   "t": 5.089,
+   "what": "stored",
+   "node": 4,
+   "stored": 64,
+   "failed": 0,
+   "errors": []
+  },
+  {
+   "t": 5.374,
+   "what": "poll",
+   "node": 1,
+   "want": 192,
+   "hit": 192,
+   "loaded": 192,
+   "counts": {
+    "ok": 192
+   }
+  },
+  {
+   "t": 5.378,
+   "what": "poll",
+   "node": 2,
+   "want": 192,
+   "hit": 192,
+   "loaded": 192,
+   "counts": {
+    "ok": 192
+   }
+  },
+  {
+   "t": 5.381,
+   "what": "poll",
+   "node": 3,
+   "want": 192,
+   "hit": 192,
+   "loaded": 192,
+   "counts": {
+    "ok": 192
+   }
+  },
+  {
+   "t": 5.385,
+   "what": "poll",
+   "node": 4,
+   "want": 192,
+   "hit": 192,
+   "loaded": 192,
+   "counts": {
+    "ok": 192
+   }
+  },
+  {
+   "t": 6.452,
+   "what": "sweep",
+   "node": 1,
+   "counts": {
+    "own_ok": 64,
+    "peer_ok": 192
+   }
+  },
+  {
+   "t": 7.549,
+   "what": "sweep",
+   "node": 2,
+   "counts": {
+    "peer_ok": 192,
+    "own_ok": 64
+   }
+  },
+  {
+   "t": 8.488,
+   "what": "sweep",
+   "node": 3,
+   "counts": {
+    "peer_ok": 192,
+    "own_ok": 64
+   }
+  },
+  {
+   "t": 9.513,
+   "what": "sweep",
+   "node": 4,
+   "counts": {
+    "peer_ok": 192,
+    "own_ok": 64
+   }
+  }
+ ]
+}

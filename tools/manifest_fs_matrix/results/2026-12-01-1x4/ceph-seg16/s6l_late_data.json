@@ -1,0 +1,129 @@
+{
+ "fs": "ceph-seg16",
+ "scenario": "s6l_late_data",
+ "ns": "ceph-seg16_s6l_late_data_1796094376",
+ "t0": 1796094376.4011445,
+ "opens": {
+  "1": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.022951364517211914,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "2": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.023679018020629883,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "3": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.03330183029174805,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "4": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.027848005294799805,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  }
+ },
+ "late_data": true,
+ "owner": {
+  "stored": 5760,
+  "deleted": 5744,
+  "failed_batches": 0,
+  "dropped_segments": 573,
+  "final_v": 5760,
+  "log_error": null,
+  "rid": 3
+ },
+ "readers": {
+  "2": {
+   "attempts": 16586,
+   "counts": {
+    "lookup_miss": 10466,
+    "absent": 10466,
+    "ok": 5845,
+    "crc": 275
+   },
+   "rid": 4
+  },
+  "3": {
+   "attempts": 22425,
+   "counts": {
+    "lookup_miss": 14312,
+    "absent": 14311,
+    "ok": 7699,
+    "crc": 411,
+    "short": 4
+   },
+   "rid": 4
+  },
+  "4": {
+   "attempts": 17785,
+   "counts": {
+    "crc": 339,
+    "ok": 6256,
+    "lookup_miss": 11186,
+    "absent": 11187,
+    "short": 3
+   },
+   "rid": 4
+  }
+ },
+ "total": {
+  "lookup_miss": 35964,
+  "absent": 35964,
+  "ok": 19800,
+  "crc": 1025,
+  "short": 7
+ },
+ "validated_reads": 19800,
+ "rejects": {
+  "crc": 1025,
+  "header": 0,
+  "short": 7,
+  "errno": 0
+ },
+ "wrong": 0,
+ "capacity_turnovers": 181.9,
+ "passed": true,
+ "events": [
+  {
+   "t": 65.314,
+   "what": "race",
+   "total": {
+    "lookup_miss": 35964,
+    "absent": 35964,
+    "ok": 19800,
+    "crc": 1025,
+    "short": 7
+   },
+   "rejects": {
+    "crc": 1025,
+    "header": 0,
+    "short": 7,
+    "errno": 0
+   },
+   "owner": {
+    "stored": 5760,
+    "deleted": 5744,
+    "failed_batches": 0,
+    "dropped_segments": 573,
+    "final_v": 5760,
+    "log_error": null,
+    "rid": 3
+   }
+  }
+ ]
+}

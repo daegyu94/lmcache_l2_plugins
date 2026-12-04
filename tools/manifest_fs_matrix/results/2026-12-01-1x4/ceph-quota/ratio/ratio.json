@@ -1,0 +1,115 @@
+{
+ "args": {
+  "fs": "ceph-quota",
+  "kinds": "manifest_fs",
+  "fracs": "0.8,0.8",
+  "blocks": 1,
+  "secs": 40.0,
+  "keys": 32,
+  "size_kb": 4096,
+  "align": 4194304,
+  "workers": 2,
+  "preload": 8,
+  "cap_gb": 200.0,
+  "no_repeat": true,
+  "quota_gb": 12.0,
+  "quota_lift_s": 75.0,
+  "srvstats": "ceph"
+ },
+ "runs": [
+  {
+   "kind": "manifest_fs",
+   "frac": 0.8,
+   "block": 0,
+   "store_gibps": 0.3,
+   "load_gibps": 4.519,
+   "store_p50_ms": 38.63,
+   "store_p99_ms": 257.98,
+   "store_n": 5794,
+   "load_p50_ms": 45.53,
+   "load_p99_ms": 81.21,
+   "load_n": 1446,
+   "hit": 1.0,
+   "store_share": 0.8,
+   "counts": {
+    "store_tries": 5794,
+    "store_ok_keys": 3072,
+    "store_fail": 5698,
+    "load_tries": 1446,
+    "keys_asked": 46272,
+    "lookup_hits": 46272,
+    "loaded": 46272
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "mds": 39949
+   },
+   "total_gibps": 4.819,
+   "cpu_s_per_gib": 1.339,
+   "cores_per_node": 1.61,
+   "preload_batches": 32,
+   "ready_s": 0.321
+  },
+  {
+   "kind": "manifest_fs",
+   "frac": 0.8,
+   "block": 0,
+   "store_gibps": 1.931,
+   "load_gibps": 2.05,
+   "store_p50_ms": 41.5,
+   "store_p99_ms": 709.25,
+   "store_n": 2483,
+   "load_p50_ms": 48.17,
+   "load_p99_ms": 221.86,
+   "load_n": 656,
+   "hit": 1.0,
+   "store_share": 0.791,
+   "counts": {
+    "store_tries": 2483,
+    "store_ok_keys": 19776,
+    "store_fail": 1865,
+    "load_tries": 656,
+    "keys_asked": 20992,
+    "lookup_hits": 20992,
+    "loaded": 20992
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "mds": 13247
+   },
+   "total_gibps": 3.981,
+   "cpu_s_per_gib": 0.67,
+   "cores_per_node": 0.67,
+   "preload_batches": 32,
+   "ready_s": 0.321
+  }
+ ],
+ "summary": {
+  "manifest_fs@0.8": {
+   "total_gibps": [
+    4.4,
+    3.981,
+    4.819
+   ],
+   "store_gibps": [
+    1.1155,
+    0.3,
+    1.931
+   ],
+   "load_gibps": [
+    3.2845,
+    2.05,
+    4.519
+   ],
+   "hit": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ }
+}

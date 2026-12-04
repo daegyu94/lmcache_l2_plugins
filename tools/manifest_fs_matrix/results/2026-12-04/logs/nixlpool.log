@@ -1,0 +1,61 @@
+NP_pnfs_MOUNT=0
+RATIO fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 20.225, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 48.41, "load_p99_ms": 74.6, "load_n": 1618, "hit": 1.0, "store
+RATIO fs_native 0.5 0 {"store_gibps": 2.6, "load_gibps": 2.55, "store_p50_ms": 346.4, "store_p99_ms": 615.32, "store_n": 208, "load_p50_ms": 35.4, "load_p99_ms": 56.02, "load_n": 204, "hit": 1.0, "sto
+RATIO fs_native 1.0 0 {"store_gibps": 2.962, "load_gibps": 0.0, "store_p50_ms": 344.81, "store_p99_ms": 400.38, "store_n": 237, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "sto
+RATIO manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 20.325, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 47.82, "load_p99_ms": 74.04, "load_n": 1626, "hit": 1.0, "st
+RATIO manifest_fs 0.5 0 {"store_gibps": 5.45, "load_gibps": 5.688, "store_p50_ms": 135.4, "store_p99_ms": 238.09, "store_n": 436, "load_p50_ms": 40.92, "load_p99_ms": 110.49, "load_n": 455, "hit": 1.0
+RATIO manifest_fs 1.0 0 {"store_gibps": 6.438, "load_gibps": 0.0, "store_p50_ms": 143.9, "store_p99_ms": 289.03, "store_n": 515, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "st
+RATIO nixl_pool 0.0 0 {"store_gibps": 0.0, "load_gibps": 20.438, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 48.59, "load_p99_ms": 67.08, "load_n": 1635, "hit": 1.0, "stor
+RATIO nixl_pool 0.5 0 {"store_gibps": 5.55, "load_gibps": 5.812, "store_p50_ms": 114.87, "store_p99_ms": 197.18, "store_n": 444, "load_p50_ms": 55.6, "load_p99_ms": 132.97, "load_n": 465, "hit": 1.0, 
+RATIO nixl_pool 1.0 0 {"store_gibps": 3.4, "load_gibps": 0.0, "store_p50_ms": 0.9, "store_p99_ms": 2.13, "store_n": 47459, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "store_sh
+RATIO manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 18.45, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 51.65, "load_p99_ms": 83.07, "load_n": 1476, "hit": 1.0, "sto
+RATIO manifest_fs 1.0 1 {"store_gibps": 6.425, "load_gibps": 0.0, "store_p50_ms": 155.33, "store_p99_ms": 270.1, "store_n": 514, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "st
+RATIO manifest_fs 0.5 1 {"store_gibps": 5.338, "load_gibps": 5.225, "store_p50_ms": 127.88, "store_p99_ms": 271.65, "store_n": 427, "load_p50_ms": 47.8, "load_p99_ms": 155.7, "load_n": 418, "hit": 1.0
+RATIO nixl_pool 0.0 1 {"store_gibps": 0.0, "load_gibps": 20.413, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 48.57, "load_p99_ms": 67.02, "load_n": 1633, "hit": 1.0, "stor
+RATIO nixl_pool 1.0 1 {"store_gibps": 6.675, "load_gibps": 0.0, "store_p50_ms": 138.18, "store_p99_ms": 293.68, "store_n": 534, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "sto
+RATIO nixl_pool 0.5 1 {"store_gibps": 2.275, "load_gibps": 14.713, "store_p50_ms": 0.69, "store_p99_ms": 172.42, "store_n": 1200, "load_p50_ms": 47.07, "load_p99_ms": 98.78, "load_n": 1177, "hit": 1.0
+RATIO fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 19.9, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 49.68, "load_p99_ms": 75.0, "load_n": 1592, "hit": 1.0, "store_s
+RATIO fs_native 1.0 1 {"store_gibps": 2.987, "load_gibps": 0.0, "store_p50_ms": 342.83, "store_p99_ms": 384.88, "store_n": 239, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "sto
+RATIO fs_native 0.5 1 {"store_gibps": 2.638, "load_gibps": 2.45, "store_p50_ms": 355.78, "store_p99_ms": 440.68, "store_n": 211, "load_p50_ms": 36.08, "load_p99_ms": 52.67, "load_n": 196, "hit": 1.0, 
+NP_pnfs_DONE
+NP_ceph_MOUNT=0
+RATIO fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 11.55, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 86.87, "load_p99_ms": 126.71, "load_n": 924, "hit": 1.0, "store
+RATIO fs_native 0.5 0 {"store_gibps": 2.013, "load_gibps": 2.1, "store_p50_ms": 468.53, "store_p99_ms": 627.57, "store_n": 161, "load_p50_ms": 45.34, "load_p99_ms": 75.03, "load_n": 168, "hit": 1.0, "
+RATIO fs_native 1.0 0 {"store_gibps": 2.35, "load_gibps": 0.0, "store_p50_ms": 434.85, "store_p99_ms": 563.15, "store_n": 188, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "stor
+RATIO manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 11.75, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 85.03, "load_p99_ms": 125.29, "load_n": 940, "hit": 1.0, "sto
+RATIO manifest_fs 0.5 0 {"store_gibps": 2.462, "load_gibps": 2.587, "store_p50_ms": 286.6, "store_p99_ms": 769.61, "store_n": 197, "load_p50_ms": 59.35, "load_p99_ms": 332.24, "load_n": 207, "hit": 1.
+RATIO manifest_fs 1.0 0 {"store_gibps": 3.025, "load_gibps": 0.0, "store_p50_ms": 291.51, "store_p99_ms": 818.13, "store_n": 242, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "s
+RATIO nixl_pool 0.0 0 {"store_gibps": 0.0, "load_gibps": 11.325, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 88.22, "load_p99_ms": 136.99, "load_n": 906, "hit": 1.0, "stor
+RATIO nixl_pool 0.5 0 {"store_gibps": 2.45, "load_gibps": 2.513, "store_p50_ms": 275.56, "store_p99_ms": 875.1, "store_n": 196, "load_p50_ms": 66.74, "load_p99_ms": 439.89, "load_n": 201, "hit": 1.0, 
+RATIO nixl_pool 1.0 0 {"store_gibps": 2.913, "load_gibps": 0.0, "store_p50_ms": 217.49, "store_p99_ms": 1786.72, "store_n": 233, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "st
+RATIO manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 12.162, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 81.85, "load_p99_ms": 119.92, "load_n": 973, "hit": 1.0, "st
+RATIO manifest_fs 1.0 1 {"store_gibps": 2.987, "load_gibps": 0.0, "store_p50_ms": 308.24, "store_p99_ms": 945.22, "store_n": 239, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "s
+RATIO manifest_fs 0.5 1 {"store_gibps": 2.487, "load_gibps": 2.312, "store_p50_ms": 310.52, "store_p99_ms": 732.57, "store_n": 199, "load_p50_ms": 56.68, "load_p99_ms": 402.03, "load_n": 185, "hit": 1
+RATIO nixl_pool 0.0 1 {"store_gibps": 0.0, "load_gibps": 11.938, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 82.86, "load_p99_ms": 130.81, "load_n": 955, "hit": 1.0, "stor
+RATIO nixl_pool 1.0 1 {"store_gibps": 2.9, "load_gibps": 0.0, "store_p50_ms": 254.03, "store_p99_ms": 1968.81, "store_n": 232, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "stor
+RATIO nixl_pool 0.5 1 {"store_gibps": 2.388, "load_gibps": 2.25, "store_p50_ms": 221.77, "store_p99_ms": 1789.43, "store_n": 191, "load_p50_ms": 70.3, "load_p99_ms": 856.78, "load_n": 180, "hit": 1.0,
+RATIO fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 12.4, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 80.11, "load_p99_ms": 124.23, "load_n": 992, "hit": 1.0, "store_
+RATIO fs_native 1.0 1 {"store_gibps": 2.325, "load_gibps": 0.0, "store_p50_ms": 435.05, "store_p99_ms": 697.03, "store_n": 186, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "sto
+RATIO fs_native 0.5 1 {"store_gibps": 2.062, "load_gibps": 1.863, "store_p50_ms": 455.27, "store_p99_ms": 628.19, "store_n": 165, "load_p50_ms": 42.21, "load_p99_ms": 80.54, "load_n": 149, "hit": 1.0,
+NP_ceph_DONE
+NP_gluster_MOUNT=0
+RATIO fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 8.3, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 111.08, "load_p99_ms": 241.6, "load_n": 664, "hit": 1.0, "store_s
+RATIO fs_native 0.5 0 {"store_gibps": 0.912, "load_gibps": 0.95, "store_p50_ms": 1073.32, "store_p99_ms": 1327.88, "store_n": 73, "load_p50_ms": 74.88, "load_p99_ms": 180.07, "load_n": 76, "hit": 1.0,
+RATIO fs_native 1.0 0 {"store_gibps": 0.95, "load_gibps": 0.0, "store_p50_ms": 1119.01, "store_p99_ms": 1519.95, "store_n": 76, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "sto
+RATIO manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 7.638, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 129.15, "load_p99_ms": 185.97, "load_n": 611, "hit": 1.0, "st
+RATIO manifest_fs 0.5 0 {"store_gibps": 2.312, "load_gibps": 2.375, "store_p50_ms": 264.44, "store_p99_ms": 477.99, "store_n": 185, "load_p50_ms": 148.03, "load_p99_ms": 240.44, "load_n": 190, "hit": 
+RATIO manifest_fs 1.0 0 {"store_gibps": 3.462, "load_gibps": 0.0, "store_p50_ms": 279.47, "store_p99_ms": 435.3, "store_n": 277, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "st
+RATIO nixl_pool 0.0 0 {"store_gibps": 0.0, "load_gibps": 7.638, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 129.23, "load_p99_ms": 168.29, "load_n": 611, "hit": 1.0, "stor
+RATIO nixl_pool 0.5 0 {"store_gibps": 1.05, "load_gibps": 1.15, "store_p50_ms": 427.62, "store_p99_ms": 863.71, "store_n": 84, "load_p50_ms": 479.77, "load_p99_ms": 1315.94, "load_n": 92, "hit": 1.0, 
+RATIO nixl_pool 1.0 0 {"store_gibps": 1.3, "load_gibps": 0.0, "store_p50_ms": 815.55, "store_p99_ms": 863.53, "store_n": 104, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "store
+RATIO manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 9.262, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 105.22, "load_p99_ms": 152.88, "load_n": 741, "hit": 1.0, "st
+RATIO manifest_fs 1.0 1 {"store_gibps": 3.725, "load_gibps": 0.0, "store_p50_ms": 269.93, "store_p99_ms": 369.28, "store_n": 298, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "s
+RATIO manifest_fs 0.5 1 {"store_gibps": 2.638, "load_gibps": 2.337, "store_p50_ms": 266.71, "store_p99_ms": 427.02, "store_n": 211, "load_p50_ms": 131.38, "load_p99_ms": 226.08, "load_n": 187, "hit": 
+RATIO nixl_pool 0.0 1 {"store_gibps": 0.0, "load_gibps": 7.55, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 131.15, "load_p99_ms": 169.13, "load_n": 604, "hit": 1.0, "store
+RATIO nixl_pool 1.0 1 {"store_gibps": 1.275, "load_gibps": 0.0, "store_p50_ms": 840.28, "store_p99_ms": 885.74, "store_n": 102, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "sto
+RATIO nixl_pool 0.5 1 {"store_gibps": 1.1, "load_gibps": 0.963, "store_p50_ms": 428.38, "store_p99_ms": 862.3, "store_n": 88, "load_p50_ms": 518.83, "load_p99_ms": 1380.74, "load_n": 77, "hit": 1.0, "
+RATIO fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 7.925, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 117.45, "load_p99_ms": 246.98, "load_n": 634, "hit": 1.0, "stor
+RATIO fs_native 1.0 1 {"store_gibps": 0.988, "load_gibps": 0.0, "store_p50_ms": 1090.12, "store_p99_ms": 1421.43, "store_n": 79, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "hit": null, "st
+RATIO fs_native 0.5 1 {"store_gibps": 0.912, "load_gibps": 0.838, "store_p50_ms": 1094.56, "store_p99_ms": 1402.67, "store_n": 73, "load_p50_ms": 75.19, "load_p99_ms": 123.92, "load_n": 67, "hit": 1.0
+NP_gluster_DONE
+NP_ALL_DONE

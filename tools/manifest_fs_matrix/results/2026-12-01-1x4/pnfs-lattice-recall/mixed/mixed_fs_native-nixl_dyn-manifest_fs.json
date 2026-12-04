@@ -1,0 +1,186 @@
+{
+ "args": {
+  "fs": "pnfs",
+  "kinds": "fs_native,nixl_dyn,manifest_fs",
+  "secs": 30.0,
+  "keys": 32,
+  "size_kb": 1024,
+  "align": 1048576,
+  "lookup_every_s": 0.01,
+  "srvstats": "lattice"
+ },
+ "fs_native": {
+  "per_node": {
+   "1": {
+    "store_gibps": 0.1,
+    "lookups": 1294,
+    "lookup_p50_ms": 8.582,
+    "lookup_p99_ms": 19.27,
+    "stored_p50_ms": 7.95,
+    "new_p50_ms": 9.193,
+    "lookup_max_ms": 23.8,
+    "hit_ratio": 1.0
+   },
+   "4": {
+    "store_gibps": 0.102,
+    "lookups": 1320,
+    "lookup_p50_ms": 8.627,
+    "lookup_p99_ms": 17.819,
+    "stored_p50_ms": 8.225,
+    "new_p50_ms": 8.98,
+    "lookup_max_ms": 22.761,
+    "hit_ratio": 1.0
+   },
+   "2": {
+    "store_gibps": 0.101,
+    "lookups": 1290,
+    "lookup_p50_ms": 8.549,
+    "lookup_p99_ms": 18.889,
+    "stored_p50_ms": 7.911,
+    "new_p50_ms": 9.304,
+    "lookup_max_ms": 21.412,
+    "hit_ratio": 1.0
+   },
+   "3": {
+    "store_gibps": 0.102,
+    "lookups": 1294,
+    "lookup_p50_ms": 8.737,
+    "lookup_p99_ms": 18.097,
+    "stored_p50_ms": 7.873,
+    "new_p50_ms": 9.411,
+    "lookup_max_ms": 21.164,
+    "hit_ratio": 1.0
+   }
+  },
+  "agg": {
+   "store_gibps_sum": 0.405,
+   "lookup_p50_ms_max": 8.737,
+   "lookup_p99_ms_max": 19.27,
+   "lookups": 5198,
+   "stored_hit_ratio_mean": 1.0,
+   "stored_p50_ms_max": 8.225,
+   "new_p50_ms_max": 9.411,
+   "srv": {
+    "mds_meta": 432686,
+    "mds_data": 0
+   },
+   "mds_meta_per_gib": 35612.0
+  }
+ },
+ "nixl_dyn": {
+  "per_node": {
+   "3": {
+    "store_gibps": 0.082,
+    "lookups": 243,
+    "lookup_p50_ms": 114.638,
+    "lookup_p99_ms": 243.39,
+    "stored_p50_ms": 113.802,
+    "new_p50_ms": 114.805,
+    "lookup_max_ms": 260.649,
+    "hit_ratio": 1.0
+   },
+   "1": {
+    "store_gibps": 0.09,
+    "lookups": 262,
+    "lookup_p50_ms": 109.079,
+    "lookup_p99_ms": 204.996,
+    "stored_p50_ms": 111.045,
+    "new_p50_ms": 109.079,
+    "lookup_max_ms": 214.552,
+    "hit_ratio": 1.0
+   },
+   "2": {
+    "store_gibps": 0.08,
+    "lookups": 237,
+    "lookup_p50_ms": 116.31,
+    "lookup_p99_ms": 243.919,
+    "stored_p50_ms": 109.756,
+    "new_p50_ms": 123.886,
+    "lookup_max_ms": 250.945,
+    "hit_ratio": 1.0
+   },
+   "4": {
+    "store_gibps": 0.081,
+    "lookups": 239,
+    "lookup_p50_ms": 116.137,
+    "lookup_p99_ms": 240.24,
+    "stored_p50_ms": 118.888,
+    "new_p50_ms": 115.731,
+    "lookup_max_ms": 259.747,
+    "hit_ratio": 1.0
+   }
+  },
+  "agg": {
+   "store_gibps_sum": 0.333,
+   "lookup_p50_ms_max": 116.31,
+   "lookup_p99_ms_max": 243.919,
+   "lookups": 981,
+   "stored_hit_ratio_mean": 1.0,
+   "stored_p50_ms_max": 118.888,
+   "new_p50_ms_max": 123.886,
+   "srv": {
+    "mds_meta": 144820,
+    "mds_data": 0
+   },
+   "mds_meta_per_gib": 14496.5
+  }
+ },
+ "manifest_fs": {
+  "per_node": {
+   "2": {
+    "store_gibps": 0.509,
+    "lookups": 1858,
+    "lookup_p50_ms": 0.157,
+    "lookup_p99_ms": 0.519,
+    "stored_p50_ms": 0.149,
+    "new_p50_ms": 0.167,
+    "lookup_max_ms": 1.56,
+    "hit_ratio": 0.986
+   },
+   "1": {
+    "store_gibps": 0.64,
+    "lookups": 1970,
+    "lookup_p50_ms": 0.157,
+    "lookup_p99_ms": 0.524,
+    "stored_p50_ms": 0.15,
+    "new_p50_ms": 0.166,
+    "lookup_max_ms": 1.036,
+    "hit_ratio": 0.991
+   },
+   "4": {
+    "store_gibps": 0.548,
+    "lookups": 1891,
+    "lookup_p50_ms": 0.16,
+    "lookup_p99_ms": 0.53,
+    "stored_p50_ms": 0.149,
+    "new_p50_ms": 0.174,
+    "lookup_max_ms": 1.211,
+    "hit_ratio": 0.989
+   },
+   "3": {
+    "store_gibps": 0.452,
+    "lookups": 1903,
+    "lookup_p50_ms": 0.172,
+    "lookup_p99_ms": 0.503,
+    "stored_p50_ms": 0.164,
+    "new_p50_ms": 0.182,
+    "lookup_max_ms": 1.791,
+    "hit_ratio": 0.991
+   }
+  },
+  "agg": {
+   "store_gibps_sum": 2.149,
+   "lookup_p50_ms_max": 0.172,
+   "lookup_p99_ms_max": 0.53,
+   "lookups": 7622,
+   "stored_hit_ratio_mean": 0.989,
+   "stored_p50_ms_max": 0.164,
+   "new_p50_ms_max": 0.182,
+   "srv": {
+    "mds_meta": 30845,
+    "mds_data": 0
+   },
+   "mds_meta_per_gib": 478.4
+  }
+ }
+}

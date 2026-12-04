@@ -17,7 +17,14 @@ from lmcache_l2_plugins.manifest_fs import format as fmt
 from lmcache_l2_plugins.manifest_fs.format import BLOCK, Entry
 
 SEG = (3, 0xABCDEF0123456789, 9)
-ENTRY = Entry(seg=SEG, off=8 * BLOCK, length=12345, fmt_fp=0xABCDEF, crc=0x1234)
+ENTRY = Entry(
+    seg=SEG,
+    off=8 * BLOCK,
+    length=12345,
+    fmt_fp=0xABCDEF,
+    crc=0x1234,
+    digest=b"\x5a" * 16,
+)
 KH = fmt.key_hash("m@0@0@00")
 SB = fmt.Super(seq=5, epoch=3, nonce=77, log_name="log.3.000000000000004d.1")
 
@@ -29,50 +36,59 @@ def test_crc_matches_zlib_including_seeds():
     assert fmt.crc32(data[100:], fmt.crc32(data[:100])) == zlib.crc32(data)
 
 
-def test_payload_crc_binds_bytes_to_segment_offset_and_key():
-    """The same bytes stored anywhere else, or under another key, never match."""
+def test_payload_checks_bind_bytes_to_what_and_where_they_are():
+    """The same bytes stored anywhere else, under another key, at another
+    length or format never match on either check."""
     data = b"x" * 5000
-    crcs = {
-        fmt.payload_crc(data, SEG, BLOCK, KH),
-        fmt.payload_crc(data, (3, SEG[1], 10), BLOCK, KH),
-        fmt.payload_crc(data, (4, SEG[1], 9), BLOCK, KH),
-        fmt.payload_crc(data, (3, SEG[1] ^ 1, 9), BLOCK, KH),
-        fmt.payload_crc(data, SEG, 2 * BLOCK, KH),
-        fmt.payload_crc(data, SEG, BLOCK, fmt.key_hash("other")),
-    }
-    assert len(crcs) == 6
-
-
-def test_header_roundtrip_and_every_field_is_checked():
-    block = fmt.encode_header(KH, ENTRY)
-    assert len(block) == BLOCK
-    assert fmt.header_matches(block, KH, ENTRY)
-    assert not fmt.header_matches(block, fmt.key_hash("x"), ENTRY)
-    others = [
-        replace(ENTRY, seg=(4, SEG[1], 9)),
-        replace(ENTRY, seg=(3, SEG[1] + 1, 9)),
-        replace(ENTRY, seg=(3, SEG[1], 10)),
-        replace(ENTRY, off=ENTRY.off + BLOCK),
-        replace(ENTRY, length=ENTRY.length + 1),
-        replace(ENTRY, fmt_fp=ENTRY.fmt_fp + 1),
-        replace(ENTRY, crc=ENTRY.crc + 1),
+    base = (SEG, BLOCK, KH, 5000, 7)
+    variants = [
+        base,
+        ((3, SEG[1], 10), BLOCK, KH, 5000, 7),
+        ((4, SEG[1], 9), BLOCK, KH, 5000, 7),
+        ((3, SEG[1] ^ 1, 9), BLOCK, KH, 5000, 7),
+        (SEG, 2 * BLOCK, KH, 5000, 7),
+        (SEG, BLOCK, fmt.key_hash("other"), 5000, 7),
+        (SEG, BLOCK, KH, 5001, 7),
+        (SEG, BLOCK, KH, 5000, 8),
     ]
-    for other in others:
-        assert not fmt.header_matches(block, KH, other), other
+    checks = [fmt.payload_checks(data, *v) for v in variants]
+    assert len({c for c, _ in checks}) == len(variants)
+    assert len({x for _, x in checks}) == len(variants)
 
 
-def test_torn_or_foreign_header_is_rejected():
-    block = bytearray(fmt.encode_header(KH, ENTRY))
-    block[100] ^= 1
-    assert not fmt.header_matches(block, KH, ENTRY)
-    assert not fmt.header_matches(bytes(BLOCK), KH, ENTRY)
-    assert not fmt.header_matches(fmt.seal(b"NOTMAGIC"), KH, ENTRY)
+def test_payload_checks_of_parts_equal_the_whole():
+    data = os.urandom(3 * BLOCK + 123)
+    whole = fmt.payload_checks(data, SEG, BLOCK, KH, len(data), 7)
+    parts = [data[:BLOCK], data[BLOCK : 3 * BLOCK], data[3 * BLOCK :]]
+    assert fmt.payload_checks_parts(parts, SEG, BLOCK, KH, len(data), 7) == whole
 
 
-def test_entry_alloc_is_header_plus_padded_payload():
-    assert replace(ENTRY, length=1).alloc == 2 * BLOCK
-    assert replace(ENTRY, length=BLOCK).alloc == 2 * BLOCK
-    assert replace(ENTRY, length=BLOCK + 1).alloc == 3 * BLOCK
+def test_zero_and_shifted_payloads_do_not_validate():
+    """Holes (zeros) and the bytes of a neighbouring object never match."""
+    data = os.urandom(2 * BLOCK)
+    want = fmt.payload_checks(data, SEG, BLOCK, KH, len(data), 7)
+    assert fmt.payload_checks(bytes(len(data)), SEG, BLOCK, KH, len(data), 7) != want
+    other = fmt.payload_checks(data, SEG, 3 * BLOCK, KH, len(data), 7)
+    assert other[0] != want[0] and other[1] != want[1]
+
+
+def test_entry_alloc_is_the_padded_payload():
+    assert replace(ENTRY, length=1).alloc == BLOCK
+    assert replace(ENTRY, length=BLOCK).alloc == BLOCK
+    assert replace(ENTRY, length=BLOCK + 1).alloc == 2 * BLOCK
+    assert replace(ENTRY, length=4 << 20).alloc == 4 << 20  # unit-sized stays aligned
+
+
+def test_a_super_of_another_format_is_refused_not_ignored():
+    """Same magic, other version: refused (an ignored super would make the
+    pool look empty, and a start would remove its files)."""
+    for version in (1, fmt.FORMAT_VERSION + 1):
+        body = fmt._SUPER.pack(
+            fmt.SUPER_MAGIC, version, 5, 3, 77, b"log.3.000000000000004d.1"
+        )
+        with pytest.raises(fmt.PoolCorruptError):
+            fmt.Super.decode(fmt.seal(body))
+    assert fmt.Super.decode(SB.encode()) == SB
 
 
 def _parse_all(data, sb, first):

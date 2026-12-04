@@ -1,0 +1,275 @@
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 215, in scen_probe
+    r = Run("probe")
+        ^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== probe done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 305, in scen_1
+    r = Run("s1_cross")
+        ^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 1 done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 375, in scen_2
+    r = Run("s2_joinleave")
+        ^^^^^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 2 done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 465, in scen_3
+    r = Run("s3_kill9")
+        ^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 3 done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 558, in scen_5
+    r = Run("s5_capacity")
+        ^^^^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 5 done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 690, in scen_6
+    return {"s6_race": race("s6_race")}
+                       ^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 701, in race
+    r = Run(name)
+        ^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 6 done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 697, in scen_6l
+    return {"s6l_late_data": race("s6l_late_data", late=True)}
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 701, in race
+    r = Run(name)
+        ^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 6l done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 763, in scen_7
+    r = Run("s7_partition")
+        ^^^^^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 7 done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 899, in scen_7b
+    r = Run("s7b_partition_bystander")
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 7b done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1086, in scen_ops
+    r = Run("ops")
+        ^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== ops done in 0s
+scenarios that failed: probe, 1, 2, 3, 5, 6, 6l, 7, 7b, ops
+PRA_SCEN_ceph_EXIT=1
+[32;20m[2026-12-03 04:36:20,265] LMCache INFO:[0m torch_dev=StubCPUDevice(device_type=cpu), torch_device_type=cpu [3m(_device_detect.py:311:lmcache.v1.platform._device_detect)[0m
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/mp.py", line 297, in <module>
+    main()
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/mp.py", line 162, in main
+    os.makedirs(MNT + "/n1/" + ns)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/dfs/n1/ceph-prA_mp_1796240180'
+PRA_MP_ceph_EXIT=1
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 215, in scen_probe
+    r = Run("probe")
+        ^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== probe done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 305, in scen_1
+    r = Run("s1_cross")
+        ^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 1 done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 375, in scen_2
+    r = Run("s2_joinleave")
+        ^^^^^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 2 done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 465, in scen_3
+    r = Run("s3_kill9")
+        ^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 3 done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 558, in scen_5
+    r = Run("s5_capacity")
+        ^^^^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 5 done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 690, in scen_6
+    return {"s6_race": race("s6_race")}
+                       ^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 701, in race
+    r = Run(name)
+        ^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 6 done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 697, in scen_6l
+    return {"s6l_late_data": race("s6l_late_data", late=True)}
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 701, in race
+    r = Run(name)
+        ^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 6l done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 763, in scen_7
+    r = Run("s7_partition")
+        ^^^^^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 7 done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 899, in scen_7b
+    r = Run("s7b_partition_bystander")
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== 7b done in 0s
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1086, in scen_ops
+    r = Run("ops")
+        ^^^^^^^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 135, in __init__
+    os.makedirs(SIDE)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/side/lmcmatrix'
+=== ops done in 0s
+scenarios that failed: probe, 1, 2, 3, 5, 6, 6l, 7, 7b, ops
+PRA_SCEN_pnfs_EXIT=1
+[32;20m[2026-12-03 04:36:25,222] LMCache INFO:[0m torch_dev=StubCPUDevice(device_type=cpu), torch_device_type=cpu [3m(_device_detect.py:311:lmcache.v1.platform._device_detect)[0m
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/mp.py", line 297, in <module>
+    main()
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/mp.py", line 162, in main
+    os.makedirs(MNT + "/n1/" + ns)
+  File "<frozen os>", line 225, in makedirs
+PermissionError: [Errno 13] Permission denied: '/mnt/lmcache-l2/dfs/n1/pnfs-prA_mp_1796240185'
+PRA_MP_pnfs_EXIT=1
+PRA_ALL_DONE

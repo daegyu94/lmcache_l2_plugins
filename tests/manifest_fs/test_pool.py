@@ -3,6 +3,7 @@
 manifest log (group commit, rotation, failures)."""
 
 # Standard
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 import errno
 import os
@@ -146,10 +147,9 @@ def test_load_never_writes_past_the_object(root):
 @pytest.mark.parametrize(
     "where, expect",
     [
-        (100, "header"),  # header body, CRC no longer matches
-        (BLOCK, "crc"),  # first payload byte
-        (BLOCK + 9000 - 1, "crc"),  # last payload byte, in the bounced tail
-        (BLOCK + 5000, "crc"),  # middle of the payload
+        (0, "crc"),  # first payload byte
+        (9000 - 1, "crc"),  # last payload byte, in the bounced tail
+        (5000, "crc"),  # middle of the payload
     ],
 )
 def test_corruption_is_a_miss_and_self_heals(root, where, expect):
@@ -188,8 +188,8 @@ def test_truncated_object_is_a_short_read(root):
 @pytest.mark.parametrize("partial", [False, True])
 def test_foreign_bytes_over_an_object_never_validate(root, partial):
     """Another object's bytes landing over this one (a late or misdirected
-    write: whole, or only a middle block) are a miss: header and payload CRC
-    name the segment, offset and key they were written for."""
+    write: whole, or only a middle block) are a miss: both payload checks
+    name the segment, offset, key, length and format they were written for."""
     pool = make_pool(root)
     x, y = item(1, 3 * BLOCK), item(2, 3 * BLOCK)
     pool.store([x, y])
@@ -202,19 +202,23 @@ def test_foreign_bytes_over_an_object_never_validate(root, partial):
         assert read_back(pool, y)[0] == "crc"
     else:
         _poke(pool, ey, 0, stale)
-        assert read_back(pool, y)[0] == "header"
+        assert read_back(pool, y)[0] == "crc"
     assert read_back(pool, x) == (None, bytes(x[2]))
     pool.close()
 
 
-def test_header_written_for_another_entry_is_a_miss(root):
-    """A valid header of the same key for another place never validates."""
+def test_the_same_key_written_for_another_place_is_a_miss(root):
+    """This key's payload, as it would be written at another offset (a late
+    write of an earlier store of the same key), never validates here."""
     pool = make_pool(root)
     it = item(1, 9000)
     pool.store([it])
     e = pool.lookup(it[0])
-    _poke(pool, e, 0, fmt.encode_header(it[0], replace(e, off=e.off + BLOCK)))
-    assert read_back(pool, it)[0] == "header"
+    moved = replace(e, off=e.off + BLOCK)
+    crc, digest = fmt.payload_checks(
+        it[2], moved.seg, moved.off, it[0], e.length, e.fmt_fp
+    )
+    assert crc != e.crc and digest != e.digest
     pool.close()
 
 
@@ -225,7 +229,7 @@ def test_last_block_padding_is_zero_after_a_longer_tail(root):
     assert ok and len(stored) == 2
     e = pool.lookup(item(2, 1)[0])
     with open(seg_path(pool, e), "rb") as f:
-        f.seek(e.off + BLOCK + 4096)
+        f.seek(e.off + 4096)
         last = f.read(BLOCK)
     assert last[10:] == bytes(BLOCK - 10)
     for it in (item(1, 4096 + 4000), item(2, 4096 + 10)):
@@ -307,7 +311,7 @@ def test_segment_size_follows_the_capacity(root, capacity, streams, seg_bytes):
     pool = make_pool(root, capacity_bytes=capacity, streams=streams)
     assert pool.segment_bytes == seg_bytes
     assert pool.max_segment_bytes == capacity // (streams + 2) // BLOCK * BLOCK
-    assert pool.max_object_bytes == pool.max_segment_bytes // 2 - BLOCK
+    assert pool.max_object_bytes == pool.max_segment_bytes // (2 * BLOCK) * BLOCK
     pool.close()
 
 
@@ -390,7 +394,7 @@ def test_the_oldest_segment_drops_first_whatever_was_read(root):
     assert (st["dropped_segments"], st["segments"]) == (1, 3)
     assert st["used_bytes"] <= pool.capacity_bytes
     assert sorted(key_index(s) for s, _ in dropped) == [0, 1, 2, 3]
-    assert {n for _, n in dropped} == {QUARTER + BLOCK}
+    assert {n for _, n in dropped} == {QUARTER}
     assert fmt.seg_name(seg1) not in pool_files(root)
     pool.close()
     pool = make_pool(root)  # the DROP is replayed
@@ -571,7 +575,7 @@ def test_start_writes_a_compacted_log_and_removes_what_it_does_not_name(root):
     newer = fmt.Super(sb.seq + 1, sb.epoch + 1, stray_nonce, "")
     newer_name = fmt.log_name(newer.epoch, newer.nonce, 0)
     other = item(3, 9000)
-    e = fmt.Entry((newer.epoch, stray_nonce, 1), 0, 9000, 7, 0)
+    e = fmt.Entry((newer.epoch, stray_nonce, 1), 0, 9000, 7, 0, bytes(16))
     with open(os.path.join(pdir, newer_name), "wb") as f:
         f.write(fmt.pack_blocks([fmt.encode_put(other[0], e, other[1])], newer, 0))
     with open(os.path.join(pdir, fmt.log_name(0, stray_nonce, 3)), "wb") as f:
@@ -833,8 +837,15 @@ def test_rotation_inside_a_group_append_keeps_every_key(root, monkeypatch):
     pool.close()
 
 
-def test_rotations_keep_every_published_key_under_concurrent_stores(root, monkeypatch):
+@pytest.mark.parametrize("background", [False, True])
+def test_rotations_keep_every_published_key_under_concurrent_stores(
+    root, monkeypatch, background
+):
+    """Also with background rotations, which the full 4-block logs mostly
+    make a commit wait for and finish."""
     monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 1)  # rotate on most appends
+    if background:
+        monkeypatch.setattr(pool_mod, "BACKGROUND_ROTATE_KEYS", 0)
     pool = make_pool(root, capacity_bytes=16 * SEG)
     mine: dict = {0: [], 10_000: []}
     seq = read_super_of(root).seq
@@ -853,7 +864,8 @@ def test_rotations_keep_every_published_key_under_concurrent_stores(root, monkey
     for t in threads:
         t.join()
     published = mine[0] + mine[10_000]
-    assert read_super_of(root).seq - seq > 10
+    # Background rotations that a full log makes a commit finish are fewer.
+    assert read_super_of(root).seq - seq > (3 if background else 10)
     live = {k for k, _, _ in pool.live()}
     assert live == {it[0] for it in published}
     pool.close()
@@ -881,6 +893,397 @@ def test_size_rotation_replaces_the_log_and_names_increase(root, monkeypatch):
     assert len(names) >= 3
     nums = [int(fmt.LOG_NAME.fullmatch(n)[3]) for n in names]
     assert nums == sorted(set(nums))
+    pool.close()
+
+
+def _block_background_rotation(monkeypatch):
+    """Background rotations (64-block logs, from the 48th block) stop once
+    their log is written, until ``go`` is set."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 16)
+    monkeypatch.setattr(pool_mod, "BACKGROUND_ROTATE_KEYS", 0)
+    written, go = threading.Event(), threading.Event()
+
+    def hook(point):
+        if point == "rotate.background_written":
+            written.set()
+            assert go.wait(10)
+
+    monkeypatch.setattr(pool_mod, "fault_hook", hook)
+    return written, go
+
+
+def _fill_until(pool, event, first=0):
+    """Store one key per batch until a background rotation starts, then wait
+    for ``event``; returns their indexes. (Storing until ``event`` could fill
+    the log first while the rotation thread waits for the GIL.)"""
+    stored = []
+    while pool._bg is None:
+        assert pool.store([item(first + len(stored), 100)])[1]
+        stored.append(first + len(stored))
+        assert len(stored) < 100
+    assert event.wait(10)
+    return stored
+
+
+def test_background_rotation_keeps_what_the_old_log_took_meanwhile(root, monkeypatch):
+    """While the new log is written (here: held), stores, deletes and drops go
+    on in the old log; the switch appends them to the new log, so the pool
+    and a restart see exactly the acknowledged state."""
+    written, go = _block_background_rotation(monkeypatch)
+    pool = make_pool(root, capacity_bytes=3 * SEG)
+    old = read_super_of(root).log_name
+    stored = _fill_until(pool, written)
+    t = pool._bg.thread
+    # Not blocked by the rewrite: two quarter-segment objects per store drop
+    # segments (and with them the small keys stored so far), one is deleted.
+    big = [item(1000 + i, QUARTER) for i in range(16)]
+    for i in range(0, 16, 2):
+        assert pool.store(big[i : i + 2])[1]
+    pool.delete([big[15][0]])
+    assert pool.status()["dropped_segments"] > 0
+    assert read_super_of(root).log_name == old
+    go.set()
+    t.join(10)
+    assert read_super_of(root).log_name != old and pool.log_error is None
+    live = {key_index(s) for _, s, _ in pool.live()}
+    assert 1015 not in live and {1012, 1013, 1014} <= live
+    assert live <= set(stored) | {1000 + i for i in range(15)}
+    pool.close()
+    pool = make_pool(root, capacity_bytes=3 * SEG)
+    assert {key_index(s) for _, s, _ in pool.live()} == live
+    for i in live - set(stored):
+        assert read_back(pool, big[i - 1000]) == (None, bytes(big[i - 1000][2]))
+    pool.close()
+
+
+def test_a_full_log_finishes_the_background_rotation(root, monkeypatch):
+    """A commit that finds the log full while the new one is still being
+    written waits for that write and switches to it: no second rewrite."""
+    written, go = _block_background_rotation(monkeypatch)
+    pool = make_pool(root)
+    old = read_super_of(root).log_name
+    stored = _fill_until(pool, written)
+    threading.Timer(0.3, go.set).start()
+    stored += [i for i in range(200, 220) if pool.store([item(i, 100)])[1]]
+    assert len(stored) == len(set(stored)) and stored[-1] == 219
+    nums = [int(fmt.LOG_NAME.fullmatch(n)[3]) for n in (old, pool._sb.log_name)]
+    assert nums[1] == nums[0] + 1 and read_super_of(root).log_name != old
+    assert {key_index(s) for _, s, _ in pool.live()} == set(stored)
+    pool.close()
+    _at_most_two_logs(root)
+
+
+def test_a_failed_background_write_keeps_the_current_log(root, monkeypatch):
+    """The new log cannot be written: it is removed, stores go on in the
+    current log, and a later rotation switches."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 16)
+    monkeypatch.setattr(pool_mod, "BACKGROUND_ROTATE_KEYS", 0)
+    monkeypatch.setattr(pool_mod, "ROTATE_RETRY_S", 0.0)
+    pool = make_pool(root)
+    old = read_super_of(root).log_name
+    real, failed = fmt.pwrite_full, []
+
+    def fail_first_new_log(fd, bufs, offset, total):
+        path = os.readlink("/proc/self/fd/%d" % fd)
+        if "/log." in path and not path.endswith(old) and not failed:
+            failed.append(path)
+            raise OSError(errno.ENOSPC, "full")
+        return real(fd, bufs, offset, total)
+
+    monkeypatch.setattr(fmt, "pwrite_full", fail_first_new_log)
+    assert all(pool.store([item(i, 100)])[1] for i in range(80))
+    assert failed and pool.log_error is None
+    assert read_super_of(root).log_name != old
+    pool.close()
+    assert not os.path.exists(failed[0])
+    _at_most_two_logs(root)
+    pool = make_pool(root)
+    assert {key_index(s) for _, s, _ in pool.live()} == set(range(80))
+    pool.close()
+
+
+def test_close_during_a_background_rotation_removes_its_log(root, monkeypatch):
+    """close() waits for the rotation thread only briefly; the thread then
+    removes the log it wrote, which nothing names."""
+    written, go = _block_background_rotation(monkeypatch)
+    monkeypatch.setattr(pool_mod, "CLOSE_LOG_WAIT_S", 0.2)
+    pool = make_pool(root)
+    current = read_super_of(root).log_name
+    stored = _fill_until(pool, written)
+    t = pool._bg.thread
+    pool.close()
+    go.set()
+    t.join(10)
+    assert pool_files(root, kind="log.") == [current]
+    pool = make_pool(root)
+    assert {key_index(s) for _, s, _ in pool.live()} == set(stored)
+    pool.close()
+
+
+def _logged_keys(root):
+    """Keys a replay of the log ``super`` names indexes (as peers see them)."""
+    sb = read_super_of(root)
+    fd = fmt.open_file(os.path.join(root, "pools", "a", sb.log_name), os.O_RDONLY)
+    try:
+        recs, _ = fmt.read_log(fd, sb, 0)
+    finally:
+        os.close(fd)
+    index = {}
+    for r in recs:
+        if r[0] == fmt.REC_PUT:
+            index[r[1]] = r[2]
+        elif r[0] == fmt.REC_DEL:
+            if r[1] in index and (index[r[1]].seg, index[r[1]].off) == r[2:4]:
+                del index[r[1]]
+        else:
+            index = {k: e for k, e in index.items() if e.seg != r[1]}
+    return set(index)
+
+
+def test_background_rotation_sees_a_multi_key_delete_whole(root, monkeypatch):
+    """delete([a, b]) takes both keys out of the index at once; a rotation
+    that runs while its DEL waits for the log names a log with both or
+    neither, never a state no prefix of the log produces."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 16)
+    monkeypatch.setattr(pool_mod, "BACKGROUND_ROTATE_KEYS", 0)
+    monkeypatch.setattr(pool_mod, "LIVE_CHUNK", 1)
+    pool = make_pool(root)
+    a, b = item(0, 100), item(1, 100)
+    assert pool.store([a])[1] and pool.store([b])[1]
+    real_commit, real_encode = pool._commit, fmt.encode_put
+    release, bg = threading.Event(), []
+
+    def stall_dels(batch):
+        if batch.recs and batch.recs[0][0] == fmt.REC_DEL:
+            assert release.wait(10)
+        real_commit(batch)
+
+    def encode(khash, e, skey):
+        if khash == a[0] and threading.current_thread().name.endswith("rotate"):
+            if not bg:
+                bg.append(threading.current_thread())
+                deleter.start()
+                while pool.lookup(b[0]) is not None:
+                    time.sleep(0.01)
+        return real_encode(khash, e, skey)
+
+    deleter = threading.Thread(target=pool.delete, args=([a[0], b[0]],))
+    monkeypatch.setattr(pool, "_commit", stall_dels)
+    monkeypatch.setattr(fmt, "encode_put", encode)
+    old = read_super_of(root).log_name
+    i = 2
+    while pool._bg is None:  # up to 3/4 of the log: the rotation starts
+        assert pool.store([item(i, 100)])[1]
+        i += 1
+    deadline = time.monotonic() + 10
+    while not bg:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    bg[0].join(10)
+    assert read_super_of(root).log_name != old
+    keys = _logged_keys(root)
+    assert (a[0] in keys) == (b[0] in keys)
+    release.set()
+    deleter.join(10)
+    assert not {a[0], b[0]} & _logged_keys(root)
+    pool.close()
+
+
+def test_a_failed_del_append_does_not_switch_to_a_log_that_has_the_key(
+    root, monkeypatch
+):
+    """The background log was packed with a key; its DEL append fails. The
+    recovery rotation must not switch to that log: the key stays deleted."""
+    written, go = _block_background_rotation(monkeypatch)
+    monkeypatch.setattr(pool_mod, "ROTATE_RETRY_S", 0.0)
+    pool = make_pool(root)
+    stored = _fill_until(pool, written)
+    current = read_super_of(root).log_name
+    real = fmt.pwrite_full
+
+    def fail_current(fd, bufs, offset, total):
+        if os.readlink("/proc/self/fd/%d" % fd).endswith("/" + current):
+            raise OSError(errno.ENOSPC, "x")
+        return real(fd, bufs, offset, total)
+
+    monkeypatch.setattr(fmt, "pwrite_full", fail_current)
+    threading.Timer(0.3, go.set).start()  # the recovery waits for the write
+    assert [k for k, _, _ in pool.delete([item(0, 1)[0]])] == [item(0, 1)[0]]
+    monkeypatch.setattr(fmt, "pwrite_full", real)
+    assert pool.log_error is None and pool.lookup(item(0, 1)[0]) is None
+    assert item(0, 1)[0] not in _logged_keys(root)
+    pool.close()
+    pool = make_pool(root)
+    assert {key_index(s) for _, s, _ in pool.live()} == set(stored) - {0}
+    pool.close()
+
+
+def test_no_put_is_acknowledged_once_a_background_switch_saw_a_later_owner(
+    root, monkeypatch
+):
+    """A store writing while the background switch finds a later epoch in
+    super must not publish to the old log and report success."""
+    written, go = _block_background_rotation(monkeypatch)
+    pool = make_pool(root)
+    _fill_until(pool, written)
+    t = pool._bg.thread
+    late = item(500, 100)
+    real_write, writing, finish = (
+        pool_mod.write_object,
+        threading.Event(),
+        threading.Event(),
+    )
+
+    def hold(fd, khash, *args):
+        if khash == late[0]:
+            writing.set()
+            assert finish.wait(10)
+        return real_write(fd, khash, *args)
+
+    monkeypatch.setattr(pool_mod, "write_object", hold)
+    result = []
+    store = threading.Thread(target=lambda: result.append(pool.store([late])))
+    store.start()
+    assert writing.wait(10)
+    sb = read_super_of(root)
+    later = fmt.Super(sb.seq + 1, sb.epoch + 1, 1, sb.log_name)
+    fd = fmt.open_file(os.path.join(root, "pools", "a", "super"), os.O_RDWR)
+    try:
+        fmt.write_super(fd, later)
+    finally:
+        os.close(fd)
+    go.set()
+    t.join(10)
+    finish.set()
+    store.join(10)
+    assert result == [([], False)]
+    pool.close()
+
+
+def test_close_while_a_background_rotation_starts(root, monkeypatch):
+    """close() between the rotation's start and its thread's start() must
+    not fail (a thread cannot be joined before it started)."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 16)
+    monkeypatch.setattr(pool_mod, "BACKGROUND_ROTATE_KEYS", 0)
+    pool = make_pool(root)
+    real_start, errors, closers = threading.Thread.start, [], []
+
+    def close():
+        try:
+            pool.close()
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    def start(self):
+        if self.name == "lmcache-manifest-fs-rotate" and not closers:
+            closers.append(threading.Thread(target=close))
+            real_start(closers[0])
+            time.sleep(0.3)  # close() runs meanwhile
+        real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    i = 0
+    while not closers:
+        pool.store([item(i, 100)])
+        i += 1
+        assert i < 100
+    closers[0].join(10)
+    assert errors == [] and not closers[0].is_alive()
+    pool = make_pool(root)  # the pool was released
+    pool.close()
+
+
+def _in_rotation_thread():
+    return threading.current_thread().name == "lmcache-manifest-fs-rotate"
+
+
+def test_a_failed_close_after_a_landed_super_still_stops_acknowledging(
+    root, monkeypatch
+):
+    """The background switch's super write lands but reports EIO, and closing
+    the new log fails too: stores must still stop being acknowledged in the
+    old log, which readers and a restart no longer follow."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 16)
+    monkeypatch.setattr(pool_mod, "BACKGROUND_ROTATE_KEYS", 0)
+    pool = make_pool(root)
+    real_super, real_close, failed = fmt.write_super, os.close, []
+
+    def land_then_fail(fd, sb):
+        real_super(fd, sb)
+        if _in_rotation_thread():
+            failed.append(sb.log_name)
+            raise OSError(errno.EIO, "x")
+
+    def close(fd):
+        if _in_rotation_thread() and failed and len(failed) == 1:
+            failed.append("close")
+            raise OSError(errno.EIO, "close")
+        real_close(fd)
+
+    monkeypatch.setattr(fmt, "write_super", land_then_fail)
+    monkeypatch.setattr(os, "close", close)
+    stored = []
+    while pool._bg is None:
+        stored.append(len(stored))
+        assert pool.store([item(stored[-1], 100)])[1]
+    pool._bg.thread.join(10)
+    assert failed[1:] == ["close"] and read_super_of(root).log_name == failed[0]
+    assert pool.log_error is not None
+    late = item(500, 100)
+    if pool.store([late])[1]:  # only after a rotation named a newer log
+        stored.append(500)
+    monkeypatch.undo()
+    pool.close()
+    pool = make_pool(root)
+    assert {key_index(s) for _, s, _ in pool.live()} == set(stored)
+    pool.close()
+
+
+def test_append_error_recovery_does_not_wait_for_a_hung_background_write(
+    root, monkeypatch
+):
+    """The background log's sync hangs; an append to the current log fails.
+    The recovery rotates from the index at once instead of waiting for a log
+    it would not name; the hung thread later removes its log."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 16)
+    monkeypatch.setattr(pool_mod, "BACKGROUND_ROTATE_KEYS", 0)
+    monkeypatch.setattr(pool_mod, "ROTATE_RETRY_S", 0.0)
+    pool = make_pool(root)
+    real_sync, hung, release = os.fdatasync, threading.Event(), threading.Event()
+
+    def sync(fd):
+        if _in_rotation_thread():
+            hung.set()
+            assert release.wait(20)
+        real_sync(fd)
+
+    monkeypatch.setattr(os, "fdatasync", sync)
+    stored = []
+    while pool._bg is None:
+        stored.append(len(stored))
+        assert pool.store([item(stored[-1], 100)])[1]
+    t = pool._bg.thread
+    assert hung.wait(10)
+    current = read_super_of(root).log_name
+    hung_log = pool._bg.name
+    _land_then_fail(monkeypatch, OSError(errno.ENOSPC, "x"))
+    result = []
+    store = threading.Thread(target=lambda: result.append(pool.store([item(99, 100)])))
+    store.start()
+    store.join(5)
+    try:
+        assert result == [([], False)]  # returned while the write still hangs
+        assert pool.log_error is None
+        assert read_super_of(root).log_name not in (current, hung_log)
+        assert pool.store([item(100, 100)])[1]
+    finally:
+        release.set()
+        t.join(10)
+        store.join(10)
+    assert hung_log not in pool_files(root, kind="log.")
+    pool.close()
+    pool = make_pool(root)
+    assert {key_index(s) for _, s, _ in pool.live()} == set(stored) | {100}
     pool.close()
 
 
@@ -2151,3 +2554,245 @@ def test_a_start_survives_another_client_creating_the_pools_dir(root, monkeypatc
     assert len(calls) == 2
     assert pool.store([item(1, 9000)])[1]
     pool.close()
+
+
+def test_the_objects_of_one_batch_are_written_at_once(root, monkeypatch):
+    """A batch's objects go to the filesystem in parallel (one round trip per
+    object would serialize them) and are still published by one append."""
+    p = make_pool(root, capacity_bytes=12 * SEG, streams=4)
+    items = [item(i, 9000) for i in range(4)]
+    in_write = []
+    peak = []
+    lock = threading.Lock()
+    real = pool_mod.write_object
+
+    def slow(*args):
+        with lock:
+            in_write.append(1)
+            peak.append(len(in_write))
+        time.sleep(0.2)
+        with lock:
+            in_write.pop()
+        return real(*args)
+
+    monkeypatch.setattr(pool_mod, "write_object", slow)
+    appends = []
+    commit = p._commit
+    monkeypatch.setattr(p, "_commit", lambda batch: (appends.append(1), commit(batch)))
+    stored, ok = p.store(items)
+    assert ok and len(stored) == 4
+    assert max(peak) > 1  # written concurrently
+    assert len(appends) == 1  # one publish for the batch
+    for it in items:
+        assert read_back(p, it) == (None, bytes(it[2]))
+    p.close()
+
+
+def test_run_all_returns_only_after_every_call_ended():
+    """A call that raises does not end the batch early: the others finish
+    first (they still use the caller's buffers), and its exception is its
+    result."""
+    done = []
+
+    def fn(i):
+        if i == 0:
+            raise ValueError("first")
+        time.sleep(0.2)
+        done.append(i)
+        return i
+
+    with ThreadPoolExecutor(4) as ex:
+        out = pool_mod.run_all(ex, fn, [0, 1, 2, 3])
+        assert sorted(done) == [1, 2, 3]
+        assert isinstance(out[0], ValueError) and out[1:] == [1, 2, 3]
+    ex.shutdown()
+    out = pool_mod.run_all(ex, fn, [1])  # refused after shutdown: an error
+    assert isinstance(out[0], RuntimeError)
+
+
+def test_run_all_returns_when_queued_calls_are_cancelled():
+    """An executor shut down with cancel_futures while calls wait in its
+    queue: run_all returns once the running call ends, with the cancelled
+    calls as errors (wait() would never count them as done)."""
+    gate = threading.Event()
+    ex = ThreadPoolExecutor(1)
+    started = threading.Event()
+
+    def fn(i):
+        if i == 0:
+            started.set()
+            gate.wait(60)
+        return i
+
+    out = []
+    t = threading.Thread(target=lambda: out.append(pool_mod.run_all(ex, fn, [0, 1, 2])))
+    t.start()
+    assert started.wait(60)
+    ex.shutdown(wait=False, cancel_futures=True)
+    gate.set()
+    t.join(60)
+    assert not t.is_alive()
+    assert out[0][0] == 0
+    assert all(isinstance(r, BaseException) for r in out[0][1:])
+
+
+def test_run_all_waits_for_running_calls_before_an_interrupt(monkeypatch):
+    """An interrupt of the caller while a call runs is raised only after the
+    call ended (its buffers are still in use until then)."""
+    ended = threading.Event()
+
+    def fn(i):
+        time.sleep(0.3)
+        ended.set()
+        return i
+
+    first = [True]
+    orig = Future.result
+
+    def interrupted(self, timeout=None):
+        if first[0]:
+            first[0] = False
+            raise KeyboardInterrupt
+        return orig(self, timeout)
+
+    monkeypatch.setattr(Future, "result", interrupted)
+    with ThreadPoolExecutor(1) as ex:
+        with pytest.raises(KeyboardInterrupt):
+            pool_mod.run_all(ex, fn, [1])
+        assert ended.is_set()
+
+
+def test_run_all_does_not_run_a_call_whose_submit_failed(monkeypatch):
+    """submit() can queue a call and then fail to start a worker: that call
+    must not do its work once run_all returned."""
+    ran = []
+
+    class Flaky(ThreadPoolExecutor):
+        def submit(self, fn, *a):
+            super().submit(fn, *a)
+            raise RuntimeError("can't start new thread")
+
+    with Flaky(1) as ex:
+        out = pool_mod.run_all(ex, lambda i: ran.append(i), [1, 2])
+        assert all(isinstance(r, RuntimeError) for r in out)
+    assert ran == []
+
+
+def test_an_empty_object_is_refused_before_anything_is_written(root):
+    """A zero-length object would take no space: its offset would name the
+    next object."""
+    pool = make_pool(root)
+    with pytest.raises(ValueError):
+        pool.store([item(1, 0)])
+    assert pool.status()["objects"] == 0
+    pool.close()
+
+
+def test_sync_log_off_skips_the_append_sync_only(root, monkeypatch):
+    """sync_log=False: no fdatasync per PUT or DEL append; a rotation still
+    syncs its new log."""
+    pool = make_pool(root, sync_log=False)
+    synced = []
+    real = os.fdatasync
+
+    def spy(fd):
+        synced.append(os.readlink("/proc/self/fd/%d" % fd).rsplit("/", 1)[1])
+        real(fd)
+
+    monkeypatch.setattr(os, "fdatasync", spy)
+    assert pool.store([item(i, 5000) for i in range(3)])[1]
+    pool.delete([item(0, 1)[0]])
+    assert synced == []
+    assert read_back(pool, item(1, 5000)) == (None, bytes(item(1, 5000)[2]))
+    pool.close()
+
+
+def test_sync_log_off_still_syncs_a_drop_before_its_segment_goes(root, monkeypatch):
+    """sync_log=False: a DROP append is synced before its segment is unlinked."""
+    pool = make_pool(root, sync_log=False)
+    events = []
+    real_sync, real_unlink = os.fdatasync, os.unlink
+
+    def sync(fd):
+        name = os.readlink("/proc/self/fd/%d" % fd).rsplit("/", 1)[1]
+        events.append(("sync", name))
+        real_sync(fd)
+
+    def unlink(path, *a, **kw):
+        events.append(("unlink", os.path.basename(path)))
+        real_unlink(path, *a, **kw)
+
+    monkeypatch.setattr(os, "fdatasync", sync)
+    monkeypatch.setattr(os, "unlink", unlink)
+    for i in range(40):  # 6 MiB pool of 2 MiB segments: drops
+        assert pool.store([item(i, 300_000)])[1]
+    assert pool.status()["dropped_segments"] > 0
+    seg_unlinks = [
+        k for k, e in enumerate(events) if e[0] == "unlink" and e[1].startswith("seg.")
+    ]
+    assert seg_unlinks
+    for k in seg_unlinks:
+        assert any(e == "sync" and n.startswith("log.") for e, n in events[:k])
+    pool.close()
+
+
+def test_load_first_limits_writes_only_while_reads_run():
+    """While a read is in flight at most ``few`` writes run; without reads up
+    to ``many``; writes waiting for a slot go on when the read ends."""
+    gate = pool_mod.LoadFirst(8, 2)
+    running, peak, lock = [0], [0], threading.Lock()
+    release = threading.Event()
+
+    def writer():
+        gate.write_begin()
+        with lock:
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+        release.wait(5)
+        with lock:
+            running[0] -= 1
+        gate.write_end()
+
+    gate.read_begin()
+    ts = [threading.Thread(target=writer) for _ in range(6)]
+    for t in ts:
+        t.start()
+    time.sleep(0.3)
+    assert running[0] == 2  # the others wait while the read runs
+    gate.read_end()
+    time.sleep(0.3)
+    assert running[0] == 6  # no read: up to many
+    release.set()
+    for t in ts:
+        t.join(5)
+    assert peak[0] == 6 and running[0] == 0
+
+
+def test_load_priority_off_never_limits_writes(root):
+    pool = make_pool(root, write_threads=64, load_priority=False)
+    assert pool.gate.few == pool.gate.many == 64
+    pool.close()
+    pool = make_pool(root, write_threads=64)
+    assert (pool.gate.few, pool.gate.many) == (8, 64)
+    pool.close()
+
+
+def test_closing_the_gate_fails_writes_waiting_for_a_slot():
+    gate = pool_mod.LoadFirst(1, 1)
+    gate.read_begin()
+    gate.write_begin()  # takes the only slot
+    errs = []
+
+    def waiter():
+        try:
+            gate.write_begin()
+        except OSError as e:
+            errs.append(e.errno)
+
+    t = threading.Thread(target=waiter)
+    t.start()
+    time.sleep(0.2)
+    assert t.is_alive()
+    gate.close()
+    t.join(2)
+    assert not t.is_alive() and errs == [errno.ESHUTDOWN]

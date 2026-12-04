@@ -133,6 +133,54 @@ def test_crash_at_each_ordering_step(root, point, action, b_survives):
     pool.close()
 
 
+@pytest.mark.parametrize("point", ["rotate.background_written", "rotate.log_written"])
+def test_crash_in_a_background_rotation_keeps_what_was_acknowledged(root, point):
+    """Killed once the new log is written, or after the records the old log
+    took meanwhile were appended to it but before super names it: the next
+    start replays the old log, with every acknowledged store and delete."""
+    out = crash_child(
+        root,
+        """
+        import threading, time
+        pool_mod.LOG_MIN_BLOCKS = 16  # 64-block logs, rotated from block 48
+        pool_mod.BACKGROUND_ROTATE_KEYS = 0
+        pool = make_pool(root)
+        written, go = threading.Event(), threading.Event()
+        def hook(p):
+            if p == "rotate.background_written":
+                written.set()
+                go.wait()
+            if p == %(point)r and go.is_set():
+                print("dead", flush=True)
+                os._exit(9)
+        pool_mod.fault_hook = hook
+        i = 0
+        while pool._bg is None:  # until the background rotation starts
+            assert pool.store([item(i, 100)])[1]
+            print("put", i, flush=True)
+            i += 1
+        assert written.wait(10)
+        for j in range(1000, 1004):
+            assert pool.store([item(j, 100)])[1]
+            print("put", j, flush=True)
+        assert pool.delete([item(1000, 1)[0]])
+        print("del", 1000, flush=True)
+        go.set()
+        time.sleep(10)
+        """
+        % {"point": point},
+    )
+    lines = [ln.split() for ln in out.splitlines()]
+    assert lines[-1] == ["dead"]
+    puts = {int(ln[1]) for ln in lines if ln[0] == "put"}
+    pool = make_pool(root)
+    assert {key_index(s) for _, s, _ in pool.live()} == puts - {1000}
+    for i in puts - {1000}:
+        assert read_back(pool, item(i, 100)) == (None, bytes(item(i, 100)[2]))
+    _named_files_only(root, pool)
+    pool.close()
+
+
 def test_crash_after_a_drop_record_finishes_the_drop_at_start(root):
     """The DROP is durable but the segment was not unlinked: the next start
     unlinks it, its objects stay gone, the rest load."""
@@ -180,7 +228,7 @@ def test_put_whose_data_never_landed_is_dropped_on_first_load(root):
     b, c = item(2, 9000), item(3, 5000)
     e = pool.lookup(b[0])
     assert e is not None  # the PUT survived
-    assert read_back(pool, b)[0] == "header"
+    assert read_back(pool, b)[0] == "crc"
     assert pool.discard(b[0], e) == b[1]  # the self-heal of a load
     assert read_back(pool, c) == (None, bytes(c[2]))
     pool.close()
@@ -194,25 +242,34 @@ def test_put_whose_data_never_landed_is_dropped_on_first_load(root):
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("sync_log", [True, False])
 @pytest.mark.parametrize(
-    "point, nth",
+    "point, nth, background",
     [
-        ("store.after_data", 50),
-        ("store.after_put", 50),
-        ("rotate.log_written", 12),
-        ("drop.after_record", 2),
-        ("never", 0),  # the child runs to the end and exits without close
+        ("store.after_data", 50, False),
+        ("store.after_put", 50, False),
+        ("rotate.log_written", 12, False),
+        ("drop.after_record", 2, False),
+        ("never", 0, False),  # the child runs to the end and exits without close
+        ("rotate.background_written", 6, True),
+        ("rotate.log_written", 6, True),
+        ("store.after_put", 50, True),
     ],
 )
-def test_power_loss_may_lose_but_never_returns_wrong_bytes(root, tmp_path, point, nth):
+def test_power_loss_may_lose_but_never_returns_wrong_bytes(
+    root, tmp_path, point, nth, sync_log, background
+):
     """kill -9 at each ordering step, then drop any subset of the unsynced
-    writes (sector granular, any order). Every load that succeeds returns
-    exactly the bytes stored for its key, also after the recovered pool
-    stores and drops more; with nothing dropped, every key the pool had
+    writes (sector granular, any order); with ``sync_log`` off the appends
+    are unsynced too, so more is lost, never anything wrong. Every load that
+    succeeds returns exactly the bytes stored for its key, also after the
+    recovered pool stores and drops more; with nothing dropped, every key the pool had
     published is recovered and loads."""
     journal = str(tmp_path / "journal")
     nops = 80
-    acked, live = power_loss_child(root, journal, point, nth, nops)
+    acked, live = power_loss_child(
+        root, journal, point, nth, nops, sync_log, background
+    )
     assert len(acked) > 20
     records = read_journal(journal)
     lost_total = 0
@@ -233,12 +290,16 @@ def test_power_loss_may_lose_but_never_returns_wrong_bytes(root, tmp_path, point
                 assert live <= ok, sorted(live - ok)
                 assert missed == set()
             lost_total += len(live - ok)
-            for i in range(nops, nops + 40):  # drops more segments
-                pool.store([item(i, size_of(i))])
-                if i % 2:
-                    pool.delete([item(i - 1, 1)[0]])
+            # Store until the pool drops a segment (how full the recovered
+            # pool is depends on what the simulated loss kept).
+            end = nops
+            while pool.status()["dropped_segments"] == 0 and end < nops + 200:
+                pool.store([item(end, size_of(end))])
+                if end % 2:
+                    pool.delete([item(end - 1, 1)[0]])
+                end += 1
             assert pool.status()["dropped_segments"] > 0
-            for i in range(nops + 40):
+            for i in range(end):
                 reason, got = read_back(pool, item(i, size_of(i)))
                 if reason is None:
                     assert got == bytes(item(i, size_of(i))[2]), (p_lose, i)

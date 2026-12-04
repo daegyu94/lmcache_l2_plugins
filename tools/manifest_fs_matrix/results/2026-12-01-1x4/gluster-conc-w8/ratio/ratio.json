@@ -1,0 +1,305 @@
+{
+ "args": {
+  "fs": "gluster-conc-w8",
+  "kinds": "fs_native,nixl_dyn,manifest_fs",
+  "fracs": "0.5",
+  "blocks": 2,
+  "secs": 20.0,
+  "keys": 32,
+  "size_kb": 4096,
+  "align": 4096,
+  "workers": 8,
+  "preload": 8,
+  "cap_gb": 200.0,
+  "no_repeat": true,
+  "quota_gb": 0.0,
+  "quota_lift_s": 0.0,
+  "srvstats": "gluster"
+ },
+ "runs": [
+  {
+   "kind": "fs_native",
+   "frac": 0.5,
+   "block": 0,
+   "store_gibps": 1.069,
+   "load_gibps": 1.044,
+   "store_p50_ms": 4265.75,
+   "store_p99_ms": 4851.15,
+   "store_n": 171,
+   "load_p50_ms": 79.35,
+   "load_p99_ms": 389.17,
+   "load_n": 167,
+   "hit": 1.0,
+   "store_share": 0.506,
+   "counts": {
+    "store_tries": 171,
+    "store_ok_keys": 5472,
+    "store_fail": 0,
+    "load_tries": 167,
+    "keys_asked": 5344,
+    "lookup_hits": 5344,
+    "loaded": 5344
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "brick_meta": 661514,
+    "brick_data": 729152
+   },
+   "total_gibps": 2.113,
+   "cpu_s_per_gib": 0.157,
+   "cores_per_node": 0.08,
+   "preload_batches": 32,
+   "ready_s": 2.11
+  },
+  {
+   "kind": "nixl_dyn",
+   "frac": 0.5,
+   "block": 0,
+   "store_gibps": 0.419,
+   "load_gibps": 0.562,
+   "store_p50_ms": 3622.88,
+   "store_p99_ms": 5751.19,
+   "store_n": 67,
+   "load_p50_ms": 4832.91,
+   "load_p99_ms": 9407.74,
+   "load_n": 90,
+   "hit": 1.0,
+   "store_share": 0.427,
+   "counts": {
+    "store_tries": 67,
+    "store_ok_keys": 2144,
+    "store_fail": 0,
+    "load_tries": 90,
+    "keys_asked": 2880,
+    "lookup_hits": 2880,
+    "loaded": 2880
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "brick_meta": 256790,
+    "brick_data": 310848
+   },
+   "total_gibps": 0.981,
+   "cpu_s_per_gib": 0.196,
+   "cores_per_node": 0.05,
+   "preload_batches": 32,
+   "ready_s": 1.989
+  },
+  {
+   "kind": "manifest_fs",
+   "frac": 0.5,
+   "block": 0,
+   "store_gibps": 2.2,
+   "load_gibps": 2.281,
+   "store_p50_ms": 1510.41,
+   "store_p99_ms": 2369.37,
+   "store_n": 352,
+   "load_p50_ms": 179.52,
+   "load_p99_ms": 1192.13,
+   "load_n": 365,
+   "hit": 1.0,
+   "store_share": 0.491,
+   "counts": {
+    "store_tries": 352,
+    "store_ok_keys": 11264,
+    "store_fail": 0,
+    "load_tries": 365,
+    "keys_asked": 11680,
+    "lookup_hits": 11680,
+    "loaded": 11680
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "brick_meta": 4859,
+    "brick_data": 1461411
+   },
+   "total_gibps": 4.481,
+   "cpu_s_per_gib": 0.324,
+   "cores_per_node": 0.36,
+   "preload_batches": 32,
+   "ready_s": 0.085
+  },
+  {
+   "kind": "nixl_dyn",
+   "frac": 0.5,
+   "block": 1,
+   "store_gibps": 0.444,
+   "load_gibps": 0.425,
+   "store_p50_ms": 4161.34,
+   "store_p99_ms": 7236.67,
+   "store_n": 71,
+   "load_p50_ms": 5965.07,
+   "load_p99_ms": 11883.54,
+   "load_n": 68,
+   "hit": 1.0,
+   "store_share": 0.511,
+   "counts": {
+    "store_tries": 71,
+    "store_ok_keys": 2272,
+    "store_fail": 0,
+    "load_tries": 68,
+    "keys_asked": 2176,
+    "lookup_hits": 2176,
+    "loaded": 2176
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "brick_meta": 262874,
+    "brick_data": 301376
+   },
+   "total_gibps": 0.869,
+   "cpu_s_per_gib": 0.202,
+   "cores_per_node": 0.04,
+   "preload_batches": 32,
+   "ready_s": 2.099
+  },
+  {
+   "kind": "manifest_fs",
+   "frac": 0.5,
+   "block": 1,
+   "store_gibps": 2.575,
+   "load_gibps": 2.531,
+   "store_p50_ms": 1313.39,
+   "store_p99_ms": 2234.16,
+   "store_n": 412,
+   "load_p50_ms": 121.48,
+   "load_p99_ms": 1004.09,
+   "load_n": 405,
+   "hit": 1.0,
+   "store_share": 0.504,
+   "counts": {
+    "store_tries": 412,
+    "store_ok_keys": 13184,
+    "store_fail": 0,
+    "load_tries": 405,
+    "keys_asked": 12960,
+    "lookup_hits": 12960,
+    "loaded": 12960
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "brick_meta": 4921,
+    "brick_data": 1687245
+   },
+   "total_gibps": 5.106,
+   "cpu_s_per_gib": 0.318,
+   "cores_per_node": 0.41,
+   "preload_batches": 32,
+   "ready_s": 0.087
+  },
+  {
+   "kind": "fs_native",
+   "frac": 0.5,
+   "block": 1,
+   "store_gibps": 1.05,
+   "load_gibps": 1.062,
+   "store_p50_ms": 4342.66,
+   "store_p99_ms": 5413.91,
+   "store_n": 168,
+   "load_p50_ms": 72.47,
+   "load_p99_ms": 343.56,
+   "load_n": 170,
+   "hit": 1.0,
+   "store_share": 0.497,
+   "counts": {
+    "store_tries": 168,
+    "store_ok_keys": 5376,
+    "store_fail": 0,
+    "load_tries": 170,
+    "keys_asked": 5440,
+    "lookup_hits": 5440,
+    "loaded": 5440
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "brick_meta": 651346,
+    "brick_data": 722432
+   },
+   "total_gibps": 2.112,
+   "cpu_s_per_gib": 0.159,
+   "cores_per_node": 0.08,
+   "preload_batches": 32,
+   "ready_s": 2.185
+  }
+ ],
+ "summary": {
+  "fs_native@0.5": {
+   "total_gibps": [
+    2.1125,
+    2.112,
+    2.113
+   ],
+   "store_gibps": [
+    1.0594999999999999,
+    1.05,
+    1.069
+   ],
+   "load_gibps": [
+    1.053,
+    1.044,
+    1.062
+   ],
+   "hit": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "nixl_dyn@0.5": {
+   "total_gibps": [
+    0.925,
+    0.869,
+    0.981
+   ],
+   "store_gibps": [
+    0.4315,
+    0.419,
+    0.444
+   ],
+   "load_gibps": [
+    0.49350000000000005,
+    0.425,
+    0.562
+   ],
+   "hit": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "manifest_fs@0.5": {
+   "total_gibps": [
+    4.7935,
+    4.481,
+    5.106
+   ],
+   "store_gibps": [
+    2.3875,
+    2.2,
+    2.575
+   ],
+   "load_gibps": [
+    2.406,
+    2.281,
+    2.531
+   ],
+   "hit": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ }
+}

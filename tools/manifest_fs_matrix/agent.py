@@ -46,21 +46,22 @@ def content(name: str, n: int) -> bytes:
 
 
 def late_segment_data(delay_s: float = 0.05) -> None:
-    """Fault injection: a write returns after its header block;
-    the payload lands ``delay_s`` later, so the PUT is published first (as on a
-    client that buffers O_DIRECT writes)."""
+    """Fault injection: a write returns after its first block (nothing, for a
+    one-block object); the rest lands ``delay_s`` later, so the PUT is
+    published first (as on a client that buffers O_DIRECT writes)."""
 
     def write(fd, khash, e, src):
-        hdr = fmt.aligned_buffer(PAGE)
-        hdr[:] = fmt.encode_header(khash, e)
-        fmt.pwrite_full(fd, [hdr], e.off, PAGE)
         data = bytes(src)
+        buf = fmt.aligned_buffer(e.alloc)
+        buf[: len(data)] = data
+        first = PAGE if e.alloc > PAGE else 0
+        if first:
+            fmt.pwrite_full(fd, [memoryview(buf)[:first]], e.off, first)
 
         def later():
             time.sleep(delay_s)
-            buf = fmt.aligned_buffer(e.alloc - PAGE)
-            buf[: len(data)] = data
-            fmt.pwrite_full(fd, [buf], e.off + PAGE, e.alloc - PAGE)
+            rest = memoryview(buf)[first:]
+            fmt.pwrite_full(fd, [rest], e.off + first, e.alloc - first)
 
         threading.Thread(target=later, daemon=True).start()
 
@@ -108,6 +109,7 @@ class Node:
         manual_tick=False,
         streams=1,
         late_data=False,
+        sync_log=True,
     ):
         os.makedirs(root, exist_ok=True)
         if late_data:
@@ -118,7 +120,8 @@ class Node:
             try:
                 if own:
                     self.pool = OwnerPool(
-                        root, pool_id, capacity_bytes=capacity_mb << 20, streams=streams
+                        root, pool_id, capacity_bytes=capacity_mb << 20, streams=streams,
+                        sync_log=sync_log,
                     )
                 break
             except Exception as err:  # noqa: BLE001 - reported to the driver
@@ -281,6 +284,10 @@ class Node:
             k = "%s_%s" % (src, r)
             counts[k] = counts.get(k, 0) + 1
         return {"counts": counts}
+
+    def live_names(self):
+        """(name, length) of every object the own index serves."""
+        return {"live": [(name, e.length) for _, name, e in self.pool.live()]}
 
     def side_names(self, pool):
         try:

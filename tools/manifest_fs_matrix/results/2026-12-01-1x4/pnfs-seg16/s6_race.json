@@ -1,0 +1,123 @@
+{
+ "fs": "pnfs-seg16",
+ "scenario": "s6_race",
+ "ns": "pnfs-seg16_s6_race_1796093954",
+ "t0": 1796093954.2313948,
+ "opens": {
+  "1": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.03002023696899414,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "2": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.03198432922363281,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "3": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.03566431999206543,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "4": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.02834796905517578,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  }
+ },
+ "late_data": false,
+ "owner": {
+  "stored": 5590,
+  "deleted": 5574,
+  "failed_batches": 0,
+  "dropped_segments": 556,
+  "final_v": 5590,
+  "log_error": null,
+  "rid": 3
+ },
+ "readers": {
+  "2": {
+   "attempts": 19029,
+   "counts": {
+    "lookup_miss": 12129,
+    "absent": 12130,
+    "ok": 6899
+   },
+   "rid": 4
+  },
+  "3": {
+   "attempts": 18132,
+   "counts": {
+    "lookup_miss": 11467,
+    "absent": 11466,
+    "ok": 6665,
+    "errno": 1
+   },
+   "rid": 4
+  },
+  "4": {
+   "attempts": 18723,
+   "counts": {
+    "lookup_miss": 11799,
+    "absent": 11799,
+    "ok": 6924
+   },
+   "rid": 4
+  }
+ },
+ "total": {
+  "lookup_miss": 35395,
+  "absent": 35395,
+  "ok": 20488,
+  "errno": 1
+ },
+ "validated_reads": 20488,
+ "rejects": {
+  "crc": 0,
+  "header": 0,
+  "short": 0,
+  "errno": 1
+ },
+ "wrong": 0,
+ "capacity_turnovers": 176.5,
+ "passed": true,
+ "events": [
+  {
+   "t": 64.811,
+   "what": "race",
+   "total": {
+    "lookup_miss": 35395,
+    "absent": 35395,
+    "ok": 20488,
+    "errno": 1
+   },
+   "rejects": {
+    "crc": 0,
+    "header": 0,
+    "short": 0,
+    "errno": 1
+   },
+   "owner": {
+    "stored": 5590,
+    "deleted": 5574,
+    "failed_batches": 0,
+    "dropped_segments": 556,
+    "final_v": 5590,
+    "log_error": null,
+    "rid": 3
+   }
+  }
+ ]
+}

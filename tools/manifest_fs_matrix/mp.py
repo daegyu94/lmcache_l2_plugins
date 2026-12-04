@@ -21,7 +21,7 @@ import uuid
 # Third Party
 from lmcache.cli.commands.bench.server_bench.client import ServerBenchClient
 from lmcache.cli.commands.bench.server_bench.config import BenchConfig
-from settings import HERE, LOGS, MNT, PY
+from settings import HERE, LOGS, MNT, NODE_IP, PY, on
 import httpx
 
 USER = os.environ.get("USER") or str(os.getuid())
@@ -34,7 +34,7 @@ def adapter(root: str, pool_id: str) -> dict:
     return {
         "type": "plugin",
         "module_path": "lmcache_l2_plugins.manifest_fs",
-        "class_name": "ManifestFsL2Adapter",
+        "class_name": os.environ.get("LMC_ADAPTER", "ManifestFsL2Adapter"),
         "shared": True,
         "adapter_params": {
             "root": root,
@@ -49,7 +49,12 @@ def start(i: int, ns: str, logdir: str) -> subprocess.Popen:
     root = MNT + "/n%d/%s" % (i, ns)
     # Created once through n1 (main); another client may still hold stale
     # attributes of the parent and refuse its own mkdir (seen on CephFS).
-    wait(lambda: os.path.isdir(root), "root visible on n%d" % i)
+    # Checked on node i's own client (the driver's view of a remote node is
+    # another client, which may see the directory earlier).
+    wait(
+        lambda: subprocess.run(on(i, ["test", "-d", root])).returncode == 0,
+        "root visible on n%d" % i,
+    )
     cmd = [
         os.path.join(HERE, "nx.sh"),
         str(i),
@@ -58,11 +63,11 @@ def start(i: int, ns: str, logdir: str) -> subprocess.Popen:
         "from lmcache.cli.main import main; main()",
         "server",
         "--host",
-        "10.77.0.%d" % i,
+        NODE_IP % i,
         "--port",
         str(RPC),
         "--http-host",
-        "10.77.0.%d" % i,
+        NODE_IP % i,
         "--http-port",
         str(HTTP),
         "--supported-transfer-mode",
@@ -83,7 +88,7 @@ def start(i: int, ns: str, logdir: str) -> subprocess.Popen:
 
 
 def http(i: int) -> str:
-    return "http://10.77.0.%d:%d" % (i, HTTP)
+    return "http://%s:%d" % (NODE_IP % i, HTTP)
 
 
 def wait(check, what: str, timeout: float = 90) -> float:
@@ -101,7 +106,7 @@ def wait(check, what: str, timeout: float = 90) -> float:
 def client(i: int) -> ServerBenchClient:
     c = ServerBenchClient(
         BenchConfig(
-            rpc_url="grpc://10.77.0.%d:%d" % (i, RPC),
+            rpc_url="grpc://%s:%d" % (NODE_IP % i, RPC),
             http_url=http(i),
             mode="cpu",
             transfer_mode="engine_driven",
@@ -208,12 +213,21 @@ def main() -> None:
         # The pattern names this run's server, so no other process can match.
         pid = int(
             subprocess.run(
-                ["pgrep", "-u", USER, "-f", r"lmcache\.cli\.main.*%s.*server-3" % ns],
+                on(
+                    3,
+                    [
+                        "pgrep",
+                        "-u",
+                        USER,
+                        "-f",
+                        r"lmcache\.cli\.main.*%s.*server-3" % ns,
+                    ],
+                ),
                 capture_output=True,
                 text=True,
             ).stdout.split()[0]
         )
-        os.kill(pid, 9)
+        subprocess.run(on(3, ["kill", "-9", str(pid)]), check=True)
         procs[3].wait(30)
         t0 = time.time()
         procs[3] = start(3, ns, logdir)
@@ -238,17 +252,39 @@ def main() -> None:
     finally:
         for p in procs.values():
             if p.poll() is None:
-                subprocess.run(
-                    ["pkill", "-INT", "-u", USER, "-f", "lmcache.cli.main.*%s" % ns]
-                )
+                for i in procs:
+                    subprocess.run(
+                        on(
+                            i,
+                            [
+                                "pkill",
+                                "-INT",
+                                "-u",
+                                USER,
+                                "-f",
+                                "lmcache.cli.main.*%s" % ns,
+                            ],
+                        )
+                    )
                 break
         for p in procs.values():
             try:
                 p.wait(30)
             except subprocess.TimeoutExpired:
-                subprocess.run(
-                    ["pkill", "-9", "-u", USER, "-f", "lmcache.cli.main.*%s" % ns]
-                )
+                for i in procs:
+                    subprocess.run(
+                        on(
+                            i,
+                            [
+                                "pkill",
+                                "-9",
+                                "-u",
+                                USER,
+                                "-f",
+                                "lmcache.cli.main.*%s" % ns,
+                            ],
+                        )
+                    )
         with open(os.path.join(logdir, "mp.json"), "w") as f:
             json.dump(out, f, indent=1, default=str)
     expected = out.get("cross_total", 0) + len(out.get("after_restart", {}))

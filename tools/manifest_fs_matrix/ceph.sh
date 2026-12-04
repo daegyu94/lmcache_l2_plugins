@@ -3,7 +3,11 @@
 # usage: ceph.sh install <snapdir> | up | mount | umount | mdsops | down
 set -u
 source "$(dirname "$0")/env.sh"
-C=microceph.ceph
+# Multi-node: LMC_CEPH_CMD runs the ceph CLI of an existing cluster (e.g. through
+# ssh), LMC_CEPH_MON is its monitor address and LMC_CEPH_FS the file system.
+C=${LMC_CEPH_CMD:-microceph.ceph}
+FS=${LMC_CEPH_FS:-lmcfs}
+MON=${LMC_CEPH_MON:-10.77.0.254:6789}
 case "$1" in
 install)
   d=$2
@@ -26,20 +30,23 @@ up)
   ;;
 mount)
   key=$($C auth get-key client.admin)
+  opts=name=admin,secret=$key,mds_namespace=$FS,noshare${2:+,$2}
   for i in 1 2 3 4; do
-    m=$LMC_MNT/n$i; mkdir -p $m
-    mountpoint -q $m && umount $m
-    nsenter --net=/run/netns/lmcn$i mount -t ceph 10.77.0.254:6789:/ $m \
-      -o name=admin,secret=$key,mds_namespace=lmcfs,noshare${2:+,$2} || exit 1
+    m=$LMC_MNT/n$i
+    on_node $i "mkdir -p $m; mountpoint -q $m && umount $m; nsenter --net=/run/netns/lmcn$i mount -t ceph $MON:/ $m -o $opts" || exit 1
   done
   chown $LMC_UID:$LMC_GID $LMC_MNT/n1
+  view_mounts $MON:/ ceph $opts || exit 1
   grep " $LMC_MNT/" /proc/mounts
   ;;
 umount)
-  for i in 1 2 3 4; do umount $LMC_MNT/n$i 2>/dev/null || umount -f -l $LMC_MNT/n$i 2>/dev/null; done
+  for i in 1 2 3 4; do
+    on_node $i "for k in 1 2 3 4 5; do grep -q \" $LMC_MNT/n$i \" /proc/mounts || break; umount $LMC_MNT/n$i 2>/dev/null || umount -f -l $LMC_MNT/n$i; done"
+    umount $LMC_MNT/n$i 2>/dev/null || umount -f -l $LMC_MNT/n$i 2>/dev/null
+  done
   ;;
 mdsops)
-  mds=$($C fs status lmcfs --format json | python3 -c 'import json,sys; print([m["name"] for m in json.load(sys.stdin)["mdsmap"] if m["state"]=="active"][0])')
+  mds=$($C fs status $FS --format json | python3 -c 'import json,sys; print([m["name"] for m in json.load(sys.stdin)["mdsmap"] if m["state"]=="active"][0])')
   $C tell mds.$mds perf dump 2>/dev/null | python3 -c '
 import json,sys
 d=json.load(sys.stdin)["mds_server"]

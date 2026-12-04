@@ -1,0 +1,114 @@
+[
+ {
+  "refresh_ms": 50,
+  "miss_refresh_ms": 20,
+  "idle": {
+   "srv_per_s": {
+    "mds_meta": 40.1,
+    "mds_data": 0.0
+   },
+   "cpu_cores_per_node": 0.0296
+  },
+  "vis": {
+   "visible_s_med": 0.026,
+   "visible_s_max": 0.05,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 200,
+  "miss_refresh_ms": 20,
+  "idle": {
+   "srv_per_s": {
+    "mds_meta": 12.4,
+    "mds_data": 0.0
+   },
+   "cpu_cores_per_node": 0.0099
+  },
+  "vis": {
+   "visible_s_med": 0.027,
+   "visible_s_max": 0.199,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 1000,
+  "miss_refresh_ms": 20,
+  "idle": {
+   "srv_per_s": {
+    "mds_meta": 6.9,
+    "mds_data": 0.0
+   },
+   "cpu_cores_per_node": 0.0041
+  },
+  "vis": {
+   "visible_s_med": 0.027,
+   "visible_s_max": 0.984,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 5000,
+  "miss_refresh_ms": 20,
+  "idle": {
+   "srv_per_s": {
+    "mds_meta": 2.4,
+    "mds_data": 0.0
+   },
+   "cpu_cores_per_node": 0.0029
+  },
+  "vis": {
+   "visible_s_med": 0.027,
+   "visible_s_max": 5.0,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 200,
+  "miss_refresh_ms": 0,
+  "idle": {
+   "srv_per_s": {
+    "mds_meta": 12.4,
+    "mds_data": 0.0
+   },
+   "cpu_cores_per_node": 0.0099
+  },
+  "vis": {
+   "visible_s_med": 0.1705,
+   "visible_s_max": 0.194,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 1000,
+  "miss_refresh_ms": 0,
+  "idle": {
+   "srv_per_s": {
+    "mds_meta": 6.9,
+    "mds_data": 0.0
+   },
+   "cpu_cores_per_node": 0.004
+  },
+  "vis": {
+   "visible_s_med": 0.9644999999999999,
+   "visible_s_max": 0.986,
+   "never_visible": 0
+  }
+ },
+ {
+  "refresh_ms": 5000,
+  "miss_refresh_ms": 0,
+  "idle": {
+   "srv_per_s": {
+    "mds_meta": 2.4,
+    "mds_data": 0.0
+   },
+   "cpu_cores_per_node": 0.0028
+  },
+  "vis": {
+   "visible_s_med": 4.962,
+   "visible_s_max": 5.006,
+   "never_visible": 0
+  }
+ }
+]

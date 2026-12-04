@@ -1,0 +1,125 @@
+{
+ "fs": "gluster",
+ "scenario": "s6l_late_data",
+ "ns": "gluster_s6l_late_data_1796044999",
+ "t0": 1796044999.4483192,
+ "opens": {
+  "1": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.09162473678588867,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "2": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.06636166572570801,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "3": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.09473896026611328,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "4": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.07291579246520996,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  }
+ },
+ "late_data": true,
+ "owner": {
+  "stored": 5468,
+  "deleted": 5452,
+  "failed_batches": 0,
+  "dropped_segments": 544,
+  "final_v": 5468,
+  "log_error": null,
+  "rid": 3
+ },
+ "readers": {
+  "2": {
+   "attempts": 15223,
+   "counts": {
+    "lookup_miss": 9716,
+    "absent": 9715,
+    "ok": 5107,
+    "crc": 401
+   },
+   "rid": 4
+  },
+  "3": {
+   "attempts": 17772,
+   "counts": {
+    "lookup_miss": 11194,
+    "absent": 11195,
+    "ok": 6263,
+    "crc": 314
+   },
+   "rid": 4
+  },
+  "4": {
+   "attempts": 17285,
+   "counts": {
+    "lookup_miss": 10914,
+    "absent": 10914,
+    "ok": 6057,
+    "crc": 314
+   },
+   "rid": 4
+  }
+ },
+ "total": {
+  "lookup_miss": 31824,
+  "absent": 31824,
+  "ok": 17427,
+  "crc": 1029
+ },
+ "validated_reads": 17427,
+ "rejects": {
+  "crc": 1029,
+  "header": 0,
+  "short": 0,
+  "errno": 0
+ },
+ "wrong": 0,
+ "capacity_turnovers": 172.7,
+ "passed": true,
+ "events": [
+  {
+   "t": 64.812,
+   "what": "race",
+   "total": {
+    "lookup_miss": 31824,
+    "absent": 31824,
+    "ok": 17427,
+    "crc": 1029
+   },
+   "rejects": {
+    "crc": 1029,
+    "header": 0,
+    "short": 0,
+    "errno": 0
+   },
+   "owner": {
+    "stored": 5468,
+    "deleted": 5452,
+    "failed_batches": 0,
+    "dropped_segments": 544,
+    "final_v": 5468,
+    "log_error": null,
+    "rid": 3
+   }
+  }
+ ]
+}

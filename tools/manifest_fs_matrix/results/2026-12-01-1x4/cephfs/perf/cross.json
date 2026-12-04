@@ -1,0 +1,504 @@
+{
+ "fs_native": [
+  {
+   "store_small": {
+    "store": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 133.63,
+     "ms_p50": 131.06,
+     "mbps": 961.14
+    },
+    "cpu_s": 2.632,
+    "rc": 0
+   },
+   "store_big": {
+    "store": {
+     "keys": 128.0,
+     "ok": 128.0,
+     "ms_avg": 71.23,
+     "ms_p50": 71.65,
+     "mbps": 902.25
+    },
+    "cpu_s": 2.374,
+    "rc": 0
+   },
+   "lookup_n1": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 0.23,
+     "ms_p50": 0.18,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.274,
+    "rc": 0
+   },
+   "lookup_n2": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 10.51,
+     "ms_p50": 10.55,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.336,
+    "rc": 0
+   },
+   "lookup_n3": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 3.12,
+     "ms_p50": 3.18,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.324,
+    "rc": 0
+   },
+   "lookup_miss_n3": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 0.0,
+     "ms_avg": 2.5,
+     "ms_p50": 2.64,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.347,
+    "rc": 0
+   },
+   "load_big_n3": {
+    "load": {
+     "keys": 128.0,
+     "ok": 128.0,
+     "ms_avg": 42.96,
+     "ms_p50": 42.2,
+     "mbps": 1501.22
+    },
+    "cpu_s": 3.111,
+    "rc": 0
+   }
+  },
+  {
+   "store_small": {
+    "store": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 137.49,
+     "ms_p50": 135.7,
+     "mbps": 936.39
+    },
+    "cpu_s": 2.531,
+    "rc": 0
+   },
+   "store_big": {
+    "store": {
+     "keys": 128.0,
+     "ok": 128.0,
+     "ms_avg": 71.47,
+     "ms_p50": 69.77,
+     "mbps": 901.9
+    },
+    "cpu_s": 2.318,
+    "rc": 0
+   },
+   "lookup_n1": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 0.29,
+     "ms_p50": 0.21,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.201,
+    "rc": 0
+   },
+   "lookup_n2": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 10.12,
+     "ms_p50": 10.23,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.29,
+    "rc": 0
+   },
+   "lookup_n3": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 3.24,
+     "ms_p50": 3.11,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.4,
+    "rc": 0
+   },
+   "lookup_miss_n3": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 0.0,
+     "ms_avg": 2.87,
+     "ms_p50": 2.77,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.287,
+    "rc": 0
+   },
+   "load_big_n3": {
+    "load": {
+     "keys": 128.0,
+     "ok": 128.0,
+     "ms_avg": 42.25,
+     "ms_p50": 41.96,
+     "mbps": 1522.38
+    },
+    "cpu_s": 3.017,
+    "rc": 0
+   }
+  },
+  {
+   "store_small": {
+    "store": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 133.77,
+     "ms_p50": 133.32,
+     "mbps": 958.66
+    },
+    "cpu_s": 2.573,
+    "rc": 0
+   },
+   "store_big": {
+    "store": {
+     "keys": 128.0,
+     "ok": 128.0,
+     "ms_avg": 76.1,
+     "ms_p50": 73.96,
+     "mbps": 850.31
+    },
+    "cpu_s": 2.347,
+    "rc": 0
+   },
+   "lookup_n1": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 0.27,
+     "ms_p50": 0.19,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.18,
+    "rc": 0
+   },
+   "lookup_n2": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 10.65,
+     "ms_p50": 10.93,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.39,
+    "rc": 0
+   },
+   "lookup_n3": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 3.09,
+     "ms_p50": 3.0,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.371,
+    "rc": 0
+   },
+   "lookup_miss_n3": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 0.0,
+     "ms_avg": 2.44,
+     "ms_p50": 2.14,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.278,
+    "rc": 0
+   },
+   "load_big_n3": {
+    "load": {
+     "keys": 128.0,
+     "ok": 128.0,
+     "ms_avg": 40.65,
+     "ms_p50": 39.85,
+     "mbps": 1584.17
+    },
+    "cpu_s": 3.108,
+    "rc": 0
+   }
+  }
+ ],
+ "manifest_fs": [
+  {
+   "store_small": {
+    "store": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 82.55,
+     "ms_p50": 79.11,
+     "mbps": 1579.91
+    },
+    "cpu_s": 3.38,
+    "rc": 0
+   },
+   "store_big": {
+    "store": {
+     "keys": 128.0,
+     "ok": 128.0,
+     "ms_avg": 66.83,
+     "ms_p50": 66.39,
+     "mbps": 960.17
+    },
+    "cpu_s": 2.675,
+    "rc": 0
+   },
+   "lookup_n1": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 0.07,
+     "ms_p50": 0.07,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.213,
+    "rc": 0
+   },
+   "lookup_n2": {
+    "peer_index_s": 0.225,
+    "peer_entries": 1024,
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 0.08,
+     "ms_p50": 0.08,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.17,
+    "rc": 0
+   },
+   "lookup_n3": {
+    "peer_index_s": 0.214,
+    "peer_entries": 1024,
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 0.08,
+     "ms_p50": 0.08,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.241,
+    "rc": 0
+   },
+   "lookup_miss_n3": {
+    "peer_index_s": 0.21,
+    "peer_entries": 1024,
+    "lookup": {
+     "keys": 960.0,
+     "ok": 0.0,
+     "ms_avg": 0.08,
+     "ms_p50": 0.08,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.244,
+    "rc": 0
+   },
+   "load_big_n3": {
+    "peer_index_s": 0.23,
+    "peer_entries": 136,
+    "load": {
+     "keys": 128.0,
+     "ok": 128.0,
+     "ms_avg": 39.12,
+     "ms_p50": 38.45,
+     "mbps": 1650.93
+    },
+    "cpu_s": 3.302,
+    "rc": 0
+   }
+  },
+  {
+   "store_small": {
+    "store": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 79.74,
+     "ms_p50": 77.14,
+     "mbps": 1632.46
+    },
+    "cpu_s": 3.25,
+    "rc": 0
+   },
+   "store_big": {
+    "store": {
+     "keys": 128.0,
+     "ok": 128.0,
+     "ms_avg": 69.56,
+     "ms_p50": 68.59,
+     "mbps": 923.54
+    },
+    "cpu_s": 2.684,
+    "rc": 0
+   },
+   "lookup_n1": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 0.07,
+     "ms_p50": 0.06,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.218,
+    "rc": 0
+   },
+   "lookup_n2": {
+    "peer_index_s": 0.222,
+    "peer_entries": 1024,
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 0.08,
+     "ms_p50": 0.08,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.29,
+    "rc": 0
+   },
+   "lookup_n3": {
+    "peer_index_s": 0.21,
+    "peer_entries": 1024,
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 0.08,
+     "ms_p50": 0.08,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.275,
+    "rc": 0
+   },
+   "lookup_miss_n3": {
+    "peer_index_s": 0.214,
+    "peer_entries": 1024,
+    "lookup": {
+     "keys": 960.0,
+     "ok": 0.0,
+     "ms_avg": 0.08,
+     "ms_p50": 0.08,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.268,
+    "rc": 0
+   },
+   "load_big_n3": {
+    "peer_index_s": 0.227,
+    "peer_entries": 136,
+    "load": {
+     "keys": 128.0,
+     "ok": 128.0,
+     "ms_avg": 38.97,
+     "ms_p50": 38.02,
+     "mbps": 1657.41
+    },
+    "cpu_s": 3.291,
+    "rc": 0
+   }
+  },
+  {
+   "store_small": {
+    "store": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 82.12,
+     "ms_p50": 75.29,
+     "mbps": 1597.71
+    },
+    "cpu_s": 3.345,
+    "rc": 0
+   },
+   "store_big": {
+    "store": {
+     "keys": 128.0,
+     "ok": 128.0,
+     "ms_avg": 71.91,
+     "ms_p50": 71.63,
+     "mbps": 893.46
+    },
+    "cpu_s": 2.699,
+    "rc": 0
+   },
+   "lookup_n1": {
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 0.07,
+     "ms_p50": 0.07,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.207,
+    "rc": 0
+   },
+   "lookup_n2": {
+    "peer_index_s": 0.226,
+    "peer_entries": 1024,
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 0.08,
+     "ms_p50": 0.08,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.239,
+    "rc": 0
+   },
+   "lookup_n3": {
+    "peer_index_s": 0.212,
+    "peer_entries": 1024,
+    "lookup": {
+     "keys": 960.0,
+     "ok": 960.0,
+     "ms_avg": 0.09,
+     "ms_p50": 0.09,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.249,
+    "rc": 0
+   },
+   "lookup_miss_n3": {
+    "peer_index_s": 0.212,
+    "peer_entries": 1024,
+    "lookup": {
+     "keys": 960.0,
+     "ok": 0.0,
+     "ms_avg": 0.08,
+     "ms_p50": 0.08,
+     "mbps": 0.0
+    },
+    "cpu_s": 2.244,
+    "rc": 0
+   },
+   "load_big_n3": {
+    "peer_index_s": 0.228,
+    "peer_entries": 136,
+    "load": {
+     "keys": 128.0,
+     "ok": 128.0,
+     "ms_avg": 39.9,
+     "ms_p50": 39.61,
+     "mbps": 1619.46
+    },
+    "cpu_s": 3.282,
+    "rc": 0
+   }
+  }
+ ]
+}

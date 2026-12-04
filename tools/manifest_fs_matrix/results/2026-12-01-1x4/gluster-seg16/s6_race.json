@@ -1,0 +1,120 @@
+{
+ "fs": "gluster-seg16",
+ "scenario": "s6_race",
+ "ns": "gluster-seg16_s6_race_1796094818",
+ "t0": 1796094818.0867214,
+ "opens": {
+  "1": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.08141732215881348,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "2": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.08078646659851074,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "3": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.07736492156982422,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "4": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.08075714111328125,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  }
+ },
+ "late_data": false,
+ "owner": {
+  "stored": 4568,
+  "deleted": 4552,
+  "failed_batches": 0,
+  "dropped_segments": 454,
+  "final_v": 4568,
+  "log_error": null,
+  "rid": 3
+ },
+ "readers": {
+  "2": {
+   "attempts": 15092,
+   "counts": {
+    "lookup_miss": 9629,
+    "absent": 9629,
+    "ok": 5463
+   },
+   "rid": 4
+  },
+  "3": {
+   "attempts": 15197,
+   "counts": {
+    "lookup_miss": 9550,
+    "absent": 9551,
+    "ok": 5646
+   },
+   "rid": 4
+  },
+  "4": {
+   "attempts": 17802,
+   "counts": {
+    "lookup_miss": 11311,
+    "absent": 11313,
+    "ok": 6489
+   },
+   "rid": 4
+  }
+ },
+ "total": {
+  "lookup_miss": 30490,
+  "absent": 30493,
+  "ok": 17598
+ },
+ "validated_reads": 17598,
+ "rejects": {
+  "crc": 0,
+  "header": 0,
+  "short": 0,
+  "errno": 0
+ },
+ "wrong": 0,
+ "capacity_turnovers": 144.2,
+ "passed": true,
+ "events": [
+  {
+   "t": 65.047,
+   "what": "race",
+   "total": {
+    "lookup_miss": 30490,
+    "absent": 30493,
+    "ok": 17598
+   },
+   "rejects": {
+    "crc": 0,
+    "header": 0,
+    "short": 0,
+    "errno": 0
+   },
+   "owner": {
+    "stored": 4568,
+    "deleted": 4552,
+    "failed_batches": 0,
+    "dropped_segments": 454,
+    "final_v": 4568,
+    "log_error": null,
+    "rid": 3
+   }
+  }
+ ]
+}

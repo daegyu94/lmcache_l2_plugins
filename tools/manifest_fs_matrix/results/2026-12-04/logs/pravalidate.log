@@ -1,0 +1,832 @@
+PRA_DEPLOYED
+PRA_pnfs_MOUNT=0
+=== probe done in 78s
+[pnfs-pra s1_cross +4.5s] open {"node": 1, "res": {"ok": true, "busy": 0, "waited_s": 0.029329299926757812, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s1_cross +4.6s] open {"node": 2, "res": {"ok": true, "busy": 0, "waited_s": 0.02847456932067871, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s1_cross +4.6s] open {"node": 3, "res": {"ok": true, "busy": 0, "waited_s": 0.03740429878234863, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s1_cross +4.7s] open {"node": 4, "res": {"ok": true, "busy": 0, "waited_s": 0.03528118133544922, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s1_cross +5.6s] stored {"node": 1, "stored": 64, "failed": 0, "errors": []}
+[pnfs-pra s1_cross +5.6s] stored {"node": 2, "stored": 64, "failed": 0, "errors": []}
+[pnfs-pra s1_cross +5.7s] stored {"node": 3, "stored": 64, "failed": 0, "errors": []}
+[pnfs-pra s1_cross +5.7s] stored {"node": 4, "stored": 64, "failed": 0, "errors": []}
+[pnfs-pra s1_cross +36.0s] poll {"node": 1, "want": 192, "hit": 192, "loaded": 192, "counts": {"ok": 192}}
+[pnfs-pra s1_cross +36.0s] poll {"node": 2, "want": 192, "hit": 192, "loaded": 192, "counts": {"ok": 192}}
+[pnfs-pra s1_cross +36.0s] poll {"node": 3, "want": 192, "hit": 192, "loaded": 192, "counts": {"ok": 192}}
+[pnfs-pra s1_cross +36.0s] poll {"node": 4, "want": 192, "hit": 192, "loaded": 192, "counts": {"ok": 192}}
+[pnfs-pra s1_cross +36.8s] sweep {"node": 1, "counts": {"own_ok": 64, "peer_ok": 192}}
+[pnfs-pra s1_cross +37.6s] sweep {"node": 2, "counts": {"peer_ok": 192, "own_ok": 64}}
+[pnfs-pra s1_cross +38.3s] sweep {"node": 3, "counts": {"peer_ok": 192, "own_ok": 64}}
+[pnfs-pra s1_cross +38.9s] sweep {"node": 4, "counts": {"peer_ok": 192, "own_ok": 64}}
+=== 1 done in 40s
+[pnfs-pra s2_joinleave +2.8s] open {"node": 1, "res": {"ok": true, "busy": 0, "waited_s": 0.02478313446044922, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s2_joinleave +2.8s] stored {"node": 1, "n": 32}
+[pnfs-pra s2_joinleave +2.9s] open {"node": 2, "res": {"ok": true, "busy": 0, "waited_s": 0.02715158462524414, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s2_joinleave +2.9s] stored {"node": 2, "n": 32}
+[pnfs-pra s2_joinleave +3.0s] open {"node": 3, "res": {"ok": true, "busy": 0, "waited_s": 0.029310941696166992, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s2_joinleave +3.1s] stored {"node": 3, "n": 32}
+[pnfs-pra s2_joinleave +5.1s] join_open {"node": 4, "res": {"ok": true, "busy": 0, "waited_s": 0.03554248809814453, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s2_joinleave +5.3s] join_sees_existing {"node": 4, "loaded": 96, "counts": {"ok": 96}, "join_to_all_loaded_s": 1.249}
+[pnfs-pra s2_joinleave +35.4s] others_see_joiner {"node": 1, "loaded": 32, "counts": {"ok": 32}, "lookup": {"n": 32, "p50": 29.9964, "p90": 30.0055, "p99": 30.0093, "max": 30.0093, "mean": 29.9964}}
+[pnfs-pra s2_joinleave +35.4s] others_see_joiner {"node": 2, "loaded": 32, "counts": {"ok": 32}, "lookup": {"n": 32, "p50": 29.9983, "p90": 30.0066, "p99": 30.0104, "max": 30.0104, "mean": 29.998}}
+[pnfs-pra s2_joinleave +35.4s] others_see_joiner {"node": 3, "loaded": 32, "counts": {"ok": 32}, "lookup": {"n": 32, "p50": 29.9826, "p90": 29.9921, "p99": 29.9964, "max": 29.9964, "mean": 29.9821}}
+[pnfs-pra s2_joinleave +35.4s] leave {"node": 2, "res": {"ok": true, "rid": 6}}
+[pnfs-pra s2_joinleave +36.5s] read_left_pool {"counts": {"1": {"peer_ok": 32}, "3": {"peer_ok": 32}, "4": {"peer_ok": 32}}}
+[pnfs-pra s2_joinleave +36.5s] rejoin {"node": 2, "res": {"ok": true, "busy": 0, "waited_s": 0.03246593475341797, "epoch": 2, "recovered": 32, "rid": 7}}
+[pnfs-pra s2_joinleave +37.7s] read_rejoined_pool {"counts": {"1": {"peer_ok": 40}, "3": {"peer_ok": 40}, "4": {"peer_ok": 40}}}
+=== 2 done in 39s
+[pnfs-pra s3_kill9 +4.2s] open {"node": 1, "res": {"ok": true, "busy": 0, "waited_s": 0.027678489685058594, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s3_kill9 +4.2s] open {"node": 2, "res": {"ok": true, "busy": 0, "waited_s": 0.035024404525756836, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s3_kill9 +4.3s] open {"node": 3, "res": {"ok": true, "busy": 0, "waited_s": 0.03401756286621094, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s3_kill9 +4.3s] open {"node": 4, "res": {"ok": true, "busy": 0, "waited_s": 0.02701091766357422, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s3_kill9 +5.6s] killed {"node": 3}
+[pnfs-pra s3_kill9 +6.6s] side_published {"n": 324}
+[pnfs-pra s3_kill9 +7.4s] read_orphan {"counts": {"1": {"peer_ok": 324}, "2": {"peer_ok": 324}, "4": {"peer_ok": 324}}}
+[pnfs-pra s3_kill9 +13.8s] takeover_open {"res": {"ok": true, "busy": 0, "waited_s": 5.512450218200684, "epoch": 2, "recovered": 324, "rid": 2}, "since_kill_s": 8.21}
+[pnfs-pra s3_kill9 +14.1s] takeover_reads {"after_open_s": 0.26, "during": {"own_ok": 324}}
+[pnfs-pra s3_kill9 +14.4s] reader_resync {"counts": {"peer_ok": 324}, "after_open_s": 0.24}
+[pnfs-pra s3_kill9 +15.3s] read_after_takeover {"counts": {"1": {"peer_ok": 324}, "2": {"peer_ok": 324}, "4": {"peer_ok": 324}}, "owner": {"own_ok": 324}}
+[pnfs-pra s3_kill9 +15.4s] first_store_after_takeover {"after_open_s": 1.28, "status": {"log_error": null, "objects": 325, "segments": 3, "used_bytes": 134209536, "dropped_segments": 0, "sealed": 0, "live": 325, "usage": 86081536, "peers": 3, "peer_entries": 0, "peers_failed": [], "peers_not_indexed": 0, "peers_refreshing": 0, "rid": 6}}
+=== 3 done in 16s
+=== 5 done in 12s
+[pnfs-pra s5b_enospc +0.7s] open {"res": {"ok": true, "busy": 0, "waited_s": 0.024755477905273438, "epoch": 1, "recovered": 0, "rid": 2}, "free_mb": 4608754}
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 651, in scen_5b
+    stored=s["stored"],
+           ~^^^^^^^^^^
+KeyError: 'stored'
+=== 5b done in 2401s
+[pnfs-pra s6_race +65.7s] race {"total": {"lookup_miss": 60746, "absent": 60747, "errno": 25, "ok": 32330, "short": 2}, "rejects": {"crc": 0, "header": 0, "short": 2, "errno": 25}, "owner": {"stored": 8362, "deleted": 8346, "failed_batches": 0, "dropped_segments": 834, "final_v": 8362, "log_error": null, "rid": 3}}
+=== 6 done in 67s
+[pnfs-pra s6l_late_data +65.4s] race {"total": {"crc": 3492, "lookup_miss": 52156, "absent": 52144, "ok": 22892, "short": 414, "errno": 227}, "rejects": {"crc": 3492, "header": 0, "short": 414, "errno": 227}, "owner": {"stored": 13262, "deleted": 13246, "failed_batches": 0, "dropped_segments": 1324, "final_v": 13262, "log_error": null, "rid": 3}}
+=== 6l done in 66s
+[pnfs-pra s7_partition +3.0s] open {"node": 1, "res": {"ok": true, "busy": 0, "waited_s": 0.02998495101928711, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s7_partition +3.1s] open {"node": 2, "res": {"ok": true, "busy": 0, "waited_s": 0.029356956481933594, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s7_partition +3.1s] open {"node": 3, "res": {"ok": true, "busy": 0, "waited_s": 0.03142881393432617, "epoch": 1, "recovered": 0, "rid": 2}}
+[pnfs-pra s7_partition +3.9s] pre_reads {"counts": {"1": {"peer_ok": 24}, "2": {"peer_ok": 24}}}
+[pnfs-pra s7_partition +4.3s] cut {"node": 3}
+[pnfs-pra s7_partition +6.4s] reads_during_partition {"counts": {"1": {"peer_ok": 24}, "2": {"peer_ok": 24}}}
+[pnfs-pra s7_partition +37.7s] takeover_open {"res": {"ok": true, "busy": 50, "waited_s": 30.638171911239624, "epoch": 2, "recovered": 24, "rid": 2}, "since_cut_s": 33.42}
+[pnfs-pra s7_partition +41.7s] takeover_filled {"stored": 40, "first_after_open_s": 0.28, "status": {"log_error": null, "objects": 43, "segments": 3, "used_bytes": 67104768, "dropped_segments": 1, "sealed": 0, "live": 43, "usage": 45195264, "peers": 2, "peer_entries": 0, "peers_failed": [], "peers_not_indexed": 0, "peers_refreshing": 0, "rid": 7}}
+[pnfs-pra s7_partition +41.7s] zombie_status_while_cut {"status": {"log_error": null, "objects": 24, "segments": 2, "used_bytes": 44736512, "dropped_segments": 0, "sealed": 0, "live": 24, "usage": 25165824, "peers": 2, "peer_entries": 0, "peers_failed": [], "peers_not_indexed": 0, "peers_refreshing": 2, "rid": 5}}
+[pnfs-pra s7_partition +42.1s] heal {"node": 3, "cut_s": 37.78}
+[pnfs-pra s7_partition +62.1s] zombie_after_heal {"status": {"log_error": null, "objects": 46, "segments": 3, "used_bytes": 67104768, "dropped_segments": 0, "sealed": 0, "live": 46, "usage": 48291840, "peers": 2, "peer_entries": 0, "peers_failed": [], "peers_not_indexed": 0, "peers_refreshing": 0, "rid": 6}, "loop": {"stored": 22, "failed": 0, "errors": [], "last_ok_t": 1796284186.6736739, "alive_threads": 0, "rid": 7}}
+[pnfs-pra s7_partition +62.5s] sweep_after_heal {"readers": {"1": {"peer_ok": 43, "peer_absent": 43}, "2": {"peer_ok": 43, "peer_absent": 43}}, "new_owner": {"own_ok": 43, "peer_absent": 43}, "zombie_published": 22}
+=== 7 done in 63s
+[pnfs-pra s7b_partition_bystander +4.1s] before_cut {"reads": {"2": {"peer_ok": 8}, "2_s": 0.009, "3": {"peer_ok": 8}, "3_s": 0.01}}
+[pnfs-pra s7b_partition_bystander +7.5s] sample {"t": 3.0, "reads": {"2": {"peer_ok": 8}, "2_s": 0.007, "3": {"peer_ok": 8}, "3_s": 0.006}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +10.6s] sample {"t": 6.1, "reads": {"2": {"peer_ok": 8}, "2_s": 0.006, "3": {"peer_ok": 8}, "3_s": 0.005}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +13.6s] sample {"t": 9.1, "reads": {"2": {"peer_ok": 8}, "2_s": 0.007, "3": {"peer_ok": 8}, "3_s": 0.007}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +16.6s] sample {"t": 12.1, "reads": {"2": {"peer_ok": 8}, "2_s": 0.008, "3": {"peer_ok": 8}, "3_s": 0.006}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +19.6s] sample {"t": 15.2, "reads": {"2": {"peer_ok": 8}, "2_s": 0.007, "3": {"peer_ok": 8}, "3_s": 0.008}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +22.7s] sample {"t": 18.2, "reads": {"2": {"peer_ok": 8}, "2_s": 0.007, "3": {"peer_ok": 8}, "3_s": 0.007}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +25.7s] sample {"t": 21.2, "reads": {"2": {"peer_ok": 8}, "2_s": 0.008, "3": {"peer_ok": 8}, "3_s": 0.008}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +28.7s] sample {"t": 24.2, "reads": {"2": {"peer_ok": 8}, "2_s": 0.008, "3": {"peer_ok": 8}, "3_s": 0.007}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +31.7s] sample {"t": 27.2, "reads": {"2": {"peer_ok": 8}, "2_s": 0.01, "3": {"peer_ok": 8}, "3_s": 0.007}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +34.7s] sample {"t": 30.2, "reads": {"2": {"peer_ok": 8}, "2_s": 0.007, "3": {"peer_ok": 8}, "3_s": 0.009}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +37.7s] sample {"t": 33.2, "reads": {"2": {"peer_ok": 8}, "2_s": 0.011, "3": {"peer_ok": 8}, "3_s": 0.007}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +40.8s] sample {"t": 36.3, "reads": {"2": {"peer_ok": 8}, "2_s": 0.007, "3": {"peer_ok": 8}, "3_s": 0.009}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +43.8s] sample {"t": 39.3, "reads": {"2": {"peer_ok": 8}, "2_s": 0.007, "3": {"peer_ok": 8}, "3_s": 0.006}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +46.8s] sample {"t": 42.3, "reads": {"2": {"peer_ok": 8}, "2_s": 0.006, "3": {"peer_ok": 8}, "3_s": 0.006}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +49.8s] sample {"t": 45.3, "reads": {"2": {"peer_ok": 8}, "2_s": 0.008, "3": {"peer_ok": 8}, "3_s": 0.006}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +52.8s] sample {"t": 48.3, "reads": {"2": {"peer_ok": 8}, "2_s": 0.007, "3": {"peer_ok": 8}, "3_s": 0.006}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +55.8s] sample {"t": 51.3, "reads": {"2": {"peer_ok": 8}, "2_s": 0.007, "3": {"peer_ok": 8}, "3_s": 0.007}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +58.8s] sample {"t": 54.4, "reads": {"2": {"peer_ok": 8}, "2_s": 0.008, "3": {"peer_ok": 8}, "3_s": 0.008}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +61.9s] sample {"t": 57.4, "reads": {"2": {"peer_ok": 8}, "2_s": 0.008, "3": {"peer_ok": 8}, "3_s": 0.011}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +64.9s] sample {"t": 60.4, "reads": {"2": {"peer_ok": 8}, "2_s": 0.006, "3": {"peer_ok": 8}, "3_s": 0.006}, "peers_refreshing": 0}
+[pnfs-pra s7b_partition_bystander +70.5s] after_heal {"reads": {"2": {"peer_ok": 8}, "2_s": 0.009, "3": {"peer_ok": 8}, "3_s": 0.007}}
+=== 7b done in 71s
+nsenter: cannot open /run/netns/lmcn4: No such file or directory
+Traceback (most recent call last):
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 1183, in main
+    summary[s] = fn()
+                 ^^^^
+  File "$WORK/manifest_fs/tools/manifest_fs_matrix/scen.py", line 976, in scen_7c
+    subprocess.run(
+  File "/usr/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['sudo', 'nsenter', '--net=/run/netns/lmcn4', 'mount', '-t', 'nfs', '-o', 'vers=4.2,proto=tcp,hard,rsize=1048576,wsize=1048576', '192.0.2.19:/mnt/lmcache-l2/backing/nfs0/nfs/pnfs-pra_s7c_blocked_peer_path_1796284264/pools/n3', '/mnt/lmcache-l2/dfs/n1/pnfs-pra_s7c_blocked_peer_path_1796284264/pools/n3']' returned non-zero exit status 1.
+=== 7c done in 1s
+[pnfs-pra ops +1.9s] store_batch1_x8 {"units": 8, "ops": {}, "per_unit": {}, "res": "{'stored': 8, 't': {'s1:0': 1796284267.077599, 's1:1': 1796284267.0840502, 's1:2': 1796284267.089488, 's1:3': 1796284267.0962393, 's1:4': 1796284267.103241, 's1:5': 1796284267.110648, 's1:6': 17962842"}
+[pnfs-pra ops +1.9s] store_batch8_x1 {"units": 1, "ops": {}, "per_unit": {}, "res": "{'stored': 8, 't': {'s8:0': 1796284267.165097, 's8:1': 1796284267.165097, 's8:2': 1796284267.165097, 's8:3': 1796284267.165097, 's8:4': 1796284267.165097, 's8:5': 1796284267.165097, 's8:6': 1796284267"}
+[pnfs-pra ops +2.0s] own_load_x8 {"units": 8, "ops": {}, "per_unit": {}, "res": "{'counts': {'own_ok': 8}, 'rid': 5}"}
+[pnfs-pra ops +2.0s] peer_tick_idle_x20 {"units": 20, "ops": {}, "per_unit": {}, "res": "{'ok': True, 'rid': 4}"}
+[pnfs-pra ops +2.0s] peer_load_x8 {"units": 8, "ops": {}, "per_unit": {}, "res": "{'counts': {'peer_ok': 8}, 'rid': 5}"}
+[pnfs-pra ops +2.0s] delete_x1 {"units": 1, "ops": {}, "per_unit": {}, "res": "{'deleted': 1, 'rid': 6}"}
+[pnfs-pra ops +2.0s] delete_batch8_x1 {"units": 1, "ops": {}, "per_unit": {}, "res": "{'deleted': 8, 'rid': 7}"}
+[pnfs-pra ops +2.0s] peer_tick_after_dels_x1 {"units": 1, "ops": {}, "per_unit": {}, "res": "{'ok': True, 'rid': 6}"}
+=== ops done in 3s
+scenarios that failed: 5b, 7c
+PRASCEN_pnfs_EXIT=1
+[32;20m[2026-12-03 16:51:08,334] LMCache INFO:[0m torch_dev=StubCPUDevice(device_type=cpu), torch_device_type=cpu [3m(_device_detect.py:311:lmcache.v1.platform._device_detect)[0m
+[32;20m[2026-12-03 16:51:13,242] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,244] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:13,244] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:13,249] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,249] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,269] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,269] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,285] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,285] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,302] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,302] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,485] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,489] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:13,489] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:13,499] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,499] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,531] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,531] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,553] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,553] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,573] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,573] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,715] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,720] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:13,725] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:13,736] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,736] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,763] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,763] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,783] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,783] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,804] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,804] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,943] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,947] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:13,947] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:13,958] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,958] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:13,985] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:13,985] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:14,006] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:14,006] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:14,028] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:14,028] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:14,172] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:14,175] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:14,175] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:14,250] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:14,250] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:14,379] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:14,383] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:14,383] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:14,458] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:14,458] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:14,585] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:14,589] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:14,589] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:14,663] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:14,663] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:14,791] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:14,795] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:14,795] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:14,866] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:14,866] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:14,998] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:15,002] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:15,002] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:15,081] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:15,081] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:15,191] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:15,195] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:15,195] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:15,266] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:15,266] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:15,396] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:15,399] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:15,399] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:15,472] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:15,472] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:15,616] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:15,621] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:15,621] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:15,694] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:15,695] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:15,822] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:15,826] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:15,826] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:15,898] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:15,898] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:16,030] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:16,035] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:16,035] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:16,107] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:16,108] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:16,235] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:16,238] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:16,239] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:16,303] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:16,303] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:16,443] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:16,447] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:16,447] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:16,516] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:16,516] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:16,646] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:16,650] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:16,650] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:16,716] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:16,716] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:16,860] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:16,865] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:16,865] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:16,941] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:16,941] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:17,062] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:17,066] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:17,066] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:17,136] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:17,136] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:17,267] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:17,269] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:17,269] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:17,331] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:17,331] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:17,474] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:17,478] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:17,478] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:17,545] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:17,545] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:17,667] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:17,671] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:17,671] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:17,742] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:17,742] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:17,872] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:17,873] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:17,873] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:17,935] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:17,935] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:18,078] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:18,083] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:18,083] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:18,152] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:18,152] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:18,284] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:18,288] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:18,288] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:18,357] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:18,357] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:18,488] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:18,489] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:18,489] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:18,548] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:18,548] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:18,696] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:18,700] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:18,700] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:18,771] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:18,771] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:18,902] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:18,906] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:18,906] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:18,977] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:18,977] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:19,122] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:19,123] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:19,124] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:19,185] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:19,185] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:19,319] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:19,324] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:19,324] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:19,395] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:19,395] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:19,521] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:19,525] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:19,525] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:19,599] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:19,599] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:19,726] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:19,727] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:19,727] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:19,791] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:19,792] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:19,932] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:19,936] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:19,936] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:20,008] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:20,009] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:20,138] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:20,140] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:20,140] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:20,208] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:20,208] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:20,344] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:20,345] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:20,345] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:20,407] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:20,407] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:20,550] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:20,554] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:20,554] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:20,629] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:20,629] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:20,757] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:20,761] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:20,761] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:20,837] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:20,837] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:20,962] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:20,963] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:20,963] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:21,025] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:21,025] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:21,168] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:21,171] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:21,171] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:21,241] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:21,241] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:21,375] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:21,380] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:21,380] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:21,452] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:21,452] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:21,579] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:21,581] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:21,581] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:21,646] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:21,646] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:21,787] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:21,791] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:21,791] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:21,861] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:21,861] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:21,992] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:21,997] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:21,997] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:22,076] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:22,077] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:22,197] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:22,199] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:22,199] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:22,261] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:22,261] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:22,405] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:22,409] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:22,409] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:22,484] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:22,484] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:22,611] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:22,613] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:22,613] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:22,693] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:22,693] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:22,816] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:22,817] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:22,817] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:22,881] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:22,881] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:23,022] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:23,026] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:23,026] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:23,096] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:23,096] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:23,230] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:23,232] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:23,232] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:23,304] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:23,304] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:23,434] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:23,436] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:23,436] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:23,500] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:23,500] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:23,640] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:23,644] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:23,644] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:23,717] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:23,717] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:23,847] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:23,851] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:23,857] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:23,928] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:23,928] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+cross: 48 / 48 wrong 0
+[32;20m[2026-12-03 16:51:26,873] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:26,877] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:26,877] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:26,952] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:26,952] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:27,094] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:27,096] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:27,096] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:27,105] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:27,105] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:27,299] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:27,302] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:27,302] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:27,374] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:27,374] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:27,504] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:27,506] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:27,506] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:27,516] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:27,516] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:27,698] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:27,702] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:27,702] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:27,773] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:27,773] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:27,917] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:27,919] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:27,920] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:27,932] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:27,932] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:28,110] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:28,115] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:28,115] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:28,180] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:28,181] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 16:51:28,314] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:28,315] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 16:51:28,315] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 16:51:28,325] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 16:51:28,325] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+after restart: {'3->3:0': 'ok', '3->1:0': 'ok', '3->3:1': 'ok', '3->1:1': 'ok', '3->3:2': 'ok', '3->1:2': 'ok', '3->3:3': 'ok', '3->1:3': 'ok'}
+PRAMP_pnfs_EXIT=0
+PRA_ceph_MOUNT=0
+=== probe done in 4s
+[ceph-pra s1_cross +3.6s] open {"node": 1, "res": {"ok": true, "busy": 0, "waited_s": 0.023970842361450195, "epoch": 1, "recovered": 0, "rid": 2}}
+[ceph-pra s1_cross +3.7s] open {"node": 2, "res": {"ok": true, "busy": 0, "waited_s": 0.03385210037231445, "epoch": 1, "recovered": 0, "rid": 2}}
+[ceph-pra s1_cross +3.7s] open {"node": 3, "res": {"ok": true, "busy": 0, "waited_s": 0.03512215614318848, "epoch": 1, "recovered": 0, "rid": 2}}
+[ceph-pra s1_cross +3.7s] open {"node": 4, "res": {"ok": true, "busy": 0, "waited_s": 0.030555009841918945, "epoch": 1, "recovered": 0, "rid": 2}}
+[ceph-pra s1_cross +4.9s] stored {"node": 1, "stored": 64, "failed": 0, "errors": []}
+[ceph-pra s1_cross +5.0s] stored {"node": 2, "stored": 64, "failed": 0, "errors": []}
+[ceph-pra s1_cross +5.0s] stored {"node": 3, "stored": 64, "failed": 0, "errors": []}
+[ceph-pra s1_cross +5.0s] stored {"node": 4, "stored": 64, "failed": 0, "errors": []}
+[ceph-pra s1_cross +5.3s] poll {"node": 1, "want": 192, "hit": 192, "loaded": 192, "counts": {"ok": 192}}
+[ceph-pra s1_cross +34.9s] poll {"node": 2, "want": 192, "hit": 192, "loaded": 192, "counts": {"ok": 192}}
+[ceph-pra s1_cross +34.9s] poll {"node": 3, "want": 192, "hit": 192, "loaded": 192, "counts": {"ok": 192}}
+[ceph-pra s1_cross +34.9s] poll {"node": 4, "want": 192, "hit": 192, "loaded": 192, "counts": {"ok": 192}}
+[ceph-pra s1_cross +35.8s] sweep {"node": 1, "counts": {"own_ok": 64, "peer_ok": 192}}
+[ceph-pra s1_cross +36.7s] sweep {"node": 2, "counts": {"peer_ok": 192, "own_ok": 64}}
+[ceph-pra s1_cross +37.6s] sweep {"node": 3, "counts": {"peer_ok": 192, "own_ok": 64}}
+[ceph-pra s1_cross +38.5s] sweep {"node": 4, "counts": {"peer_ok": 192, "own_ok": 64}}
+=== 1 done in 40s
+[ceph-pra s2_joinleave +3.0s] open {"node": 1, "res": {"ok": true, "busy": 0, "waited_s": 0.019679784774780273, "epoch": 1, "recovered": 0, "rid": 2}}
+[ceph-pra s2_joinleave +3.1s] stored {"node": 1, "n": 32}
+[ceph-pra s2_joinleave +3.2s] open {"node": 2, "res": {"ok": true, "busy": 0, "waited_s": 0.0329587459564209, "epoch": 1, "recovered": 0, "rid": 2}}
+[ceph-pra s2_joinleave +3.3s] stored {"node": 2, "n": 32}
+[ceph-pra s2_joinleave +3.4s] open {"node": 3, "res": {"ok": true, "busy": 0, "waited_s": 0.02929854393005371, "epoch": 1, "recovered": 0, "rid": 2}}
+[ceph-pra s2_joinleave +3.5s] stored {"node": 3, "n": 32}
+[ceph-pra s2_joinleave +5.7s] join_open {"node": 4, "res": {"ok": true, "busy": 0, "waited_s": 0.03179621696472168, "epoch": 1, "recovered": 0, "rid": 2}}
+[ceph-pra s2_joinleave +6.0s] join_sees_existing {"node": 4, "loaded": 96, "counts": {"ok": 96}, "join_to_all_loaded_s": 1.507}
+[ceph-pra s2_joinleave +36.1s] others_see_joiner {"node": 1, "loaded": 32, "counts": {"ok": 32}, "lookup": {"n": 32, "p50": 29.9491, "p90": 29.9903, "p99": 29.9982, "max": 29.9982, "mean": 29.9478}}
+[ceph-pra s2_joinleave +36.1s] others_see_joiner {"node": 2, "loaded": 32, "counts": {"ok": 32}, "lookup": {"n": 32, "p50": 29.9496, "p90": 29.9948, "p99": 29.9991, "max": 29.9991, "mean": 29.9484}}
+[ceph-pra s2_joinleave +36.1s] others_see_joiner {"node": 3, "loaded": 32, "counts": {"ok": 32}, "lookup": {"n": 32, "p50": 29.9496, "p90": 29.9922, "p99": 29.9984, "max": 29.9984, "mean": 29.9482}}
+[ceph-pra s2_joinleave +36.1s] leave {"node": 2, "res": {"ok": true, "rid": 6}}
+[ceph-pra s2_joinleave +37.2s] read_left_pool {"counts": {"1": {"peer_ok": 32}, "3": {"peer_ok": 32}, "4": {"peer_ok": 32}}}
+[ceph-pra s2_joinleave +37.3s] rejoin {"node": 2, "res": {"ok": true, "busy": 0, "waited_s": 0.030003070831298828, "epoch": 2, "recovered": 32, "rid": 7}}
+[ceph-pra s2_joinleave +38.5s] read_rejoined_pool {"counts": {"1": {"peer_ok": 40}, "3": {"peer_ok": 40}, "4": {"peer_ok": 40}}}
+=== 2 done in 39s
+[ceph-pra s3_kill9 +3.6s] open {"node": 1, "res": {"ok": true, "busy": 0, "waited_s": 0.020186424255371094, "epoch": 1, "recovered": 0, "rid": 2}}
+[ceph-pra s3_kill9 +3.7s] open {"node": 2, "res": {"ok": true, "busy": 0, "waited_s": 0.0314180850982666, "epoch": 1, "recovered": 0, "rid": 2}}
+[ceph-pra s3_kill9 +3.7s] open {"node": 3, "res": {"ok": true, "busy": 0, "waited_s": 0.03303170204162598, "epoch": 1, "recovered": 0, "rid": 2}}
+[ceph-pra s3_kill9 +3.7s] open {"node": 4, "res": {"ok": true, "busy": 0, "waited_s": 0.027945995330810547, "epoch": 1, "recovered": 0, "rid": 2}}
+[ceph-pra s3_kill9 +5.0s] killed {"node": 3}
+[ceph-pra s3_kill9 +6.1s] side_published {"n": 324}
+[ceph-pra s3_kill9 +7.4s] read_orphan {"counts": {"1": {"peer_ok": 324}, "2": {"peer_ok": 324}, "4": {"peer_ok": 324}}}
+[ceph-pra s3_kill9 +8.5s] takeover_open {"res": {"ok": true, "busy": 0, "waited_s": 0.037847280502319336, "epoch": 2, "recovered": 324, "rid": 2}, "since_kill_s": 3.46}
+[ceph-pra s3_kill9 +8.9s] takeover_reads {"after_open_s": 0.42, "during": {"own_ok": 324}}
+[ceph-pra s3_kill9 +9.3s] reader_resync {"counts": {"peer_ok": 324}, "after_open_s": 0.36}
+[ceph-pra s3_kill9 +10.9s] read_after_takeover {"counts": {"1": {"peer_ok": 324}, "2": {"peer_ok": 324}, "4": {"peer_ok": 324}}, "owner": {"own_ok": 324}}
+[ceph-pra s3_kill9 +11.1s] first_store_after_takeover {"after_open_s": 2.14, "status": {"log_error": null, "objects": 325, "segments": 3, "used_bytes": 134209536, "dropped_segments": 0, "sealed": 0, "live": 325, "usage": 86081536, "peers": 3, "peer_entries": 0, "peers_failed": [], "peers_not_indexed": 0, "peers_refreshing": 0, "rid": 6}}
+=== 3 done in 12s
+=== 5 done in 15s
+[ceph-pra s5b_enospc +0.7s] open {"res": {"ok": true, "busy": 0, "waited_s": 0.018177509307861328, "epoch": 1, "recovered": 0, "rid": 2}, "free_mb": 4615108}
+Terminated
+PRASCEN_ceph_EXIT=143
+[32;20m[2026-12-03 17:30:37,391] LMCache INFO:[0m torch_dev=StubCPUDevice(device_type=cpu), torch_device_type=cpu [3m(_device_detect.py:311:lmcache.v1.platform._device_detect)[0m
+[32;20m[2026-12-03 17:30:42,198] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,201] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:42,201] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:42,207] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,208] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,232] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,232] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,251] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,252] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,269] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,269] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,411] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,414] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:42,415] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:42,425] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,425] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,457] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,457] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,488] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,488] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,513] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,513] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,642] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,646] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:42,646] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:42,654] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,654] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,680] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,680] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,707] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,707] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,730] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,730] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,871] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,873] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:42,873] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:42,881] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,881] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,911] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,911] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,937] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,937] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:42,957] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:42,957] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:43,091] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:43,094] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:43,094] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:43,165] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:43,165] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:43,310] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:43,314] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:43,314] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:43,397] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:43,397] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:43,518] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:43,522] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:43,522] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:43,598] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:43,598] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:43,710] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:43,713] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:43,713] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:43,786] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:43,786] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:43,916] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:43,919] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:43,919] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:43,994] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:43,994] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:44,137] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:44,140] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:44,140] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:44,211] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:44,211] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:44,342] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:44,346] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:44,346] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:44,418] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:44,418] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:44,549] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:44,553] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:44,553] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:44,630] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:44,631] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:44,756] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:44,760] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:44,760] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:44,836] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:44,836] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:44,961] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:44,965] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:44,965] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:45,036] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:45,037] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:45,166] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:45,170] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:45,170] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:45,239] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:45,239] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:45,373] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:45,377] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:45,377] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:45,453] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:45,453] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:45,577] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:45,579] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:45,579] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:45,645] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:45,645] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:45,791] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:45,795] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:45,795] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:45,865] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:45,865] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:45,996] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:46,000] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:46,000] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:46,080] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:46,081] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:46,197] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:46,199] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:46,199] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:46,261] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:46,261] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:46,404] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:46,409] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:46,409] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:46,486] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:46,486] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:46,610] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:46,614] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:46,614] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:46,687] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:46,687] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:46,817] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:46,819] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:46,819] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:46,884] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:46,884] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:47,024] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:47,028] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:47,028] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:47,102] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:47,102] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:47,230] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:47,233] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:47,233] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:47,304] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:47,304] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:47,435] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:47,438] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:47,438] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:47,502] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:47,502] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:47,643] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:47,648] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:47,648] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:47,723] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:47,723] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:47,848] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:47,853] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:47,853] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:47,928] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:47,928] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:48,070] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:48,072] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:48,072] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:48,135] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:48,135] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:48,268] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:48,273] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:48,273] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:48,346] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:48,346] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:48,466] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:48,470] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:48,471] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:48,549] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:48,549] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:48,671] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:48,673] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:48,673] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:48,735] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:48,735] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:48,863] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:48,866] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:48,867] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:48,944] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:48,944] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:49,069] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:49,073] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:49,073] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:49,144] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:49,145] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:49,274] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:49,276] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:49,276] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:49,337] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:49,337] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:49,480] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:49,483] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:49,483] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:49,556] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:49,556] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:49,686] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:49,690] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:49,690] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:49,764] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:49,765] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:49,890] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:49,891] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:49,891] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:49,954] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:49,954] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:50,096] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:50,100] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:50,100] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:50,172] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:50,173] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:50,302] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:50,306] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:50,306] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:50,375] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:50,375] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:50,520] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:50,523] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:50,523] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:50,586] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:50,587] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:50,729] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:50,733] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:50,733] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:50,809] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:50,809] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:50,937] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:50,942] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:50,942] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:51,019] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:51,019] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:51,140] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:51,142] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:51,142] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:51,206] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:51,207] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:51,346] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:51,350] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:51,350] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:51,426] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:51,426] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:51,553] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:51,557] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:51,558] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:51,626] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:51,626] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:51,757] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:51,759] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:51,759] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:51,822] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:51,822] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:51,966] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:51,969] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:51,969] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:52,042] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:52,042] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:52,171] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:52,175] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:52,175] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:52,249] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:52,249] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:52,376] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:52,378] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:52,378] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:52,442] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:52,442] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:52,585] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:52,589] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:52,590] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:52,664] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:52,664] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:52,790] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:52,794] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:52,794] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:52,867] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:52,867] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+cross: 48 / 48 wrong 0
+[32;20m[2026-12-03 17:30:55,835] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:55,839] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:55,840] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:55,915] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:55,915] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:56,054] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:56,056] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:56,056] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:56,068] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:56,069] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:56,246] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:56,249] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:56,249] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:56,327] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:56,327] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:56,451] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:56,453] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:56,453] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:56,464] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:56,464] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:56,657] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:56,659] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:56,660] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:56,736] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:56,736] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:56,863] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:56,865] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:56,865] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:56,874] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:56,874] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:57,070] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:57,075] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:57,075] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:57,148] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:57,153] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+[32;20m[2026-12-03 17:30:57,274] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:57,276] LMCache INFO:[0m Creating EngineDrivenContextInline [3m(base.py:313:lmcache.v1.client.transfer_context.base)[0m
+[32;20m[2026-12-03 17:30:57,276] LMCache INFO:[0m Worker engine-driven context registered (instance_id=1000, mode=inline, groups=1) [3m(worker_transfer.py:1129:lmcache.v1.client.worker_transfer)[0m
+[32;20m[2026-12-03 17:30:57,286] LMCache INFO:[0m Engine KV Format: EngineKVFormat.NL_X_TWO_NB_BS_NH_HS NL x [2, NB, BS, NH, HS] [3m(detection.py:69:lmcache.v1.common.kv_format.detection)[0m
+[32;20m[2026-12-03 17:30:57,287] LMCache INFO:[0m Group 0 first-layer tensor: layer_idx=0 shape=(2, 16, 16, 8, 128) stride=(262144, 16384, 1024, 128, 1) is_contiguous=True dtype=torch.float16 device=cpu storage_offset=0 numel=524288 storage_nbytes=1048576 padding_per_block=0 [3m(utils.py:649:lmcache.v1.common.utils)[0m
+after restart: {'3->3:0': 'ok', '3->1:0': 'ok', '3->3:1': 'ok', '3->1:1': 'ok', '3->3:2': 'ok', '3->1:2': 'ok', '3->3:3': 'ok', '3->1:3': 'ok'}
+PRAMP_ceph_EXIT=0
+PRA_MERGED_RESTORED
+PRA_ALL_DONE

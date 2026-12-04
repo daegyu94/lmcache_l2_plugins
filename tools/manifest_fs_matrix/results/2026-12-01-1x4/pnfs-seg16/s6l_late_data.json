@@ -1,0 +1,135 @@
+{
+ "fs": "pnfs-seg16",
+ "scenario": "s6l_late_data",
+ "ns": "pnfs-seg16_s6l_late_data_1796094019",
+ "t0": 1796094019.9883537,
+ "opens": {
+  "1": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.03478050231933594,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "2": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.0284881591796875,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "3": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.03313612937927246,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  },
+  "4": {
+   "ok": true,
+   "busy": 0,
+   "waited_s": 0.02504110336303711,
+   "epoch": 1,
+   "recovered": 0,
+   "rid": 2
+  }
+ },
+ "late_data": true,
+ "owner": {
+  "stored": 6750,
+  "deleted": 6734,
+  "failed_batches": 0,
+  "dropped_segments": 672,
+  "final_v": 6750,
+  "log_error": null,
+  "rid": 3
+ },
+ "readers": {
+  "2": {
+   "attempts": 17763,
+   "counts": {
+    "lookup_miss": 11268,
+    "absent": 11269,
+    "crc": 372,
+    "ok": 6061,
+    "short": 51,
+    "errno": 10
+   },
+   "rid": 4
+  },
+  "3": {
+   "attempts": 19290,
+   "counts": {
+    "lookup_miss": 12097,
+    "absent": 12099,
+    "ok": 6686,
+    "crc": 452,
+    "short": 50,
+    "errno": 3
+   },
+   "rid": 4
+  },
+  "4": {
+   "attempts": 18639,
+   "counts": {
+    "lookup_miss": 11673,
+    "absent": 11673,
+    "crc": 401,
+    "ok": 6524,
+    "short": 38,
+    "errno": 3
+   },
+   "rid": 4
+  }
+ },
+ "total": {
+  "lookup_miss": 35038,
+  "absent": 35041,
+  "crc": 1225,
+  "ok": 19271,
+  "short": 139,
+  "errno": 16
+ },
+ "validated_reads": 19271,
+ "rejects": {
+  "crc": 1225,
+  "header": 0,
+  "short": 139,
+  "errno": 16
+ },
+ "wrong": 0,
+ "capacity_turnovers": 213.1,
+ "passed": true,
+ "events": [
+  {
+   "t": 65.386,
+   "what": "race",
+   "total": {
+    "lookup_miss": 35038,
+    "absent": 35041,
+    "crc": 1225,
+    "ok": 19271,
+    "short": 139,
+    "errno": 16
+   },
+   "rejects": {
+    "crc": 1225,
+    "header": 0,
+    "short": 139,
+    "errno": 16
+   },
+   "owner": {
+    "stored": 6750,
+    "deleted": 6734,
+    "failed_batches": 0,
+    "dropped_segments": 672,
+    "final_v": 6750,
+    "log_error": null,
+    "rid": 3
+   }
+  }
+ ]
+}

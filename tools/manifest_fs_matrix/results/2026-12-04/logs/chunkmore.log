@@ -1,0 +1,226 @@
+CM_pnfs_MOUNT=0
+CMT pnfs 4m fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 20.2, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 48.45, "load_p99_ms": 75.79, "load_n": 2424, "store_cdf_ms
+CMT pnfs 4m fs_native 0.5 0 {"store_gibps": 2.625, "load_gibps": 2.642, "store_p50_ms": 350.86, "store_p99_ms": 429.76, "store_n": 315, "load_p50_ms": 35.3, "load_p99_ms": 55.18, "load_n": 317, "store
+CMT pnfs 4m fs_native 1.0 0 {"store_gibps": 2.908, "load_gibps": 0.0, "store_p50_ms": 345.43, "store_p99_ms": 556.93, "store_n": 349, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMT pnfs 4m nixl_dyn 0.0 0 {"store_gibps": 0.0, "load_gibps": 11.9, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 83.17, "load_p99_ms": 128.91, "load_n": 1428, "store_cdf_ms
+CMT pnfs 4m nixl_dyn 0.5 0 {"store_gibps": 1.567, "load_gibps": 1.55, "store_p50_ms": 380.57, "store_p99_ms": 556.32, "store_n": 188, "load_p50_ms": 241.62, "load_p99_ms": 534.6, "load_n": 186, "store
+CMT pnfs 4m nixl_dyn 1.0 0 {"store_gibps": 1.983, "load_gibps": 0.0, "store_p50_ms": 502.26, "store_p99_ms": 727.56, "store_n": 238, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_m
+CMT pnfs 4m manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 20.183, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 48.39, "load_p99_ms": 74.42, "load_n": 2422, "store_cd
+CMT pnfs 4m manifest_fs 0.5 0 {"store_gibps": 5.4, "load_gibps": 5.508, "store_p50_ms": 133.15, "store_p99_ms": 233.73, "store_n": 648, "load_p50_ms": 41.82, "load_p99_ms": 118.42, "load_n": 661, "sto
+CMT pnfs 4m manifest_fs 1.0 0 {"store_gibps": 6.483, "load_gibps": 0.0, "store_p50_ms": 142.07, "store_p99_ms": 308.49, "store_n": 778, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMT pnfs 4m nixl_dyn 0.0 1 {"store_gibps": 0.0, "load_gibps": 11.45, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 86.64, "load_p99_ms": 132.07, "load_n": 1374, "store_cdf_m
+CMT pnfs 4m nixl_dyn 1.0 1 {"store_gibps": 1.917, "load_gibps": 0.0, "store_p50_ms": 530.26, "store_p99_ms": 660.62, "store_n": 230, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_m
+CMT pnfs 4m nixl_dyn 0.5 1 {"store_gibps": 1.6, "load_gibps": 1.475, "store_p50_ms": 356.5, "store_p99_ms": 605.42, "store_n": 192, "load_p50_ms": 262.19, "load_p99_ms": 513.61, "load_n": 177, "store_
+CMT pnfs 4m manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 19.45, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 50.04, "load_p99_ms": 85.02, "load_n": 2334, "store_cdf
+CMT pnfs 4m manifest_fs 1.0 1 {"store_gibps": 6.325, "load_gibps": 0.0, "store_p50_ms": 145.0, "store_p99_ms": 380.37, "store_n": 759, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf
+CMT pnfs 4m manifest_fs 0.5 1 {"store_gibps": 5.517, "load_gibps": 5.467, "store_p50_ms": 126.21, "store_p99_ms": 236.55, "store_n": 662, "load_p50_ms": 43.53, "load_p99_ms": 124.04, "load_n": 656, "s
+CMT pnfs 4m fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 20.467, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 47.83, "load_p99_ms": 74.72, "load_n": 2456, "store_cdf_
+CMT pnfs 4m fs_native 1.0 1 {"store_gibps": 2.9, "load_gibps": 0.0, "store_p50_ms": 343.88, "store_p99_ms": 546.91, "store_n": 348, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_ms
+CMT pnfs 4m fs_native 0.5 1 {"store_gibps": 2.642, "load_gibps": 2.408, "store_p50_ms": 354.11, "store_p99_ms": 443.22, "store_n": 317, "load_p50_ms": 35.58, "load_p99_ms": 52.58, "load_n": 289, "stor
+CMT pnfs 16m fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 19.933, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 48.89, "load_p99_ms": 80.81, "load_n": 2392, "store_cdf
+CMT pnfs 16m fs_native 0.5 0 {"store_gibps": 4.525, "load_gibps": 4.675, "store_p50_ms": 181.81, "store_p99_ms": 315.64, "store_n": 543, "load_p50_ms": 37.3, "load_p99_ms": 61.17, "load_n": 561, "stor
+CMT pnfs 16m fs_native 1.0 0 {"store_gibps": 4.717, "load_gibps": 0.0, "store_p50_ms": 207.41, "store_p99_ms": 418.45, "store_n": 566, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf
+CMT pnfs 16m nixl_dyn 0.0 0 {"store_gibps": 0.0, "load_gibps": 19.85, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 49.41, "load_p99_ms": 78.09, "load_n": 2382, "store_cdf_m
+CMT pnfs 16m nixl_dyn 0.5 0 {"store_gibps": 4.467, "load_gibps": 4.55, "store_p50_ms": 137.3, "store_p99_ms": 271.08, "store_n": 536, "load_p50_ms": 61.61, "load_p99_ms": 211.92, "load_n": 546, "store
+CMT pnfs 16m nixl_dyn 1.0 0 {"store_gibps": 4.742, "load_gibps": 0.0, "store_p50_ms": 200.04, "store_p99_ms": 464.73, "store_n": 569, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMT pnfs 16m manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 19.133, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 50.53, "load_p99_ms": 88.55, "load_n": 2296, "store_c
+CMT pnfs 16m manifest_fs 0.5 0 {"store_gibps": 4.792, "load_gibps": 4.867, "store_p50_ms": 148.43, "store_p99_ms": 271.09, "store_n": 575, "load_p50_ms": 51.78, "load_p99_ms": 137.7, "load_n": 584, "s
+CMT pnfs 16m manifest_fs 1.0 0 {"store_gibps": 5.817, "load_gibps": 0.0, "store_p50_ms": 162.93, "store_p99_ms": 332.6, "store_n": 698, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMT pnfs 16m nixl_dyn 0.0 1 {"store_gibps": 0.0, "load_gibps": 19.508, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 49.81, "load_p99_ms": 82.36, "load_n": 2341, "store_cdf_
+CMT pnfs 16m nixl_dyn 1.0 1 {"store_gibps": 5.017, "load_gibps": 0.0, "store_p50_ms": 200.23, "store_p99_ms": 316.79, "store_n": 602, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMT pnfs 16m nixl_dyn 0.5 1 {"store_gibps": 4.458, "load_gibps": 4.492, "store_p50_ms": 141.4, "store_p99_ms": 252.91, "store_n": 535, "load_p50_ms": 64.21, "load_p99_ms": 189.96, "load_n": 539, "stor
+CMT pnfs 16m manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 20.133, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 48.54, "load_p99_ms": 76.24, "load_n": 2416, "store_c
+CMT pnfs 16m manifest_fs 1.0 1 {"store_gibps": 5.717, "load_gibps": 0.0, "store_p50_ms": 163.32, "store_p99_ms": 396.86, "store_n": 686, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_c
+CMT pnfs 16m manifest_fs 0.5 1 {"store_gibps": 4.958, "load_gibps": 4.917, "store_p50_ms": 147.58, "store_p99_ms": 275.71, "store_n": 595, "load_p50_ms": 43.32, "load_p99_ms": 126.31, "load_n": 590, "
+CMT pnfs 16m fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 19.683, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 49.65, "load_p99_ms": 82.71, "load_n": 2362, "store_cdf
+CMT pnfs 16m fs_native 1.0 1 {"store_gibps": 4.867, "load_gibps": 0.0, "store_p50_ms": 201.27, "store_p99_ms": 414.08, "store_n": 584, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf
+CMT pnfs 16m fs_native 0.5 1 {"store_gibps": 4.5, "load_gibps": 4.542, "store_p50_ms": 185.06, "store_p99_ms": 270.6, "store_n": 540, "load_p50_ms": 38.38, "load_p99_ms": 65.23, "load_n": 545, "store_
+CMX pnfs mix fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 19.825, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 47.99, "load_p99_ms": 85.28, "load_n": 2379, "store_cdf
+CMX pnfs mix fs_native 0.5 0 {"store_gibps": 3.167, "load_gibps": 3.275, "store_p50_ms": 196.18, "store_p99_ms": 950.88, "store_n": 380, "load_p50_ms": 39.26, "load_p99_ms": 93.28, "load_n": 393, "sto
+CMX pnfs mix fs_native 1.0 0 {"store_gibps": 3.808, "load_gibps": 0.0, "store_p50_ms": 150.24, "store_p99_ms": 1003.67, "store_n": 457, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMX pnfs mix nixl_dyn 0.0 0 {"store_gibps": 0.0, "load_gibps": 14.342, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 56.77, "load_p99_ms": 205.87, "load_n": 1721, "store_cdf
+CMX pnfs mix nixl_dyn 0.5 0 {"store_gibps": 2.783, "load_gibps": 2.9, "store_p50_ms": 140.02, "store_p99_ms": 1084.3, "store_n": 334, "load_p50_ms": 70.1, "load_p99_ms": 731.77, "load_n": 348, "store_
+CMX pnfs mix nixl_dyn 1.0 0 {"store_gibps": 3.708, "load_gibps": 0.0, "store_p50_ms": 119.37, "store_p99_ms": 1207.62, "store_n": 445, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf
+CMX pnfs mix manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 18.158, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 54.43, "load_p99_ms": 82.7, "load_n": 2179, "store_cd
+CMX pnfs mix manifest_fs 0.5 0 {"store_gibps": 4.775, "load_gibps": 4.817, "store_p50_ms": 146.58, "store_p99_ms": 265.26, "store_n": 573, "load_p50_ms": 56.18, "load_p99_ms": 121.96, "load_n": 578, "
+CMX pnfs mix manifest_fs 1.0 0 {"store_gibps": 5.875, "load_gibps": 0.0, "store_p50_ms": 161.45, "store_p99_ms": 319.16, "store_n": 705, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_c
+CMX pnfs mix nixl_dyn 0.0 1 {"store_gibps": 0.0, "load_gibps": 13.742, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 59.07, "load_p99_ms": 218.58, "load_n": 1649, "store_cdf
+CMX pnfs mix nixl_dyn 1.0 1 {"store_gibps": 3.742, "load_gibps": 0.0, "store_p50_ms": 118.01, "store_p99_ms": 1213.44, "store_n": 449, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf
+CMX pnfs mix nixl_dyn 0.5 1 {"store_gibps": 2.817, "load_gibps": 2.667, "store_p50_ms": 138.23, "store_p99_ms": 1037.77, "store_n": 338, "load_p50_ms": 67.94, "load_p99_ms": 837.32, "load_n": 320, "st
+CMX pnfs mix manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 19.325, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 51.44, "load_p99_ms": 74.85, "load_n": 2319, "store_c
+CMX pnfs mix manifest_fs 1.0 1 {"store_gibps": 5.825, "load_gibps": 0.0, "store_p50_ms": 158.31, "store_p99_ms": 367.86, "store_n": 699, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_c
+CMX pnfs mix manifest_fs 0.5 1 {"store_gibps": 5.083, "load_gibps": 5.058, "store_p50_ms": 137.53, "store_p99_ms": 274.55, "store_n": 610, "load_p50_ms": 46.16, "load_p99_ms": 109.41, "load_n": 607, "
+CMX pnfs mix fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 20.225, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 47.08, "load_p99_ms": 80.22, "load_n": 2427, "store_cdf
+CMX pnfs mix fs_native 1.0 1 {"store_gibps": 3.917, "load_gibps": 0.0, "store_p50_ms": 133.89, "store_p99_ms": 971.98, "store_n": 470, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf
+CMX pnfs mix fs_native 0.5 1 {"store_gibps": 3.225, "load_gibps": 3.142, "store_p50_ms": 193.02, "store_p99_ms": 966.64, "store_n": 387, "load_p50_ms": 36.77, "load_p99_ms": 104.6, "load_n": 377, "sto
+CMC pnfs 2m fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 20.408, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 47.83, "load_p99_ms": 74.68, "load_n": 2449, "store_cdf_
+CMC pnfs 2m fs_native 0.5 0 {"store_gibps": 1.458, "load_gibps": 1.467, "store_p50_ms": 663.74, "store_p99_ms": 781.86, "store_n": 175, "load_p50_ms": 41.55, "load_p99_ms": 62.61, "load_n": 176, "stor
+CMC pnfs 2m fs_native 1.0 0 {"store_gibps": 1.592, "load_gibps": 0.0, "store_p50_ms": 650.56, "store_p99_ms": 730.11, "store_n": 191, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMC pnfs 2m nixl_dyn 0.0 0 {"store_gibps": 0.0, "load_gibps": 5.692, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 177.69, "load_p99_ms": 258.92, "load_n": 683, "store_cdf_m
+CMC pnfs 2m nixl_dyn 0.5 0 {"store_gibps": 0.833, "load_gibps": 0.858, "store_p50_ms": 708.01, "store_p99_ms": 1125.14, "store_n": 100, "load_p50_ms": 370.13, "load_p99_ms": 994.67, "load_n": 103, "st
+CMC pnfs 2m nixl_dyn 1.0 0 {"store_gibps": 1.067, "load_gibps": 0.0, "store_p50_ms": 943.88, "store_p99_ms": 1122.86, "store_n": 128, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMC pnfs 2m manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 19.733, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 49.45, "load_p99_ms": 84.57, "load_n": 2368, "store_cd
+CMC pnfs 2m manifest_fs 0.5 0 {"store_gibps": 5.45, "load_gibps": 5.558, "store_p50_ms": 129.85, "store_p99_ms": 221.32, "store_n": 654, "load_p50_ms": 46.11, "load_p99_ms": 117.88, "load_n": 667, "st
+CMC pnfs 2m manifest_fs 1.0 0 {"store_gibps": 6.583, "load_gibps": 0.0, "store_p50_ms": 140.29, "store_p99_ms": 317.86, "store_n": 790, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMC pnfs 2m nixl_dyn 0.0 1 {"store_gibps": 0.0, "load_gibps": 6.125, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 161.96, "load_p99_ms": 254.68, "load_n": 735, "store_cdf_m
+CMC pnfs 2m nixl_dyn 1.0 1 {"store_gibps": 1.067, "load_gibps": 0.0, "store_p50_ms": 957.25, "store_p99_ms": 1093.13, "store_n": 128, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMC pnfs 2m nixl_dyn 0.5 1 {"store_gibps": 0.825, "load_gibps": 0.767, "store_p50_ms": 703.32, "store_p99_ms": 1158.45, "store_n": 99, "load_p50_ms": 449.32, "load_p99_ms": 1085.04, "load_n": 92, "sto
+CMC pnfs 2m manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 19.358, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 50.09, "load_p99_ms": 86.66, "load_n": 2323, "store_cd
+CMC pnfs 2m manifest_fs 1.0 1 {"store_gibps": 6.525, "load_gibps": 0.0, "store_p50_ms": 140.15, "store_p99_ms": 298.92, "store_n": 783, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMC pnfs 2m manifest_fs 0.5 1 {"store_gibps": 5.542, "load_gibps": 5.575, "store_p50_ms": 122.79, "store_p99_ms": 217.24, "store_n": 665, "load_p50_ms": 47.95, "load_p99_ms": 120.5, "load_n": 669, "st
+CMC pnfs 2m fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 20.383, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 47.95, "load_p99_ms": 74.2, "load_n": 2446, "store_cdf_m
+CMC pnfs 2m fs_native 1.0 1 {"store_gibps": 1.533, "load_gibps": 0.0, "store_p50_ms": 663.84, "store_p99_ms": 767.16, "store_n": 184, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMC pnfs 2m fs_native 0.5 1 {"store_gibps": 1.433, "load_gibps": 1.367, "store_p50_ms": 670.74, "store_p99_ms": 808.43, "store_n": 172, "load_p50_ms": 42.62, "load_p99_ms": 60.15, "load_n": 164, "stor
+CMC pnfs 8m fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 20.2, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 48.71, "load_p99_ms": 75.64, "load_n": 2424, "store_cdf_ms
+CMC pnfs 8m fs_native 0.5 0 {"store_gibps": 3.967, "load_gibps": 4.058, "store_p50_ms": 223.2, "store_p99_ms": 300.35, "store_n": 476, "load_p50_ms": 34.29, "load_p99_ms": 55.91, "load_n": 487, "store
+CMC pnfs 8m fs_native 1.0 0 {"store_gibps": 4.383, "load_gibps": 0.0, "store_p50_ms": 229.39, "store_p99_ms": 273.28, "store_n": 526, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMC pnfs 8m nixl_dyn 0.0 0 {"store_gibps": 0.0, "load_gibps": 19.325, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 50.96, "load_p99_ms": 79.23, "load_n": 2319, "store_cdf_m
+CMC pnfs 8m nixl_dyn 0.5 0 {"store_gibps": 2.925, "load_gibps": 3.117, "store_p50_ms": 188.55, "store_p99_ms": 313.71, "store_n": 351, "load_p50_ms": 131.73, "load_p99_ms": 299.41, "load_n": 374, "sto
+CMC pnfs 8m nixl_dyn 1.0 0 {"store_gibps": 3.658, "load_gibps": 0.0, "store_p50_ms": 271.53, "store_p99_ms": 439.8, "store_n": 439, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_ms
+CMC pnfs 8m manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 20.267, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 48.85, "load_p99_ms": 73.62, "load_n": 2432, "store_cd
+CMC pnfs 8m manifest_fs 0.5 0 {"store_gibps": 5.225, "load_gibps": 5.358, "store_p50_ms": 135.4, "store_p99_ms": 257.76, "store_n": 627, "load_p50_ms": 42.22, "load_p99_ms": 115.1, "load_n": 643, "sto
+CMC pnfs 8m manifest_fs 1.0 0 {"store_gibps": 6.175, "load_gibps": 0.0, "store_p50_ms": 156.25, "store_p99_ms": 303.81, "store_n": 741, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMC pnfs 8m nixl_dyn 0.0 1 {"store_gibps": 0.0, "load_gibps": 19.192, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 51.62, "load_p99_ms": 79.91, "load_n": 2303, "store_cdf_m
+CMC pnfs 8m nixl_dyn 1.0 1 {"store_gibps": 3.542, "load_gibps": 0.0, "store_p50_ms": 282.69, "store_p99_ms": 381.13, "store_n": 425, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_m
+CMC pnfs 8m nixl_dyn 0.5 1 {"store_gibps": 3.017, "load_gibps": 2.908, "store_p50_ms": 193.68, "store_p99_ms": 310.11, "store_n": 362, "load_p50_ms": 134.59, "load_p99_ms": 311.28, "load_n": 349, "sto
+CMC pnfs 8m manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 19.892, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 49.06, "load_p99_ms": 80.26, "load_n": 2387, "store_cd
+CMC pnfs 8m manifest_fs 1.0 1 {"store_gibps": 6.192, "load_gibps": 0.0, "store_p50_ms": 159.43, "store_p99_ms": 256.99, "store_n": 743, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMC pnfs 8m manifest_fs 0.5 1 {"store_gibps": 5.308, "load_gibps": 5.325, "store_p50_ms": 135.33, "store_p99_ms": 245.09, "store_n": 637, "load_p50_ms": 43.78, "load_p99_ms": 114.2, "load_n": 639, "st
+CMC pnfs 8m fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 20.117, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 48.83, "load_p99_ms": 76.95, "load_n": 2414, "store_cdf_
+CMC pnfs 8m fs_native 1.0 1 {"store_gibps": 4.392, "load_gibps": 0.0, "store_p50_ms": 228.74, "store_p99_ms": 280.98, "store_n": 527, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMC pnfs 8m fs_native 0.5 1 {"store_gibps": 3.858, "load_gibps": 3.858, "store_p50_ms": 224.75, "store_p99_ms": 438.02, "store_n": 463, "load_p50_ms": 34.7, "load_p99_ms": 54.71, "load_n": 463, "store
+CMC pnfs 32m fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 19.325, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 50.13, "load_p99_ms": 89.27, "load_n": 2319, "store_cdf
+CMC pnfs 32m fs_native 0.5 0 {"store_gibps": 4.742, "load_gibps": 4.883, "store_p50_ms": 160.46, "store_p99_ms": 300.37, "store_n": 569, "load_p50_ms": 43.73, "load_p99_ms": 90.95, "load_n": 586, "sto
+CMC pnfs 32m fs_native 1.0 0 {"store_gibps": 4.925, "load_gibps": 0.0, "store_p50_ms": 203.24, "store_p99_ms": 347.92, "store_n": 591, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf
+CMC pnfs 32m nixl_dyn 0.0 0 {"store_gibps": 0.0, "load_gibps": 19.6, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 49.35, "load_p99_ms": 86.73, "load_n": 2352, "store_cdf_ms
+CMC pnfs 32m nixl_dyn 0.5 0 {"store_gibps": 4.817, "load_gibps": 4.85, "store_p50_ms": 148.04, "store_p99_ms": 261.02, "store_n": 578, "load_p50_ms": 50.59, "load_p99_ms": 131.46, "load_n": 582, "stor
+CMC pnfs 32m nixl_dyn 1.0 0 {"store_gibps": 5.283, "load_gibps": 0.0, "store_p50_ms": 186.19, "store_p99_ms": 290.24, "store_n": 634, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMC pnfs 32m manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 19.508, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 49.73, "load_p99_ms": 85.19, "load_n": 2341, "store_c
+CMC pnfs 32m manifest_fs 0.5 0 {"store_gibps": 4.783, "load_gibps": 4.917, "store_p50_ms": 154.28, "store_p99_ms": 289.77, "store_n": 574, "load_p50_ms": 44.35, "load_p99_ms": 108.65, "load_n": 590, "
+CMC pnfs 32m manifest_fs 1.0 0 {"store_gibps": 5.342, "load_gibps": 0.0, "store_p50_ms": 184.59, "store_p99_ms": 298.95, "store_n": 641, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_c
+CMC pnfs 32m nixl_dyn 0.0 1 {"store_gibps": 0.0, "load_gibps": 18.833, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 51.26, "load_p99_ms": 93.17, "load_n": 2260, "store_cdf_
+CMC pnfs 32m nixl_dyn 1.0 1 {"store_gibps": 5.242, "load_gibps": 0.0, "store_p50_ms": 185.81, "store_p99_ms": 355.45, "store_n": 629, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMC pnfs 32m nixl_dyn 0.5 1 {"store_gibps": 4.758, "load_gibps": 4.683, "store_p50_ms": 146.85, "store_p99_ms": 268.16, "store_n": 571, "load_p50_ms": 53.2, "load_p99_ms": 156.17, "load_n": 562, "stor
+CMC pnfs 32m manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 18.4, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 52.11, "load_p99_ms": 96.84, "load_n": 2208, "store_cdf
+CMC pnfs 32m manifest_fs 1.0 1 {"store_gibps": 5.333, "load_gibps": 0.0, "store_p50_ms": 179.81, "store_p99_ms": 322.81, "store_n": 640, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_c
+CMC pnfs 32m manifest_fs 0.5 1 {"store_gibps": 4.908, "load_gibps": 4.867, "store_p50_ms": 150.68, "store_p99_ms": 261.99, "store_n": 589, "load_p50_ms": 47.42, "load_p99_ms": 107.69, "load_n": 584, "
+CMC pnfs 32m fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 19.467, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 49.9, "load_p99_ms": 87.17, "load_n": 2336, "store_cdf_
+CMC pnfs 32m fs_native 1.0 1 {"store_gibps": 5.017, "load_gibps": 0.0, "store_p50_ms": 200.96, "store_p99_ms": 359.98, "store_n": 602, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf
+CMC pnfs 32m fs_native 0.5 1 {"store_gibps": 4.692, "load_gibps": 4.658, "store_p50_ms": 159.67, "store_p99_ms": 266.88, "store_n": 563, "load_p50_ms": 46.23, "load_p99_ms": 114.04, "load_n": 559, "st
+CM_pnfs_DONE
+CM_ceph_MOUNT=0
+CMT ceph 4m fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 12.3, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 81.09, "load_p99_ms": 119.34, "load_n": 1476, "store_cdf_m
+CMT ceph 4m fs_native 0.5 0 {"store_gibps": 1.867, "load_gibps": 1.875, "store_p50_ms": 493.19, "store_p99_ms": 775.4, "store_n": 224, "load_p50_ms": 40.6, "load_p99_ms": 70.58, "load_n": 225, "store_
+CMT ceph 4m fs_native 1.0 0 {"store_gibps": 2.233, "load_gibps": 0.0, "store_p50_ms": 445.91, "store_p99_ms": 665.73, "store_n": 268, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMT ceph 4m nixl_dyn 0.0 0 {"store_gibps": 0.0, "load_gibps": 12.158, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 81.76, "load_p99_ms": 124.26, "load_n": 1459, "store_cdf_
+CMT ceph 4m nixl_dyn 0.5 0 {"store_gibps": 2.317, "load_gibps": 2.267, "store_p50_ms": 312.71, "store_p99_ms": 1124.69, "store_n": 278, "load_p50_ms": 67.72, "load_p99_ms": 445.38, "load_n": 272, "sto
+CMT ceph 4m nixl_dyn 1.0 0 {"store_gibps": 2.917, "load_gibps": 0.0, "store_p50_ms": 323.66, "store_p99_ms": 830.12, "store_n": 350, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_m
+CMT ceph 4m manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 12.025, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 83.14, "load_p99_ms": 117.26, "load_n": 1443, "store_c
+CMT ceph 4m manifest_fs 0.5 0 {"store_gibps": 2.458, "load_gibps": 2.458, "store_p50_ms": 319.94, "store_p99_ms": 792.45, "store_n": 295, "load_p50_ms": 49.1, "load_p99_ms": 339.99, "load_n": 295, "st
+CMT ceph 4m manifest_fs 1.0 0 {"store_gibps": 2.992, "load_gibps": 0.0, "store_p50_ms": 280.52, "store_p99_ms": 954.5, "store_n": 359, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf
+CMT ceph 4m nixl_dyn 0.0 1 {"store_gibps": 0.0, "load_gibps": 12.242, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 80.81, "load_p99_ms": 129.78, "load_n": 1469, "store_cdf_
+CMT ceph 4m nixl_dyn 1.0 1 {"store_gibps": 2.792, "load_gibps": 0.0, "store_p50_ms": 329.21, "store_p99_ms": 814.39, "store_n": 335, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_m
+CMT ceph 4m nixl_dyn 0.5 1 {"store_gibps": 2.492, "load_gibps": 2.367, "store_p50_ms": 294.24, "store_p99_ms": 626.71, "store_n": 299, "load_p50_ms": 66.89, "load_p99_ms": 424.42, "load_n": 284, "stor
+CMT ceph 4m manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 12.083, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 81.86, "load_p99_ms": 123.59, "load_n": 1450, "store_c
+CMT ceph 4m manifest_fs 1.0 1 {"store_gibps": 2.942, "load_gibps": 0.0, "store_p50_ms": 294.26, "store_p99_ms": 887.82, "store_n": 353, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMT ceph 4m manifest_fs 0.5 1 {"store_gibps": 2.517, "load_gibps": 2.4, "store_p50_ms": 292.76, "store_p99_ms": 900.5, "store_n": 302, "load_p50_ms": 53.63, "load_p99_ms": 327.99, "load_n": 288, "stor
+CMT ceph 4m fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 11.675, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 85.05, "load_p99_ms": 127.2, "load_n": 1401, "store_cdf_
+CMT ceph 4m fs_native 1.0 1 {"store_gibps": 2.225, "load_gibps": 0.0, "store_p50_ms": 441.37, "store_p99_ms": 703.36, "store_n": 267, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf_
+CMT ceph 4m fs_native 0.5 1 {"store_gibps": 2.017, "load_gibps": 1.8, "store_p50_ms": 467.87, "store_p99_ms": 626.48, "store_n": 242, "load_p50_ms": 43.26, "load_p99_ms": 73.89, "load_n": 216, "store_
+CMT ceph 16m fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 11.092, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 88.11, "load_p99_ms": 129.76, "load_n": 1331, "store_cd
+CMT ceph 16m fs_native 0.5 0 {"store_gibps": 1.975, "load_gibps": 2.025, "store_p50_ms": 448.89, "store_p99_ms": 618.97, "store_n": 237, "load_p50_ms": 66.71, "load_p99_ms": 113.87, "load_n": 243, "st
+CMT ceph 16m fs_native 1.0 0 {"store_gibps": 2.325, "load_gibps": 0.0, "store_p50_ms": 432.69, "store_p99_ms": 563.49, "store_n": 279, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf
+CMT ceph 16m nixl_dyn 0.0 0 {"store_gibps": 0.0, "load_gibps": 11.558, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 86.38, "load_p99_ms": 130.4, "load_n": 1387, "store_cdf_
+CMT ceph 16m nixl_dyn 0.5 0 {"store_gibps": 0.833, "load_gibps": 0.917, "store_p50_ms": 603.17, "store_p99_ms": 1237.6, "store_n": 100, "load_p50_ms": 573.99, "load_p99_ms": 1290.77, "load_n": 110, "s
+CMT ceph 16m nixl_dyn 1.0 0 {"store_gibps": 0.958, "load_gibps": 0.0, "store_p50_ms": 1097.96, "store_p99_ms": 1176.91, "store_n": 115, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMT ceph 16m manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 11.125, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 88.97, "load_p99_ms": 124.22, "load_n": 1335, "store_
+CMT ceph 16m manifest_fs 0.5 0 {"store_gibps": 2.358, "load_gibps": 2.467, "store_p50_ms": 316.74, "store_p99_ms": 656.28, "store_n": 283, "load_p50_ms": 83.96, "load_p99_ms": 265.52, "load_n": 296, "
+CMT ceph 16m manifest_fs 1.0 0 {"store_gibps": 2.783, "load_gibps": 0.0, "store_p50_ms": 330.48, "store_p99_ms": 710.22, "store_n": 334, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_c
+CMT ceph 16m nixl_dyn 0.0 1 {"store_gibps": 0.0, "load_gibps": 11.325, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 88.41, "load_p99_ms": 129.72, "load_n": 1359, "store_cdf
+CMT ceph 16m nixl_dyn 1.0 1 {"store_gibps": 0.958, "load_gibps": 0.0, "store_p50_ms": 1097.32, "store_p99_ms": 1173.11, "store_n": 115, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMT ceph 16m nixl_dyn 0.5 1 {"store_gibps": 0.858, "load_gibps": 0.775, "store_p50_ms": 589.16, "store_p99_ms": 1221.72, "store_n": 103, "load_p50_ms": 601.77, "load_p99_ms": 1778.49, "load_n": 93, "s
+CMT ceph 16m manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 11.025, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 90.34, "load_p99_ms": 121.55, "load_n": 1323, "store_
+CMT ceph 16m manifest_fs 1.0 1 {"store_gibps": 2.842, "load_gibps": 0.0, "store_p50_ms": 332.61, "store_p99_ms": 761.56, "store_n": 341, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_c
+CMT ceph 16m manifest_fs 0.5 1 {"store_gibps": 2.367, "load_gibps": 2.225, "store_p50_ms": 327.85, "store_p99_ms": 660.21, "store_n": 284, "load_p50_ms": 83.39, "load_p99_ms": 223.26, "load_n": 267, "
+CMT ceph 16m fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 11.15, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 87.68, "load_p99_ms": 133.08, "load_n": 1338, "store_cdf
+CMT ceph 16m fs_native 1.0 1 {"store_gibps": 2.242, "load_gibps": 0.0, "store_p50_ms": 453.24, "store_p99_ms": 629.52, "store_n": 269, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf
+CMT ceph 16m fs_native 0.5 1 {"store_gibps": 1.992, "load_gibps": 1.775, "store_p50_ms": 456.01, "store_p99_ms": 590.69, "store_n": 239, "load_p50_ms": 67.12, "load_p99_ms": 112.31, "load_n": 213, "st
+CMX ceph mix fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 39.258, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 8.58, "load_p99_ms": 155.82, "load_n": 4711, "store_cdf
+CMX ceph mix fs_native 0.5 0 {"store_gibps": 2.425, "load_gibps": 2.417, "store_p50_ms": 306.13, "store_p99_ms": 1477.17, "store_n": 291, "load_p50_ms": 32.55, "load_p99_ms": 161.98, "load_n": 290, "s
+CMX ceph mix fs_native 1.0 0 {"store_gibps": 2.467, "load_gibps": 0.0, "store_p50_ms": 201.66, "store_p99_ms": 1070.43, "store_n": 296, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMX ceph mix nixl_dyn 0.0 0 {"failed": "setup: RuntimeError('preload stored 24 of 32 batches')"}
+CMX ceph mix nixl_dyn 0.5 0 {"failed": "setup: RuntimeError('preload stored 24 of 32 batches')"}
+CMX ceph mix nixl_dyn 1.0 0 {"failed": "setup: RuntimeError('preload stored 24 of 32 batches')"}
+CMX ceph mix manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 10.425, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 86.48, "load_p99_ms": 213.04, "load_n": 1251, "store_
+CMX ceph mix manifest_fs 0.5 0 {"store_gibps": 2.292, "load_gibps": 2.467, "store_p50_ms": 305.93, "store_p99_ms": 903.98, "store_n": 275, "load_p50_ms": 62.94, "load_p99_ms": 356.59, "load_n": 296, "
+CMX ceph mix manifest_fs 1.0 0 {"store_gibps": 2.792, "load_gibps": 0.0, "store_p50_ms": 306.31, "store_p99_ms": 928.04, "store_n": 335, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_c
+CMX ceph mix nixl_dyn 0.0 1 {"failed": "setup: RuntimeError('preload stored 24 of 32 batches')"}
+CMX ceph mix nixl_dyn 1.0 1 {"failed": "setup: RuntimeError('preload stored 24 of 32 batches')"}
+CMX ceph mix nixl_dyn 0.5 1 {"failed": "setup: RuntimeError('preload stored 24 of 32 batches')"}
+CMX ceph mix manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 10.267, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 86.86, "load_p99_ms": 240.79, "load_n": 1232, "store_
+CMX ceph mix manifest_fs 1.0 1 {"store_gibps": 2.775, "load_gibps": 0.0, "store_p50_ms": 291.48, "store_p99_ms": 1173.64, "store_n": 333, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_
+CMX ceph mix manifest_fs 0.5 1 {"store_gibps": 2.308, "load_gibps": 2.175, "store_p50_ms": 294.11, "store_p99_ms": 882.13, "store_n": 277, "load_p50_ms": 60.71, "load_p99_ms": 227.53, "load_n": 261, "
+CMX ceph mix fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 39.725, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 8.54, "load_p99_ms": 150.28, "load_n": 4767, "store_cdf
+CMX ceph mix fs_native 1.0 1 {"store_gibps": 2.417, "load_gibps": 0.0, "store_p50_ms": 346.73, "store_p99_ms": 1429.87, "store_n": 290, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMX ceph mix fs_native 0.5 1 {"store_gibps": 2.283, "load_gibps": 2.292, "store_p50_ms": 213.02, "store_p99_ms": 992.83, "store_n": 274, "load_p50_ms": 5.67, "load_p99_ms": 198.95, "load_n": 275, "sto
+CMR ceph 8m fs_native {"requests": 272, "req_per_s": 2.3, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_prefix_requests": 233, "prefix_hit_seen": 0.3715, "prefix_hit_other_server": 0.3247, "prefix_hit_same_server": 0.5307, "lookup_p50_ms": 8.22, "lookup_p99_ms": 314.81, "retrieve_p50_ms"
+CMR ceph 8m nixl_dyn {"requests": 257, "req_per_s": 2.1, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_prefix_requests": 216, "prefix_hit_seen": 0.9861, "prefix_hit_other_server": 0.9819, "prefix_hit_same_server": 1.0, "lookup_p50_ms": 134.18, "lookup_p99_ms": 955.27, "retrieve_p50_ms": 
+CMR ceph 8m manifest_fs {"requests": 269, "req_per_s": 2.2, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_prefix_requests": 226, "prefix_hit_seen": 0.9204, "prefix_hit_other_server": 0.9075, "prefix_hit_same_server": 0.9623, "lookup_p50_ms": 63.27, "lookup_p99_ms": 533.22, "retrieve_p50_
+CM_ceph_DONE
+CM_gluster_MOUNT=0
+CMT gluster 4m fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 8.367, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 113.43, "load_p99_ms": 249.95, "load_n": 1004, "store_
+CMT gluster 4m fs_native 0.5 0 {"store_gibps": 0.85, "load_gibps": 0.892, "store_p50_ms": 1118.34, "store_p99_ms": 1582.03, "store_n": 102, "load_p50_ms": 80.09, "load_p99_ms": 126.19, "load_n": 107, 
+CMT gluster 4m fs_native 1.0 0 {"store_gibps": 0.942, "load_gibps": 0.0, "store_p50_ms": 1082.7, "store_p99_ms": 1553.98, "store_n": 113, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_
+CMT gluster 4m nixl_dyn 0.0 0 {"store_gibps": 0.0, "load_gibps": 2.6, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 396.95, "load_p99_ms": 459.19, "load_n": 312, "store_cdf_
+CMT gluster 4m nixl_dyn 0.5 0 {"store_gibps": 0.4, "load_gibps": 0.467, "store_p50_ms": 1204.61, "store_p99_ms": 2300.57, "store_n": 48, "load_p50_ms": 409.02, "load_p99_ms": 2986.54, "load_n": 56, "s
+CMT gluster 4m nixl_dyn 1.0 0 {"store_gibps": 0.525, "load_gibps": 0.0, "store_p50_ms": 2041.83, "store_p99_ms": 2301.11, "store_n": 63, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_c
+CMT gluster 4m manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 8.1, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 122.74, "load_p99_ms": 148.19, "load_n": 972, "store_c
+CMT gluster 4m manifest_fs 0.5 0 {"store_gibps": 2.425, "load_gibps": 2.417, "store_p50_ms": 276.67, "store_p99_ms": 421.41, "store_n": 291, "load_p50_ms": 140.7, "load_p99_ms": 204.4, "load_n": 290, 
+CMT gluster 4m manifest_fs 1.0 0 {"store_gibps": 3.442, "load_gibps": 0.0, "store_p50_ms": 287.77, "store_p99_ms": 459.46, "store_n": 413, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store
+CMT gluster 4m nixl_dyn 0.0 1 {"store_gibps": 0.0, "load_gibps": 2.725, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 372.35, "load_p99_ms": 444.16, "load_n": 327, "store_cd
+CMT gluster 4m nixl_dyn 1.0 1 {"store_gibps": 0.533, "load_gibps": 0.0, "store_p50_ms": 2089.42, "store_p99_ms": 2331.82, "store_n": 64, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_c
+CMT gluster 4m nixl_dyn 0.5 1 {"store_gibps": 0.417, "load_gibps": 0.375, "store_p50_ms": 1207.78, "store_p99_ms": 2175.05, "store_n": 50, "load_p50_ms": 1296.99, "load_p99_ms": 2489.8, "load_n": 45, 
+CMT gluster 4m manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 7.2, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 135.34, "load_p99_ms": 212.11, "load_n": 864, "store_c
+CMT gluster 4m manifest_fs 1.0 1 {"store_gibps": 3.708, "load_gibps": 0.0, "store_p50_ms": 267.65, "store_p99_ms": 390.69, "store_n": 445, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store
+CMT gluster 4m manifest_fs 0.5 1 {"store_gibps": 2.558, "load_gibps": 2.325, "store_p50_ms": 267.67, "store_p99_ms": 432.67, "store_n": 307, "load_p50_ms": 140.02, "load_p99_ms": 225.8, "load_n": 279,
+CMT gluster 4m fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 8.675, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 106.29, "load_p99_ms": 257.99, "load_n": 1041, "store_
+CMT gluster 4m fs_native 1.0 1 {"store_gibps": 0.975, "load_gibps": 0.0, "store_p50_ms": 1084.88, "store_p99_ms": 1316.21, "store_n": 117, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store
+CMT gluster 4m fs_native 0.5 1 {"store_gibps": 0.908, "load_gibps": 0.833, "store_p50_ms": 1065.91, "store_p99_ms": 1376.32, "store_n": 109, "load_p50_ms": 70.17, "load_p99_ms": 124.35, "load_n": 100,
+CMT gluster 16m fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 8.392, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 115.77, "load_p99_ms": 187.75, "load_n": 1007, "store
+CMT gluster 16m fs_native 0.5 0 {"store_gibps": 1.7, "load_gibps": 1.692, "store_p50_ms": 449.94, "store_p99_ms": 639.05, "store_n": 204, "load_p50_ms": 147.55, "load_p99_ms": 241.62, "load_n": 203, "
+CMT gluster 16m fs_native 1.0 0 {"store_gibps": 2.1, "load_gibps": 0.0, "store_p50_ms": 479.76, "store_p99_ms": 653.2, "store_n": 252, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cdf
+CMT gluster 16m nixl_dyn 0.0 0 {"store_gibps": 0.0, "load_gibps": 3.167, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 317.34, "load_p99_ms": 477.15, "load_n": 380, "store_c
+CMT gluster 16m nixl_dyn 0.5 0 {"store_gibps": 0.75, "load_gibps": 0.792, "store_p50_ms": 657.61, "store_p99_ms": 1067.97, "store_n": 90, "load_p50_ms": 547.95, "load_p99_ms": 1705.53, "load_n": 95, "
+CMT gluster 16m nixl_dyn 1.0 0 {"store_gibps": 1.025, "load_gibps": 0.0, "store_p50_ms": 1026.81, "store_p99_ms": 1116.89, "store_n": 123, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store
+CMT gluster 16m manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 7.8, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 129.06, "load_p99_ms": 162.39, "load_n": 936, "store_
+CMT gluster 16m manifest_fs 0.5 0 {"store_gibps": 2.4, "load_gibps": 2.45, "store_p50_ms": 246.87, "store_p99_ms": 325.11, "store_n": 288, "load_p50_ms": 172.95, "load_p99_ms": 248.16, "load_n": 294, 
+CMT gluster 16m manifest_fs 1.0 0 {"store_gibps": 3.575, "load_gibps": 0.0, "store_p50_ms": 287.28, "store_p99_ms": 363.28, "store_n": 429, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "stor
+CMT gluster 16m nixl_dyn 0.0 1 {"store_gibps": 0.0, "load_gibps": 3.325, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 302.3, "load_p99_ms": 384.89, "load_n": 399, "store_cd
+CMT gluster 16m nixl_dyn 1.0 1 {"store_gibps": 1.05, "load_gibps": 0.0, "store_p50_ms": 995.97, "store_p99_ms": 1251.2, "store_n": 126, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMT gluster 16m nixl_dyn 0.5 1 {"store_gibps": 0.767, "load_gibps": 0.7, "store_p50_ms": 605.24, "store_p99_ms": 1141.41, "store_n": 92, "load_p50_ms": 716.64, "load_p99_ms": 1785.2, "load_n": 84, "st
+CMT gluster 16m manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 7.783, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 126.02, "load_p99_ms": 194.83, "load_n": 934, "stor
+CMT gluster 16m manifest_fs 1.0 1 {"store_gibps": 3.667, "load_gibps": 0.0, "store_p50_ms": 268.5, "store_p99_ms": 367.26, "store_n": 440, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store
+CMT gluster 16m manifest_fs 0.5 1 {"store_gibps": 2.375, "load_gibps": 2.208, "store_p50_ms": 246.66, "store_p99_ms": 404.34, "store_n": 285, "load_p50_ms": 167.88, "load_p99_ms": 297.73, "load_n": 26
+CMT gluster 16m fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 8.458, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 116.34, "load_p99_ms": 179.19, "load_n": 1015, "store
+CMT gluster 16m fs_native 1.0 1 {"store_gibps": 2.083, "load_gibps": 0.0, "store_p50_ms": 475.9, "store_p99_ms": 727.79, "store_n": 250, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_c
+CMT gluster 16m fs_native 0.5 1 {"store_gibps": 1.742, "load_gibps": 1.592, "store_p50_ms": 452.57, "store_p99_ms": 654.53, "store_n": 209, "load_p50_ms": 146.15, "load_p99_ms": 253.52, "load_n": 191,
+CMX gluster mix fs_native 0.0 0 {"store_gibps": 0.0, "load_gibps": 6.75, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 130.92, "load_p99_ms": 341.16, "load_n": 810, "store_c
+CMX gluster mix fs_native 0.5 0 {"store_gibps": 1.2, "load_gibps": 1.342, "store_p50_ms": 627.35, "store_p99_ms": 1928.5, "store_n": 144, "load_p50_ms": 112.89, "load_p99_ms": 268.73, "load_n": 161, "
+CMX gluster mix fs_native 1.0 0 {"store_gibps": 1.467, "load_gibps": 0.0, "store_p50_ms": 461.28, "store_p99_ms": 1933.0, "store_n": 176, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_
+CMX gluster mix nixl_dyn 0.0 0 {"store_gibps": 0.0, "load_gibps": 2.9, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 319.01, "load_p99_ms": 542.79, "load_n": 348, "store_cdf
+CMX gluster mix nixl_dyn 0.5 0 {"store_gibps": 0.55, "load_gibps": 0.558, "store_p50_ms": 834.42, "store_p99_ms": 3156.55, "store_n": 66, "load_p50_ms": 502.38, "load_p99_ms": 3239.67, "load_n": 67, "
+CMX gluster mix nixl_dyn 1.0 0 {"store_gibps": 0.733, "load_gibps": 0.0, "store_p50_ms": 1358.62, "store_p99_ms": 3297.88, "store_n": 88, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_
+CMX gluster mix manifest_fs 0.0 0 {"store_gibps": 0.0, "load_gibps": 8.058, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 125.58, "load_p99_ms": 221.96, "load_n": 967, "stor
+CMX gluster mix manifest_fs 0.5 0 {"store_gibps": 2.292, "load_gibps": 2.492, "store_p50_ms": 274.34, "store_p99_ms": 478.19, "store_n": 275, "load_p50_ms": 136.01, "load_p99_ms": 335.88, "load_n": 29
+CMX gluster mix manifest_fs 1.0 0 {"store_gibps": 3.442, "load_gibps": 0.0, "store_p50_ms": 288.13, "store_p99_ms": 459.01, "store_n": 413, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "stor
+CMX gluster mix nixl_dyn 0.0 1 {"store_gibps": 0.0, "load_gibps": 2.842, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 326.51, "load_p99_ms": 578.16, "load_n": 341, "store_c
+CMX gluster mix nixl_dyn 1.0 1 {"store_gibps": 0.7, "load_gibps": 0.0, "store_p50_ms": 1423.35, "store_p99_ms": 3385.58, "store_n": 84, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_cd
+CMX gluster mix nixl_dyn 0.5 1 {"store_gibps": 0.55, "load_gibps": 0.442, "store_p50_ms": 861.04, "store_p99_ms": 3419.05, "store_n": 66, "load_p50_ms": 779.63, "load_p99_ms": 3801.14, "load_n": 53, "
+CMX gluster mix manifest_fs 0.0 1 {"store_gibps": 0.0, "load_gibps": 8.675, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 114.92, "load_p99_ms": 171.88, "load_n": 1041, "sto
+CMX gluster mix manifest_fs 1.0 1 {"store_gibps": 3.317, "load_gibps": 0.0, "store_p50_ms": 288.54, "store_p99_ms": 449.5, "store_n": 398, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store
+CMX gluster mix manifest_fs 0.5 1 {"store_gibps": 2.383, "load_gibps": 2.108, "store_p50_ms": 279.44, "store_p99_ms": 464.84, "store_n": 286, "load_p50_ms": 141.65, "load_p99_ms": 276.48, "load_n": 25
+CMX gluster mix fs_native 0.0 1 {"store_gibps": 0.0, "load_gibps": 6.425, "store_p50_ms": null, "store_p99_ms": null, "store_n": 0, "load_p50_ms": 135.7, "load_p99_ms": 330.28, "load_n": 771, "store_c
+CMX gluster mix fs_native 1.0 1 {"store_gibps": 1.458, "load_gibps": 0.0, "store_p50_ms": 420.55, "store_p99_ms": 1987.5, "store_n": 175, "load_p50_ms": null, "load_p99_ms": null, "load_n": 0, "store_
+CMX gluster mix fs_native 0.5 1 {"store_gibps": 1.233, "load_gibps": 1.075, "store_p50_ms": 577.16, "store_p99_ms": 2004.66, "store_n": 148, "load_p50_ms": 114.89, "load_p99_ms": 237.25, "load_n": 129
+CM_gluster_DONE
+CM_ALL_DONE

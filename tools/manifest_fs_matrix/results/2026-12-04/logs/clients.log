@@ -1,0 +1,10 @@
+CL_pnfs_MOUNT=0
+CL t2 b0 fs_native {"requests": 1169, "req_per_s": 19.5, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_prefi
+CL t2 b0 manifest_fs {"requests": 1825, "req_per_s": 30.4, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_pre
+CL t8 b0 fs_native {"requests": 4308, "req_per_s": 71.8, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_prefi
+CL t8 b0 manifest_fs {"requests": 4518, "req_per_s": 75.3, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_pre
+CL t2 b1 fs_native {"requests": 1149, "req_per_s": 19.1, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_prefi
+CL t2 b1 manifest_fs {"requests": 1824, "req_per_s": 30.4, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_pre
+CL t8 b1 fs_native {"requests": 4193, "req_per_s": 69.9, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_prefi
+CL t8 b1 manifest_fs {"requests": 4542, "req_per_s": 75.7, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_pre
+CL_ALL_DONE

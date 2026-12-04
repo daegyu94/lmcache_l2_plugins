@@ -1,0 +1,272 @@
+{
+ "fs": "pnfs-newcode",
+ "scenario": "s7_partition",
+ "ns": "pnfs-newcode_s7_partition_1796079724",
+ "t0": 1796079724.2067006,
+ "takeover": {
+  "ok": true,
+  "busy": 51,
+  "waited_s": 31.02797293663025,
+  "epoch": 2,
+  "recovered": 24,
+  "rid": 2
+ },
+ "takeover_open_after_cut_s": 33.89,
+ "zombie_status": {
+  "log_error": null,
+  "objects": 46,
+  "segments": 3,
+  "used_bytes": 67104768,
+  "dropped_segments": 0,
+  "sealed": 0,
+  "live": 46,
+  "usage": 48291840,
+  "peers": 2,
+  "peer_entries": 0,
+  "peers_failed": [],
+  "peers_not_indexed": 0,
+  "peers_refreshing": 0,
+  "rid": 6
+ },
+ "zombie_loop": {
+  "stored": 22,
+  "failed": 0,
+  "errors": [],
+  "last_ok_t": 1796079780.9218385,
+  "alive_threads": 0,
+  "rid": 7
+ },
+ "zombie_published": [
+  "n3:zombie:1:2",
+  "n3:zombie:1:3",
+  "n3:zombie:3:6",
+  "n3:zombie:3:7",
+  "n3:zombie:0:0",
+  "n3:zombie:0:1",
+  "n3:zombie:2:4",
+  "n3:zombie:2:5",
+  "n3:zombie:1:8",
+  "n3:zombie:1:9",
+  "n3:zombie:3:10",
+  "n3:zombie:3:11",
+  "n3:zombie:0:12",
+  "n3:zombie:0:13",
+  "n3:zombie:2:14",
+  "n3:zombie:2:15",
+  "n3:zombie:1:16",
+  "n3:zombie:1:17",
+  "n3:zombie:3:18",
+  "n3:zombie:3:19",
+  "n3:zombie:0:20",
+  "n3:zombie:0:21"
+ ],
+ "sweep": {
+  "1": {
+   "peer_ok": 43,
+   "peer_absent": 43
+  },
+  "2": {
+   "peer_ok": 43,
+   "peer_absent": 43
+  }
+ },
+ "new_owner_reads": {
+  "own_ok": 43,
+  "peer_absent": 43
+ },
+ "new_owner_status": {
+  "log_error": null,
+  "objects": 43,
+  "segments": 3,
+  "used_bytes": 67104768,
+  "dropped_segments": 1,
+  "sealed": 0,
+  "live": 43,
+  "usage": 45195264,
+  "peers": 2,
+  "peer_entries": 0,
+  "peers_failed": [],
+  "peers_not_indexed": 0,
+  "peers_refreshing": 0,
+  "rid": 12
+ },
+ "wrong": 0,
+ "events": [
+  {
+   "t": 2.93,
+   "what": "open",
+   "node": 1,
+   "res": {
+    "ok": true,
+    "busy": 0,
+    "waited_s": 0.035419464111328125,
+    "epoch": 1,
+    "recovered": 0,
+    "rid": 2
+   }
+  },
+  {
+   "t": 2.963,
+   "what": "open",
+   "node": 2,
+   "res": {
+    "ok": true,
+    "busy": 0,
+    "waited_s": 0.025905609130859375,
+    "epoch": 1,
+    "recovered": 0,
+    "rid": 2
+   }
+  },
+  {
+   "t": 3.018,
+   "what": "open",
+   "node": 3,
+   "res": {
+    "ok": true,
+    "busy": 0,
+    "waited_s": 0.04372429847717285,
+    "epoch": 1,
+    "recovered": 0,
+    "rid": 2
+   }
+  },
+  {
+   "t": 3.851,
+   "what": "pre_reads",
+   "counts": {
+    "1": {
+     "peer_ok": 24
+    },
+    "2": {
+     "peer_ok": 24
+    }
+   }
+  },
+  {
+   "t": 4.171,
+   "what": "cut",
+   "node": 3
+  },
+  {
+   "t": 6.327,
+   "what": "reads_during_partition",
+   "counts": {
+    "1": {
+     "peer_ok": 24
+    },
+    "2": {
+     "peer_ok": 24
+    }
+   }
+  },
+  {
+   "t": 38.062,
+   "what": "takeover_open",
+   "res": {
+    "ok": true,
+    "busy": 51,
+    "waited_s": 31.02797293663025,
+    "epoch": 2,
+    "recovered": 24,
+    "rid": 2
+   },
+   "since_cut_s": 33.89
+  },
+  {
+   "t": 42.066,
+   "what": "takeover_filled",
+   "stored": 40,
+   "first_after_open_s": 0.31,
+   "status": {
+    "log_error": null,
+    "objects": 43,
+    "segments": 3,
+    "used_bytes": 67104768,
+    "dropped_segments": 1,
+    "sealed": 0,
+    "live": 43,
+    "usage": 45195264,
+    "peers": 2,
+    "peer_entries": 0,
+    "peers_failed": [],
+    "peers_not_indexed": 0,
+    "peers_refreshing": 0,
+    "rid": 7
+   }
+  },
+  {
+   "t": 42.069,
+   "what": "zombie_status_while_cut",
+   "status": {
+    "log_error": null,
+    "objects": 24,
+    "segments": 2,
+    "used_bytes": 44736512,
+    "dropped_segments": 0,
+    "sealed": 0,
+    "live": 24,
+    "usage": 25165824,
+    "peers": 2,
+    "peer_entries": 0,
+    "peers_failed": [],
+    "peers_not_indexed": 0,
+    "peers_refreshing": 2,
+    "rid": 5
+   }
+  },
+  {
+   "t": 42.43,
+   "what": "heal",
+   "node": 3,
+   "cut_s": 38.26
+  },
+  {
+   "t": 62.432,
+   "what": "zombie_after_heal",
+   "status": {
+    "log_error": null,
+    "objects": 46,
+    "segments": 3,
+    "used_bytes": 67104768,
+    "dropped_segments": 0,
+    "sealed": 0,
+    "live": 46,
+    "usage": 48291840,
+    "peers": 2,
+    "peer_entries": 0,
+    "peers_failed": [],
+    "peers_not_indexed": 0,
+    "peers_refreshing": 0,
+    "rid": 6
+   },
+   "loop": {
+    "stored": 22,
+    "failed": 0,
+    "errors": [],
+    "last_ok_t": 1796079780.9218385,
+    "alive_threads": 0,
+    "rid": 7
+   }
+  },
+  {
+   "t": 62.917,
+   "what": "sweep_after_heal",
+   "readers": {
+    "1": {
+     "peer_ok": 43,
+     "peer_absent": 43
+    },
+    "2": {
+     "peer_ok": 43,
+     "peer_absent": 43
+    }
+   },
+   "new_owner": {
+    "own_ok": 43,
+    "peer_absent": 43
+   },
+   "zombie_published": 22
+  }
+ ]
+}

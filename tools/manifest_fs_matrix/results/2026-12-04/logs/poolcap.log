@@ -1,0 +1,34 @@
+PC_pnfs_MOUNT=0
+PC cross pnfs 8m fs_native 0.0 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 18.967, "store_gibps": 0.0, "ready_missing": {"1": 0, "2": 0, "3": 0, "4": 0}}
+PC cross pnfs 8m fs_native 0.5 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 3.975, "store_gibps": 3.833, "ready_missing": {"1": 0, "2": 0, "3": 0, "4": 0}}
+PC cross pnfs 8m nixl_pool 0.0 {"hit": 0.2577, "hit_own": 1.0, "hit_other": 0.0, "load_gibps": 19.633, "store_gibps": 0.0, "ready_missing": {"3": 24, "4": 24, "1": 24, "2": 24}}
+PC cross pnfs 8m nixl_pool 0.5 {"hit": 0.2439, "hit_own": 1.0, "hit_other": 0.0, "load_gibps": 1.658, "store_gibps": 6.525, "ready_missing": {"3": 24, "4": 24, "1": 24, "2": 24}}
+PC cross pnfs 8m manifest_fs 0.0 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 19.217, "store_gibps": 0.0, "ready_missing": {"1": 0, "4": 0, "3": 0, "2": 0}}
+PC cross pnfs 8m manifest_fs 0.5 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 5.233, "store_gibps": 5.233, "ready_missing": {"1": 0, "4": 0, "3": 0, "2": 0}}
+PC cross pnfs 8m nixl_pool 0.0 {"hit": 0.2504, "hit_own": 1.0, "hit_other": 0.0, "load_gibps": 19.625, "store_gibps": 0.0, "ready_missing": {"3": 24, "2": 24, "1": 24, "4": 24}}
+PC cross pnfs 8m nixl_pool 0.5 {"hit": 0.2225, "hit_own": 1.0, "hit_other": 0.0, "load_gibps": 1.433, "store_gibps": 6.567, "ready_missing": {"3": 24, "2": 24, "1": 24, "4": 24}}
+PC cross pnfs 8m manifest_fs 0.0 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 19.133, "store_gibps": 0.0, "ready_missing": {"1": 0, "4": 0, "3": 0, "2": 0}}
+PC cross pnfs 8m manifest_fs 0.5 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 5.275, "store_gibps": 5.267, "ready_missing": {"1": 0, "4": 0, "3": 0, "2": 0}}
+PC cross pnfs 8m fs_native 0.0 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 19.467, "store_gibps": 0.0, "ready_missing": {"1": 0, "2": 0, "3": 0, "4": 0}}
+PC cross pnfs 8m fs_native 0.5 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 3.742, "store_gibps": 3.742, "ready_missing": {"1": 0, "2": 0, "3": 0, "4": 0}}
+PC restart pnfs 8m fs_native {"kind": "fs_native", "put_failed": 0, "before": {"keys": 64, "hit": 64, "ok": 64, "wrong": 0, "load_miss": 0, "s": 0.81, "hit_frac": 1.0, "ok_frac": 1.0}, "reopen_s": 0.909, "after": {"keys": 64, "hit": 64, "ok": 64, "wrong": 0, "load_miss": 0, "s": 0.8, "hit_frac": 1.0, "ok_frac": 1.0}}
+PC restart pnfs 8m nixl_pool {"kind": "nixl_pool", "put_failed": 0, "before": {"keys": 64, "hit": 64, "ok": 64, "wrong": 0, "load_miss": 0, "s": 0.77, "hit_frac": 1.0, "ok_frac": 1.0}, "reopen_s": 6.514, "after": {"keys": 64, "hit": 0, "ok": 0, "wrong": 0, "load_miss": 0, "s": 0.0, "hit_frac": 0.0, "ok_frac": 0.0}}
+PC restart pnfs 8m manifest_fs {"kind": "manifest_fs", "put_failed": 0, "before": {"keys": 64, "hit": 64, "ok": 64, "wrong": 0, "load_miss": 0, "s": 0.72, "hit_frac": 1.0, "ok_frac": 1.0}, "reopen_s": 0.984, "after": {"keys": 64, "hit": 64, "ok": 64, "wrong": 0, "load_miss": 0, "s": 0.79, "hit_frac": 1.0, "ok_frac": 1.0}}
+PC_pnfs_8m_DONE
+PC cross pnfs 16m fs_native 0.0 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 19.075, "store_gibps": 0.0, "ready_missing": {"1": 0, "3": 0, "2": 0, "4": 0}}
+PC cross pnfs 16m fs_native 0.5 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 4.525, "store_gibps": 4.467, "ready_missing": {"1": 0, "3": 0, "2": 0, "4": 0}}
+PC cross pnfs 16m nixl_pool 0.0 {"hit": 0.2577, "hit_own": 1.0, "hit_other": 0.0, "load_gibps": 19.567, "store_gibps": 0.0, "ready_missing": {"2": 24, "4": 24, "3": 24, "1": 24}}
+PC cross pnfs 16m nixl_pool 0.5 {"hit": 0.2442, "hit_own": 1.0, "hit_other": 0.0, "load_gibps": 1.658, "store_gibps": 6.575, "ready_missing": {"2": 24, "4": 24, "3": 24, "1": 24}}
+PC cross pnfs 16m manifest_fs 0.0 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 18.517, "store_gibps": 0.0, "ready_missing": {"1": 0, "4": 0, "3": 0, "2": 0}}
+PC cross pnfs 16m manifest_fs 0.5 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 5.042, "store_gibps": 4.917, "ready_missing": {"1": 0, "4": 0, "3": 0, "2": 0}}
+PC cross pnfs 16m nixl_pool 0.0 {"hit": 0.2509, "hit_own": 1.0, "hit_other": 0.0, "load_gibps": 19.467, "store_gibps": 0.0, "ready_missing": {"2": 24, "3": 24, "1": 24, "4": 24}}
+PC cross pnfs 16m nixl_pool 0.5 {"hit": 0.2205, "hit_own": 1.0, "hit_other": 0.0, "load_gibps": 1.433, "store_gibps": 6.567, "ready_missing": {"2": 24, "3": 24, "1": 24, "4": 24}}
+PC cross pnfs 16m manifest_fs 0.0 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 18.2, "store_gibps": 0.0, "ready_missing": {"1": 0, "4": 0, "3": 0, "2": 0}}
+PC cross pnfs 16m manifest_fs 0.5 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 4.892, "store_gibps": 4.892, "ready_missing": {"1": 0, "4": 0, "3": 0, "2": 0}}
+PC cross pnfs 16m fs_native 0.0 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 18.283, "store_gibps": 0.0, "ready_missing": {"2": 0, "1": 0, "3": 0, "4": 0}}
+PC cross pnfs 16m fs_native 0.5 {"hit": 1.0, "hit_own": 1.0, "hit_other": 1.0, "load_gibps": 4.483, "store_gibps": 4.467, "ready_missing": {"2": 0, "1": 0, "3": 0, "4": 0}}
+PC restart pnfs 16m fs_native {"kind": "fs_native", "put_failed": 0, "before": {"keys": 32, "hit": 32, "ok": 32, "wrong": 0, "load_miss": 0, "s": 0.7, "hit_frac": 1.0, "ok_frac": 1.0}, "reopen_s": 0.867, "after": {"keys": 32, "hit": 32, "ok": 32, "wrong": 0, "load_miss": 0, "s": 0.71, "hit_frac": 1.0, "ok_frac": 1.0}}
+PC restart pnfs 16m nixl_pool {"kind": "nixl_pool", "put_failed": 0, "before": {"keys": 32, "hit": 32, "ok": 32, "wrong": 0, "load_miss": 0, "s": 0.77, "hit_frac": 1.0, "ok_frac": 1.0}, "reopen_s": 6.057, "after": {"keys": 32, "hit": 0, "ok": 0, "wrong": 0, "load_miss": 0, "s": 0.0, "hit_frac": 0.0, "ok_frac": 0.0}}
+PC restart pnfs 16m manifest_fs {"kind": "manifest_fs", "put_failed": 0, "before": {"keys": 32, "hit": 32, "ok": 32, "wrong": 0, "load_miss": 0, "s": 0.77, "hit_frac": 1.0, "ok_frac": 1.0}, "reopen_s": 1.013, "after": {"keys": 32, "hit": 32, "ok": 32, "wrong": 0, "load_miss": 0, "s": 0.72, "hit_frac": 1.0, "ok_frac": 1.0}}
+PC_pnfs_16m_DONE
+PC_ALL_DONE

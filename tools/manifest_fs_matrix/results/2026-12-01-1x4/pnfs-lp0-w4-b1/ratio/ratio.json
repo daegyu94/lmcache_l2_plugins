@@ -1,0 +1,139 @@
+{
+ "args": {
+  "fs": "pnfs-lp0-w4-b1",
+  "kinds": "manifest_fs",
+  "fracs": "0.2,0.5",
+  "blocks": 1,
+  "secs": 20.0,
+  "keys": 32,
+  "size_kb": 4096,
+  "align": 1048576,
+  "workers": 4,
+  "preload": 8,
+  "cap_gb": 200.0,
+  "no_repeat": true,
+  "quota_gb": 0.0,
+  "quota_lift_s": 0.0,
+  "srvstats": "lattice"
+ },
+ "runs": [
+  {
+   "kind": "manifest_fs",
+   "frac": 0.2,
+   "block": 0,
+   "store_gibps": 3.531,
+   "load_gibps": 14.806,
+   "store_p50_ms": 199.67,
+   "store_p99_ms": 319.74,
+   "store_n": 565,
+   "load_p50_ms": 84.48,
+   "load_p99_ms": 162.9,
+   "load_n": 2369,
+   "hit": 1.0,
+   "store_share": 0.193,
+   "counts": {
+    "store_tries": 565,
+    "store_ok_keys": 18080,
+    "store_fail": 0,
+    "load_tries": 2369,
+    "keys_asked": 75808,
+    "lookup_hits": 75808,
+    "loaded": 75808
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "mds_meta": 1567,
+    "mds_data": 0
+   },
+   "total_gibps": 18.337,
+   "cpu_s_per_gib": 0.224,
+   "cores_per_node": 1.03,
+   "preload_batches": 32,
+   "ready_s": 0.944
+  },
+  {
+   "kind": "manifest_fs",
+   "frac": 0.5,
+   "block": 0,
+   "store_gibps": 5.794,
+   "load_gibps": 6.037,
+   "store_p50_ms": 238.45,
+   "store_p99_ms": 377.74,
+   "store_n": 927,
+   "load_p50_ms": 96.27,
+   "load_p99_ms": 193.61,
+   "load_n": 966,
+   "hit": 1.0,
+   "store_share": 0.49,
+   "counts": {
+    "store_tries": 927,
+    "store_ok_keys": 29664,
+    "store_fail": 0,
+    "load_tries": 966,
+    "keys_asked": 30912,
+    "lookup_hits": 30912,
+    "loaded": 30912
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "mds_meta": 2529,
+    "mds_data": 0
+   },
+   "total_gibps": 11.831,
+   "cpu_s_per_gib": 0.244,
+   "cores_per_node": 0.72,
+   "preload_batches": 32,
+   "ready_s": 0.944
+  }
+ ],
+ "summary": {
+  "manifest_fs@0.2": {
+   "total_gibps": [
+    18.337,
+    18.337,
+    18.337
+   ],
+   "store_gibps": [
+    3.531,
+    3.531,
+    3.531
+   ],
+   "load_gibps": [
+    14.806,
+    14.806,
+    14.806
+   ],
+   "hit": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "manifest_fs@0.5": {
+   "total_gibps": [
+    11.831,
+    11.831,
+    11.831
+   ],
+   "store_gibps": [
+    5.794,
+    5.794,
+    5.794
+   ],
+   "load_gibps": [
+    6.037,
+    6.037,
+    6.037
+   ],
+   "hit": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ }
+}

@@ -1,0 +1,83 @@
+{
+ "args": {
+  "fs": "pnfs-skew-mfs4-b0",
+  "kinds": "manifest_fs",
+  "fracs": "0",
+  "blocks": 1,
+  "secs": 20.0,
+  "keys": 32,
+  "size_kb": 4096,
+  "align": 1048576,
+  "workers": 2,
+  "preload": 16,
+  "cap_gb": 200.0,
+  "no_repeat": true,
+  "diag_nocheck": false,
+  "read_pools": "1",
+  "quota_gb": 0.0,
+  "quota_lift_s": 0.0,
+  "srvstats": "lattice"
+ },
+ "runs": [
+  {
+   "kind": "manifest_fs",
+   "frac": 0.0,
+   "block": 0,
+   "store_gibps": 0.0,
+   "load_gibps": 20.613,
+   "store_p50_ms": null,
+   "store_p99_ms": null,
+   "store_n": 0,
+   "load_p50_ms": 47.63,
+   "load_p99_ms": 66.55,
+   "load_n": 3298,
+   "hit": 1.0,
+   "store_share": 0.0,
+   "counts": {
+    "store_tries": 0,
+    "store_ok_keys": 0,
+    "store_fail": 0,
+    "load_tries": 3298,
+    "keys_asked": 105536,
+    "lookup_hits": 105536,
+    "loaded": 105536
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "mds_meta": 0,
+    "mds_data": 0
+   },
+   "total_gibps": 20.613,
+   "cpu_s_per_gib": 0.206,
+   "cores_per_node": 1.06,
+   "preload_batches": 16,
+   "ready_s": 0.474
+  }
+ ],
+ "summary": {
+  "manifest_fs@0": {
+   "total_gibps": [
+    20.613,
+    20.613,
+    20.613
+   ],
+   "store_gibps": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "load_gibps": [
+    20.613,
+    20.613,
+    20.613
+   ],
+   "hit": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ }
+}

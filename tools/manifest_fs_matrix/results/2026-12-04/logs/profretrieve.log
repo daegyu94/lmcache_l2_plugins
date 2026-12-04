@@ -1,0 +1,6 @@
+PR_pnfs_MOUNT=0
+REPLAY manifest_fs {"requests": 6673, "req_per_s": 74.1, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_prefix_requests": 6465, "prefix_hit_seen": 0.9788, "prefix_hit_other_server": 0.9783, "prefix_hit_same_server": 0.9803, "lookup_p50_ms": 6.92, "lookup_p99_ms": 110.15, "retrieve_p50_ms"
+PR_manifest_fs_DONE pid=886213
+REPLAY fs_native {"requests": 6456, "req_per_s": 71.7, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_prefix_requests": 6248, "prefix_hit_seen": 0.9866, "prefix_hit_other_server": 0.9862, "prefix_hit_same_server": 0.9875, "lookup_p50_ms": 55.65, "lookup_p99_ms": 109.1, "retrieve_p50_ms": 
+PR_fs_native_DONE pid=936652
+PR_ALL_DONE

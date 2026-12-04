@@ -1,0 +1,81 @@
+{
+ "args": {
+  "fs": "pnfs-dropstorm",
+  "kinds": "manifest_fs",
+  "fracs": "0.8",
+  "blocks": 1,
+  "secs": 40.0,
+  "keys": 32,
+  "size_kb": 4096,
+  "align": 1048576,
+  "workers": 2,
+  "preload": 2,
+  "cap_gb": 1.0,
+  "no_repeat": true,
+  "quota_gb": 0.0,
+  "quota_lift_s": 0.0,
+  "srvstats": "lattice"
+ },
+ "runs": [
+  {
+   "kind": "manifest_fs",
+   "frac": 0.8,
+   "block": 0,
+   "store_gibps": 5.35,
+   "load_gibps": 0.009,
+   "store_p50_ms": 181.16,
+   "store_p99_ms": 304.64,
+   "store_n": 1712,
+   "load_p50_ms": 0.66,
+   "load_p99_ms": 1.78,
+   "load_n": 453,
+   "hit": 0.0061,
+   "store_share": 0.791,
+   "counts": {
+    "store_tries": 1712,
+    "store_ok_keys": 54784,
+    "store_fail": 0,
+    "load_tries": 453,
+    "keys_asked": 14496,
+    "lookup_hits": 88,
+    "loaded": 88
+   },
+   "errors": [],
+   "n_errors": 0,
+   "stuck": 0,
+   "srv": {
+    "mds_meta": 156818,
+    "mds_data": 0
+   },
+   "total_gibps": 5.359,
+   "cpu_s_per_gib": 0.379,
+   "cores_per_node": 0.51,
+   "preload_batches": 8,
+   "ready_s": 1.434
+  }
+ ],
+ "summary": {
+  "manifest_fs@0.8": {
+   "total_gibps": [
+    5.359,
+    5.359,
+    5.359
+   ],
+   "store_gibps": [
+    5.35,
+    5.35,
+    5.35
+   ],
+   "load_gibps": [
+    0.009,
+    0.009,
+    0.009
+   ],
+   "hit": [
+    0.0061,
+    0.0061,
+    0.0061
+   ]
+  }
+ }
+}

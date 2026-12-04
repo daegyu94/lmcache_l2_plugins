@@ -1,0 +1,8 @@
+PM3_PATCHED_UP
+PM3_MOUNT=0
+PM3_DD=0
+PM3_CHECK server1 128->129 server2 128->128
+cmp: /dev/fd/63: No such file or directory
+PM3_NOT_MIRRORED
+PM3_SERVICE=active
+PM3_ALL_DONE

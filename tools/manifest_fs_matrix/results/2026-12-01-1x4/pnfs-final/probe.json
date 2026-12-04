@@ -1,0 +1,92 @@
+{
+ "fs": "pnfs-final",
+ "scenario": "probe",
+ "ns": "pnfs-final_probe_1796082264",
+ "t0": 1796082264.6791797,
+ "odirect": {
+  "open": "ok",
+  "write_4k_aligned": "ok:4096",
+  "write_512_len": "ok:512",
+  "write_100_len": "ok:100",
+  "write_off_512": "ok:4096",
+  "write_off_100": "ok:4096",
+  "write_unaligned_buf": "ok:4096",
+  "read_4k_aligned": "ok:4096",
+  "read_100_len": "ok:100",
+  "read_off_100": "ok:4096",
+  "read_unaligned_buf": "ok:4096",
+  "read_past_eof": "ok:0",
+  "posix_fallocate": "EIO",
+  "rid": 2
+ },
+ "odirect_cross_visible_immediately": "20/20",
+ "odirect_tail_past_eof_held_fd": {
+  "n": 4096,
+  "bytes": [
+   34
+  ],
+  "t": 1796082266.3741353,
+  "rid": 23
+ },
+ "odirect_tail_prealloc_held_fd": {
+  "n": 4096,
+  "bytes": [
+   35
+  ],
+  "t": 1796082266.3911269,
+  "rid": 26
+ },
+ "buffered_held_fd_after_fsync": {
+  "before": [],
+  "after": []
+ },
+ "buffered_held_fd_stale_for_s": 45.29,
+ "buffered_reopen_after_fsync": [
+  68
+ ],
+ "rename_neg_lookup_before": {
+  "err": "ENOENT",
+  "rid": 255
+ },
+ "rename_visible": {
+  "visible_after_s": 29.973322868347168,
+  "errs": {
+   "ENOENT": 2789
+  },
+  "rid": 256
+ },
+ "unlinked_read_held_fd": {
+  "n": 4096,
+  "bytes": [
+   102
+  ],
+  "t": 1796082341.7239957,
+  "rid": 258
+ },
+ "unlinked_stat": {
+  "err": "ENOENT",
+  "rid": 259
+ },
+ "unlinked_read_held_fd_odirect": {
+  "n": 4096,
+  "bytes": [
+   103
+  ],
+  "t": 1796082341.7442575,
+  "rid": 261
+ },
+ "unlinked_reopen_odirect": {
+  "ok": true,
+  "rid": 262
+ },
+ "lock_a": {
+  "ok": true,
+  "rid": 42
+ },
+ "lock_b_while_a_holds": {
+  "err": "EAGAIN",
+  "rid": 264
+ },
+ "lock_b_after_a_close_s": 0.0,
+ "events": []
+}

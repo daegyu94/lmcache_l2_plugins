@@ -206,7 +206,7 @@ def test_peer_reads_validated_bytes_and_sees_deletes(root):
 @pytest.mark.parametrize("torn", [False, True])
 def test_put_visible_before_its_data_is_a_miss_then_a_hit(root, monkeypatch, torn):
     """Data is not synced before its PUT, so a peer can read the PUT while
-    the range still holds zeros, or (``torn``) only the header block landed
+    the range still holds zeros, or (``torn``) only its first block landed
     (write-behind on the owner's client); that read is a miss, never wrong
     bytes, and once the write lands the same entry is a hit."""
     a = _owner(root, "a")
@@ -229,10 +229,10 @@ def test_put_visible_before_its_data_is_a_miss_then_a_hit(root, monkeypatch, tor
     ((fd, bufs, off, n),) = held
     buf = fmt.aligned_buffer(n)
     buf[:] = b"".join(bufs)
-    if torn:  # the header block lands, the rest of the payload does not
+    if torn:  # the first block lands, the rest of the payload does not
         real(fd, [memoryview(buf)[: fmt.BLOCK]], off, fmt.BLOCK)
     reason, got = _read(peers, x)
-    assert reason == ("crc" if torn else "header") and got != bytes(x[2])
+    assert reason == "crc" and got != bytes(x[2])
     real(fd, [buf], off, n)  # the writeback lands
     assert _read(peers, x) == (None, bytes(x[2]))
     peers.close()
@@ -262,6 +262,33 @@ def test_a_stale_entry_after_a_drop_misses_or_reads_the_right_bytes(root):
     assert _read(peers, item(8, QUARTER)) == (None, bytes(item(8, QUARTER)[2]))
     peers.close()
     a.close()
+
+
+def test_a_rebuild_applies_a_log_of_many_blocks_one_block_at_a_time(root, monkeypatch):
+    owner = _owner(root, "a")
+    items = [item(i, 100) for i in range(300)]
+    for i in range(0, 300, 30):
+        owner.store(items[i : i + 30])
+    owner.delete([items[0][0]])
+    batches = []
+    apply = peers_mod._Table.apply
+    monkeypatch.setattr(
+        peers_mod._Table,
+        "apply",
+        lambda self, recs: batches.append(len(recs)) or apply(self, recs),
+    )
+    peers = _reader(root)
+    try:
+        _settle(peers)
+        # Never the whole log at once: each call is one 4 KiB block.
+        assert sum(1 for n in batches if n) > 5 and max(batches) < 60
+        assert peers.status()["peer_entries"] == 299
+        assert not peers.lookup(items[0][0])
+        assert all(peers.lookup(it[0]) for it in items[1:])
+        assert _read(peers, items[1]) == (None, bytes(items[1][2]))
+    finally:
+        peers.close()
+        owner.close()
 
 
 @pytest.mark.parametrize("event", ["rotate", "restart"])
@@ -463,7 +490,7 @@ def test_a_peer_read_that_fails_falls_back_to_another(root, monkeypatch, broken)
         else:
             e = a.lookup(x[0])
             with open(seg_path(a, e), "r+b") as f:
-                f.seek(e.off + fmt.BLOCK + 10)
+                f.seek(e.off + 10)
                 f.write(b"\x99")
         assert _read(peers, x) == (None, bytes(x[2]))
     finally:
@@ -673,12 +700,12 @@ def test_blocked_first_open_does_not_stall_the_others(root, monkeypatch):
 def test_blocked_peer_reads_are_capped(root, monkeypatch):
     """One peer may have at most max_reads - 1 reads in flight, of any age,
     so a peer that hangs leaves a thread for the others: past the cap its
-    loads miss as busy at once, and a healthy peer still reads."""
+    loads miss as busy after the slot wait, and a healthy peer still reads."""
     blk, good = _owner(root, "blk"), _owner(root, "good")
     x, y = item(1, 9000), item(2, 9000)
     good.store([x])
     blk.store([y])
-    peers = PeerSet(root, "r", 0.05, start=False, max_reads=4)
+    peers = PeerSet(root, "r", 0.05, start=False, max_reads=4, busy_wait_s=0.2)
     _settle(peers)
     release = threading.Event()
     entered = threading.Semaphore(0)
@@ -701,9 +728,13 @@ def test_blocked_peer_reads_are_capped(root, monkeypatch):
         )
         hung[-1].start()
         assert entered.acquire(timeout=WAIT_S)
+    t0 = time.monotonic()
     assert _read(peers, y)[0] == "busy"  # 3 in flight on blk: the cap
+    assert 0.2 <= time.monotonic() - t0 < WAIT_S  # after the slot wait, bounded
     time.sleep(0.1)  # longer than refresh_s: still only blk's cap applies
+    t0 = time.monotonic()
     assert _read(peers, y)[0] == "busy"
+    assert time.monotonic() - t0 < 0.1  # stalled: no wait per further key
     assert _read(peers, x) == (None, bytes(x[2]))  # a healthy peer reads
     release.set()
     for t in hung:
@@ -713,6 +744,49 @@ def test_blocked_peer_reads_are_capped(root, monkeypatch):
     peers.close()
     blk.close()
     good.close()
+
+
+def test_reads_past_the_cap_of_a_healthy_peer_wait_for_a_slot(root, monkeypatch):
+    """More concurrent loads of one healthy peer than its slots: the extra
+    read waits for a slot and hits instead of missing as busy."""
+    a = _owner(root, "a")
+    x = item(1, 9000)
+    a.store([x])
+    peers = PeerSet(root, "r", 0.05, start=False, max_reads=4, busy_wait_s=WAIT_S)
+    _settle(peers)
+    gate = threading.Event()
+    entered = threading.Semaphore(0)
+    real = peers_mod.read_object
+
+    def slow(*args):
+        if threading.current_thread().name.startswith("slow"):
+            entered.release()
+            gate.wait(HANG_S)
+        return real(*args)
+
+    monkeypatch.setattr(peers_mod, "read_object", slow)
+    results = []
+    slow_threads = [
+        threading.Thread(
+            target=lambda: results.append(_read(peers, x)), name="slow-%d" % i
+        )
+        for i in range(3)
+    ]
+    for th in slow_threads:
+        th.start()
+        assert entered.acquire(timeout=WAIT_S)
+    extra = []
+    th4 = threading.Thread(target=lambda: extra.append(_read(peers, x)))
+    th4.start()
+    time.sleep(0.2)
+    assert not extra  # at the cap: waiting, not refused
+    gate.set()
+    for th in slow_threads + [th4]:
+        th.join(WAIT_S)
+    assert results == [(None, bytes(x[2]))] * 3
+    assert extra == [(None, bytes(x[2]))]
+    peers.close()
+    a.close()
 
 
 def test_a_segment_dropped_while_its_file_opens_is_not_kept_open(root, monkeypatch):
@@ -1162,3 +1236,109 @@ def test_the_owner_lock_survives_a_reader_of_the_same_pool(root):
     )
     assert out.split() == ["busy"]
     a.close()
+
+
+def test_a_peer_of_another_format_fails_once(root, caplog):
+    """A pool whose super has another format version is failed once (its keys
+    miss), not logged with a traceback on every refresh."""
+    a = _owner(root, "a")
+    a.store([item(1, 9000)])
+    with open(os.path.join(a.dir, "super"), "r+b") as f:
+        body = fmt._SUPER.pack(fmt.SUPER_MAGIC, 1, 9, 1, 1, b"log.1.0000000000000001.0")
+        block = fmt.seal(body)
+        f.seek(0)
+        f.write(block)
+        f.seek(fmt.BLOCK)
+        f.write(block)
+    peers = _reader(root)
+    for _ in range(5):
+        peers.tick()
+        time.sleep(0.06)
+    st = peers.status()
+    assert st["peers_failed"] == ["a"] and st["peer_entries"] == 0
+    assert sum("refresh of a failed" in r.getMessage() for r in caplog.records) == 0
+    peers.close()
+    a.close()
+
+
+def test_a_lookup_miss_refreshes_peers_before_the_next_tick(root):
+    """With a long refresh period, a key a peer publishes after the reader
+    indexed it is found right after a lookup misses it (the nudge wakes the
+    refresh loop), not one period later; nudge itself never waits."""
+    a = _owner(root, "a")
+    a.store([item(1, 9000)])
+    peers = PeerSet(root, "r", 30.0, nudge_s=0.02)
+    _settle(peers)  # discovered and indexed (the loop only waits for 30 s)
+    x = item(2, 9000)
+    assert a.store([x])[1]
+    assert not peers.lookup(x[0])
+    t0 = time.monotonic()
+    while not peers.lookup(x[0]) and time.monotonic() - t0 < 5:
+        s = time.monotonic()
+        peers.nudge()
+        assert time.monotonic() - s < 0.01  # a signal, no waiting
+        time.sleep(0.005)
+    assert peers.lookup(x[0]) and time.monotonic() - t0 < 1.0  # not 30 s
+    peers.close()
+    a.close()
+
+
+def test_a_miss_storm_refreshes_each_peer_once_per_interval(root):
+    """Nudge passes closer than nudge_s apart kick nothing."""
+    a = _owner(root, "a")
+    a.store([item(1, 9000)])
+    peers = PeerSet(root, "r", 30.0, start=False, nudge_s=0.05)
+    _settle(peers)
+    kicked = []
+    real = peers._kick
+    peers._kick = lambda p: (kicked.append(p.pool_id), real(p))[1]
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 0.5:
+        peers._nudge_pass()
+        time.sleep(0.001)
+    assert 1 <= len(kicked) <= 0.5 / 0.05 + 2
+    peers.close()
+    a.close()
+
+
+def test_a_refresh_thread_that_cannot_start_leaves_the_peer_idle(root, monkeypatch):
+    """No thread left: the kick fails, the peer stays idle (not stuck as
+    refreshing) and a later kick starts it."""
+    a = _owner(root, "a")
+    a.store([item(1, 9000)])
+    peers = PeerSet(root, "r", 30.0, start=False)
+    peers.tick()  # discovers; the first kick may already start a thread
+    _wait_until(lambda: not peers.status()["peers_refreshing"])
+    peer = peers._snapshot()[0]
+    peer.worker = None
+    real_start = threading.Thread.start
+    monkeypatch.setattr(
+        threading.Thread,
+        "start",
+        lambda self: (_ for _ in ()).throw(RuntimeError("no thread")),
+    )
+    assert not peers._kick(peer)
+    assert peer.idle.is_set() and peer.worker is None
+    monkeypatch.setattr(threading.Thread, "start", real_start)
+    assert peers._kick(peer)
+    _wait_until(lambda: peer.idle.is_set())
+    peers.close()
+    a.close()
+
+
+def test_a_missing_super_is_looked_up_again_after_listing_its_dir(root, monkeypatch):
+    """A super not found on open is retried once after listing its pool
+    directory (which refreshes an NFS client's cached absence)."""
+    os.makedirs(os.path.join(root, "pools", "b"))
+    reader = PeerSet(root, "a", 0.05, start=False)
+    listed = []
+    real_listdir = os.listdir
+
+    def spy(path):
+        listed.append(path)
+        return real_listdir(path)
+
+    monkeypatch.setattr(peers_mod.os, "listdir", spy)
+    reader.tick()
+    assert os.path.join(root, "pools", "b") in listed
+    reader.close()

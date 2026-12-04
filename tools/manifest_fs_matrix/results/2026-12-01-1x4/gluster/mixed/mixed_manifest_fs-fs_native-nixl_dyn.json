@@ -1,0 +1,186 @@
+{
+ "args": {
+  "fs": "gluster",
+  "kinds": "manifest_fs,fs_native,nixl_dyn",
+  "secs": 30.0,
+  "keys": 32,
+  "size_kb": 1024,
+  "align": 4096,
+  "lookup_every_s": 0.01,
+  "srvstats": "gluster"
+ },
+ "manifest_fs": {
+  "per_node": {
+   "2": {
+    "store_gibps": 0.452,
+    "lookups": 1951,
+    "lookup_p50_ms": 0.145,
+    "lookup_p99_ms": 0.506,
+    "stored_p50_ms": 0.141,
+    "new_p50_ms": 0.153,
+    "lookup_max_ms": 0.931,
+    "hit_ratio": 1.0
+   },
+   "1": {
+    "store_gibps": 0.479,
+    "lookups": 1998,
+    "lookup_p50_ms": 0.13,
+    "lookup_p99_ms": 0.473,
+    "stored_p50_ms": 0.126,
+    "new_p50_ms": 0.134,
+    "lookup_max_ms": 0.816,
+    "hit_ratio": 0.999
+   },
+   "4": {
+    "store_gibps": 0.463,
+    "lookups": 1973,
+    "lookup_p50_ms": 0.14,
+    "lookup_p99_ms": 0.455,
+    "stored_p50_ms": 0.136,
+    "new_p50_ms": 0.149,
+    "lookup_max_ms": 0.982,
+    "hit_ratio": 0.999
+   },
+   "3": {
+    "store_gibps": 0.459,
+    "lookups": 1959,
+    "lookup_p50_ms": 0.141,
+    "lookup_p99_ms": 0.444,
+    "stored_p50_ms": 0.135,
+    "new_p50_ms": 0.147,
+    "lookup_max_ms": 1.267,
+    "hit_ratio": 0.999
+   }
+  },
+  "agg": {
+   "store_gibps_sum": 1.853,
+   "lookup_p50_ms_max": 0.145,
+   "lookup_p99_ms_max": 0.506,
+   "lookups": 7881,
+   "stored_hit_ratio_mean": 0.999,
+   "stored_p50_ms_max": 0.141,
+   "new_p50_ms_max": 0.153,
+   "srv": {
+    "brick_meta": 25193,
+    "brick_data": 1408971
+   },
+   "brick_meta_per_gib": 453.2
+  }
+ },
+ "fs_native": {
+  "per_node": {
+   "4": {
+    "store_gibps": 0.034,
+    "lookups": 546,
+    "lookup_p50_ms": 42.559,
+    "lookup_p99_ms": 109.805,
+    "stored_p50_ms": 4.394,
+    "new_p50_ms": 50.365,
+    "lookup_max_ms": 124.744,
+    "hit_ratio": 1.0
+   },
+   "3": {
+    "store_gibps": 0.035,
+    "lookups": 565,
+    "lookup_p50_ms": 40.364,
+    "lookup_p99_ms": 102.66,
+    "stored_p50_ms": 4.425,
+    "new_p50_ms": 50.166,
+    "lookup_max_ms": 124.03,
+    "hit_ratio": 1.0
+   },
+   "1": {
+    "store_gibps": 0.045,
+    "lookups": 698,
+    "lookup_p50_ms": 30.127,
+    "lookup_p99_ms": 85.422,
+    "stored_p50_ms": 3.936,
+    "new_p50_ms": 38.976,
+    "lookup_max_ms": 109.372,
+    "hit_ratio": 1.0
+   },
+   "2": {
+    "store_gibps": 0.035,
+    "lookups": 559,
+    "lookup_p50_ms": 39.871,
+    "lookup_p99_ms": 105.158,
+    "stored_p50_ms": 4.265,
+    "new_p50_ms": 48.891,
+    "lookup_max_ms": 114.256,
+    "hit_ratio": 1.0
+   }
+  },
+  "agg": {
+   "store_gibps_sum": 0.149,
+   "lookup_p50_ms_max": 42.559,
+   "lookup_p99_ms_max": 109.805,
+   "lookups": 2368,
+   "stored_hit_ratio_mean": 1.0,
+   "stored_p50_ms_max": 4.425,
+   "new_p50_ms_max": 50.365,
+   "srv": {
+    "brick_meta": 745457,
+    "brick_data": 138240
+   },
+   "brick_meta_per_gib": 166768.9
+  }
+ },
+ "nixl_dyn": {
+  "per_node": {
+   "2": {
+    "store_gibps": 0.031,
+    "lookups": 62,
+    "lookup_p50_ms": 76.229,
+    "lookup_p99_ms": 919.954,
+    "stored_p50_ms": 816.365,
+    "new_p50_ms": 40.919,
+    "lookup_max_ms": 919.954,
+    "hit_ratio": 1.0
+   },
+   "1": {
+    "store_gibps": 0.039,
+    "lookups": 71,
+    "lookup_p50_ms": 605.005,
+    "lookup_p99_ms": 731.158,
+    "stored_p50_ms": 640.529,
+    "new_p50_ms": 34.417,
+    "lookup_max_ms": 731.158,
+    "hit_ratio": 1.0
+   },
+   "4": {
+    "store_gibps": 0.033,
+    "lookups": 65,
+    "lookup_p50_ms": 72.177,
+    "lookup_p99_ms": 885.232,
+    "stored_p50_ms": 63.181,
+    "new_p50_ms": 790.939,
+    "lookup_max_ms": 885.232,
+    "hit_ratio": 1.0
+   },
+   "3": {
+    "store_gibps": 0.034,
+    "lookups": 67,
+    "lookup_p50_ms": 81.489,
+    "lookup_p99_ms": 854.265,
+    "stored_p50_ms": 58.879,
+    "new_p50_ms": 774.885,
+    "lookup_max_ms": 854.265,
+    "hit_ratio": 1.0
+   }
+  },
+  "agg": {
+   "store_gibps_sum": 0.137,
+   "lookup_p50_ms_max": 605.005,
+   "lookup_p99_ms_max": 919.954,
+   "lookups": 265,
+   "stored_hit_ratio_mean": 1.0,
+   "stored_p50_ms_max": 816.365,
+   "new_p50_ms_max": 790.939,
+   "srv": {
+    "brick_meta": 468739,
+    "brick_data": 127680
+   },
+   "brick_meta_per_gib": 114048.4
+  }
+ }
+}

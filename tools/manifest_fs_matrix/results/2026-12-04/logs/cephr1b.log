@@ -1,0 +1,10 @@
+CR1_LEFTOVER_REMOVED
+CR1_BEFORE size: 2 min_size: 1 allow=false HEALTH_OK
+Error EPERM: configuring pool size as 1 is disabled by default.
+CR1_SET_FAILED
+set pool 3 size to 2
+set pool 3 min_size to 1
+CR1_SETTINGS_RESTORED
+CR1_CLEAN_AFTER_RESTORE
+CR1_FINAL size=size: 2 min=min_size: 1 allow_mon=false global_set=1 HEALTH_OK
+CR1_ALL_DONE

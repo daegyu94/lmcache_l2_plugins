@@ -112,7 +112,7 @@ def plugin_json(**fields) -> str:
 
 def make_adapter(root, l1=None, **fields) -> ManifestFsL2Adapter:
     # 6 MiB over 4 streams: 1 MiB segments, objects up to 508 KiB.
-    params = dict(root=root, pool_id="a", capacity_gb=6 / 1024)
+    params = dict(root=root, pool_id="a", capacity_gb=6 / 1024, open_segments=4)
     params.update(fields)
     parser = add_l2_adapters_args(argparse.ArgumentParser())
     args = parser.parse_args(["--l2-adapter", plugin_json(**params)])
@@ -209,6 +209,7 @@ def test_loader_builds_the_typed_config(root):
         {"root": "/x", "pool_id": "a", "capacity_gb": 1, "refresh_ms": -1},
         {"root": "/x", "pool_id": "a", "capacity_gb": 1, "num_workers": 0},
         {"root": "/x", "pool_id": "a", "capacity_gb": 1, "num_workers": True},
+        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "open_segments": 0},
     ],
 )
 def test_invalid_config_is_rejected(fields):
@@ -293,7 +294,7 @@ def test_corrupt_own_object_is_a_miss_and_is_deleted(root):
         pdir = os.path.join(root, "pools", "a")
         (seg,) = [n for n in os.listdir(pdir) if fmt.SEG_NAME.fullmatch(n)]
         with open(os.path.join(pdir, seg), "r+b") as f:
-            f.seek(fmt.BLOCK + 7)  # the only object, at offset 0
+            f.seek(7)  # the only object, at offset 0
             f.write(b"\x01")
         assert load(adapter, [key(1)], [arena.obj((2, 16, 64, 8))]) == [False]
         assert adapter.report_status()["misses"] == {"crc": 1}
@@ -310,9 +311,11 @@ def test_oversized_object_fails_the_task(root):
     arena = Arena(4 << 20)
     adapter = make_adapter(root, arena.desc())
     try:
-        assert not store(adapter, [key(1)], [arena.obj((2, 1024, 64, 2))])  # 512 KiB
+        assert not store(adapter, [key(1)], [arena.obj((2, 1032, 64, 2))])  # 516 KiB
         assert lookup(adapter, [key(1)]) == [False]
-        assert store(adapter, [key(2)], [arena.obj((2, 1000, 64, 2))])  # 500 KiB
+        assert store(
+            adapter, [key(2)], [arena.obj((2, 1024, 64, 2))]
+        )  # 512 KiB, the max
     finally:
         adapter.close()
 
@@ -329,7 +332,7 @@ def test_delete_notifies_each_deleted_key_once(root):
     try:
         keys = [key(1), key(2)]
         assert store(adapter, keys, [arena.obj((4, 1024)), arena.obj((4, 1024))])
-        assert adapter.get_usage().total_bytes_used == 2 * 3 * 4096
+        assert adapter.get_usage().total_bytes_used == 2 * 2 * 4096
         assert lookup(adapter, [key(1)]) == [True]
         adapter.delete(keys + [key(3)])
         assert rec.deleted == keys
@@ -369,7 +372,8 @@ def test_dropped_segments_are_reported_and_usage_follows_the_pool(root):
 
 def test_list_l2_keys_pages_in_store_order(root):
     arena = Arena()
-    adapter = make_adapter(root, arena.desc(), num_workers=1)
+    # One open segment: segment order is store order.
+    adapter = make_adapter(root, arena.desc(), num_workers=1, open_segments=1)
     try:
         keys = [key(i) for i in range(5)] + [key(9, model="other")]
         for k in keys:
@@ -383,7 +387,7 @@ def test_list_l2_keys_pages_in_store_order(root):
             )
             seen += page.entries
         assert [e.key for e in seen] == [k.to_encoded_object_key() for k in keys[:5]]
-        assert {e.size_bytes for e in seen} == {2 * 4096}
+        assert {e.size_bytes for e in seen} == {4096}
         assert len(list_all(adapter)) == 6
         with pytest.raises(ValueError):
             adapter.list_l2_keys(cursor="bogus")
@@ -658,8 +662,19 @@ def test_own_only_load_of_a_key_deleted_before_it_runs_misses(root, monkeypatch)
             return real(*args)
 
         monkeypatch.setattr(peers_mod, "read_object", spy)
-        entered, release = _hang_at(monkeypatch, "store.after_data")
-        a.submit_store_task([key(2)], [arena.obj((2, 8, 256, 8))])  # holds a's thread
+        assert store(a, [key(2)], [arena.obj((2, 8, 256, 8), fill=2.0)])
+        entered, release = threading.Event(), threading.Event()
+        real_read = a._pool.read
+
+        def hang_once(*args):
+            if not entered.is_set():
+                entered.set()
+                release.wait(10)
+            return real_read(*args)
+
+        monkeypatch.setattr(a._pool, "read", hang_once)
+        # holds a's only own-load thread
+        a.submit_load_task([key(2)], [arena.obj((2, 8, 256, 8))])
         assert entered.wait(10)
         tid = a.submit_load_task(k, [arena.obj((2, 8, 256, 8))])  # own: queued
         a.delete(k)
@@ -763,3 +778,48 @@ def test_a_raising_access_listener_does_not_lose_the_load_result(root):
         assert load(adapter, [key(1)], [arena.obj((2, 8, 256, 8))]) == [True]
     finally:
         adapter.close()
+
+
+def test_an_own_load_does_not_wait_for_a_store_task(root, monkeypatch):
+    """Own loads run on their own task threads: a store task stuck between
+    its writes and its publish leaves them running."""
+    arena = Arena()
+    a = make_adapter(root, arena.desc(), pool_id="a", num_workers=1)
+    release = None
+    try:
+        assert store(a, [key(1)], [arena.obj((2, 8, 256, 8), fill=1.0)])
+        entered, release = _hang_at(monkeypatch, "store.after_data")
+        a.submit_store_task([key(2)], [arena.obj((2, 8, 256, 8))])  # holds a's thread
+        assert entered.wait(10)
+        tid = a.submit_load_task([key(1)], [arena.obj((2, 8, 256, 8))])
+        deadline = time.monotonic() + 10
+        while (bitmap := a.query_load_result(tid)) is None:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert bitmap.test(0)
+    finally:
+        if release is not None:
+            release.set()
+        a.close()
+
+
+def test_open_segments_defaults_to_16(root):
+    cfg = ManifestFsL2AdapterConfig.from_dict(
+        {"root": root, "pool_id": "a", "capacity_gb": 1}
+    )
+    assert cfg.open_segments == 16
+
+
+def test_open_segments_sets_the_pool_streams_apart_from_the_workers(root):
+    arena = Arena()
+    a = make_adapter(root, arena.desc(), pool_id="a", num_workers=2, open_segments=8)
+    try:
+        assert len(a._pool._open) == 8
+        assert a._workers._max_workers == 2
+    finally:
+        a.close()
+    b = make_adapter(root, arena.desc(), pool_id="b", num_workers=3, open_segments=5)
+    try:
+        assert len(b._pool._open) == 5
+    finally:
+        b.close()

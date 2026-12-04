@@ -34,15 +34,19 @@ up)
   ;;
 mount)
   v=$2; extra=${3:-}
+  opts=vers=$v,proto=tcp,hard,rsize=1048576,wsize=1048576${extra:+,$extra}
   for i in 1 2 3 4; do
-    m=$LMC_MNT/n$i; mkdir -p $m
-    mountpoint -q $m && umount $m
-    nsenter --net=/run/netns/lmcn$i mount -t nfs -o vers=$v,proto=tcp,hard,rsize=1048576,wsize=1048576${extra:+,$extra} 10.77.0.254:$SRV $m || exit 1
+    m=$LMC_MNT/n$i
+    on_node $i "mkdir -p $m; mountpoint -q $m && umount $m; nsenter --net=/run/netns/lmcn$i mount -t nfs -o $opts $LMC_SERVER_IP:$SRV $m" || exit 1
   done
-  grep lmcdfs /proc/mounts
+  view_mounts $LMC_SERVER_IP:$SRV nfs $opts || exit 1
+  grep " $LMC_MNT/" /proc/mounts
   ;;
 umount)
-  for i in 1 2 3 4; do umount $LMC_MNT/n$i 2>/dev/null || umount -f -l $LMC_MNT/n$i 2>/dev/null; done
+  for i in 1 2 3 4; do
+    on_node $i "for k in 1 2 3 4 5; do grep -q \" $LMC_MNT/n$i \" /proc/mounts || break; umount $LMC_MNT/n$i 2>/dev/null || umount -f -l $LMC_MNT/n$i; done"
+    umount $LMC_MNT/n$i 2>/dev/null || umount -f -l $LMC_MNT/n$i 2>/dev/null
+  done
   ;;
 down)
   bash "$0" umount

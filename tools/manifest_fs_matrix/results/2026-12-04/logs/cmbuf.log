@@ -1,0 +1,4 @@
+CB_ceph_MOUNT=0
+CB ceph 8m fs_native_buf {"requests": 266, "req_per_s": 2.2, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_prefix_requests": 225, "prefix_hit_seen": 0.9556, "prefix_hit_other_server": 0.954, "prefix_hit_same_server": 0.9608, "lookup_p50_ms": 69.09, "lookup_p99_ms": 1030.44, "retrieve_p50
+CB ceph 32m fs_native_buf {"requests": 297, "req_per_s": 2.5, "errors": [], "n_errors": 0, "failed_transfers": 0, "seen_prefix_requests": 256, "prefix_hit_seen": 0.9258, "prefix_hit_other_server": 0.9463, "prefix_hit_same_server": 0.8431, "lookup_p50_ms": 92.03, "lookup_p99_ms": 1143.77, "retrieve_p
+CB_ALL_DONE

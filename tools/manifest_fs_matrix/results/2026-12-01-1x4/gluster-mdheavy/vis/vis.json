@@ -1,0 +1,104 @@
+{
+ "fs_native": {
+  "reps": [
+   {
+    "first_hit": 0,
+    "store_ok": true,
+    "visible_s": 0.078,
+    "all_hit": true,
+    "hit": 32,
+    "polls": 1,
+    "lookup_ms": 76.302
+   },
+   {
+    "first_hit": 0,
+    "store_ok": true,
+    "visible_s": 0.092,
+    "all_hit": true,
+    "hit": 32,
+    "polls": 1,
+    "lookup_ms": 90.754
+   },
+   {
+    "first_hit": 0,
+    "store_ok": true,
+    "visible_s": 0.145,
+    "all_hit": true,
+    "hit": 32,
+    "polls": 1,
+    "lookup_ms": 143.162
+   }
+  ],
+  "visible_s_med": 0.092,
+  "visible_s_max": 0.145,
+  "never_visible": 0
+ },
+ "manifest_fs": {
+  "reps": [
+   {
+    "first_hit": 0,
+    "store_ok": true,
+    "visible_s": 0.133,
+    "all_hit": true,
+    "hit": 32,
+    "polls": 7,
+    "lookup_ms": 0.091
+   },
+   {
+    "first_hit": 0,
+    "store_ok": true,
+    "visible_s": 0.023,
+    "all_hit": true,
+    "hit": 32,
+    "polls": 2,
+    "lookup_ms": 0.083
+   },
+   {
+    "first_hit": 0,
+    "store_ok": true,
+    "visible_s": 0.022,
+    "all_hit": true,
+    "hit": 32,
+    "polls": 2,
+    "lookup_ms": 0.09
+   }
+  ],
+  "visible_s_med": 0.023,
+  "visible_s_max": 0.133,
+  "never_visible": 0
+ },
+ "nixl_dyn": {
+  "reps": [
+   {
+    "first_hit": 0,
+    "store_ok": true,
+    "visible_s": 0.073,
+    "all_hit": true,
+    "hit": 32,
+    "polls": 1,
+    "lookup_ms": 70.904
+   },
+   {
+    "first_hit": 0,
+    "store_ok": true,
+    "visible_s": 0.081,
+    "all_hit": true,
+    "hit": 32,
+    "polls": 1,
+    "lookup_ms": 79.469
+   },
+   {
+    "first_hit": 0,
+    "store_ok": true,
+    "visible_s": 0.083,
+    "all_hit": true,
+    "hit": 32,
+    "polls": 1,
+    "lookup_ms": 81.504
+   }
+  ],
+  "visible_s_med": 0.081,
+  "visible_s_max": 0.083,
+  "never_visible": 0
+ }
+}
