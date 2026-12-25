@@ -629,10 +629,20 @@ impl Drop for AlignedBuf {
     }
 }
 
-/// Write one buffer with `pwrite_full`.
+/// Largest single write of `pwrite_buf`; Linux cuts any write at 2 GiB less a
+/// page, which `pwrite_full` takes for a failure.
+const WRITE_PIECE: usize = 8 << 20;
+
+/// Write one buffer with `pwrite_full`, in pieces: a big pool's compacted log
+/// has no size limit.
 pub fn pwrite_buf(fd: Fd, data: &[u8], offset: u64) -> R<()> {
-    let buf = AlignedBuf::from_bytes(data);
-    pwrite_full(fd, &[IoSlice::new(buf.as_slice())], offset, data.len())
+    let mut at = offset;
+    for piece in data.chunks(WRITE_PIECE) {
+        let buf = AlignedBuf::from_bytes(piece);
+        pwrite_full(fd, &[IoSlice::new(buf.as_slice())], at, piece.len())?;
+        at += piece.len() as u64;
+    }
+    Ok(())
 }
 
 /// `format.read_blocks`-style read of `nblocks` at block `first`.

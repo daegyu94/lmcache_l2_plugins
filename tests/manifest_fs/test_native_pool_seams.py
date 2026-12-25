@@ -798,6 +798,31 @@ def test_a_log_that_never_fits_costs_a_bounded_number_of_segments(
     pool.close()
 
 
+def test_a_long_log_is_written_in_pieces(root, io_plan):
+    """Linux cuts one write at 2 GiB less a page, so a compacted log goes out
+    in pieces of at most 8 MiB, here 2100 blocks of one long key each."""
+    piece = 8 << 20
+    pool = make_pool(root, capacity_bytes=16 * SEG)
+    skeys = ["%04d" % i + "k" * 3896 for i in range(2100)]
+    data = payload(100, 1)
+    for i in range(0, len(skeys), 100):
+        batch = [(fmt.key_hash(s), s, data, 7) for s in skeys[i : i + 100]]
+        assert pool.store(batch)[1]
+    pool.close()
+    mark = len(io_plan.calls)
+    pool = make_pool(root, capacity_bytes=16 * SEG)  # compacts the log
+    writes = [
+        c[2:] for c in io_plan.calls[mark:] if c[0] == "pwrite" and LOG.search(c[1])
+    ]
+    assert max(n for _, n in writes) == piece
+    assert writes[1][0] == piece  # the next piece starts where the first ends
+    assert sum(n for _, n in writes) >= 2100 * BLOCK
+    pool.close()
+    pool = make_pool(root, capacity_bytes=16 * SEG)
+    assert {s for _, s, _ in pool.live()} == set(skeys)
+    pool.close()
+
+
 def _fail_segment_writes(plan, err=errno.ENOSPC):
     return plan.fail("pwrite", SEG_FILE, err, times=None)
 
