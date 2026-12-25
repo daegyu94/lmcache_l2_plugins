@@ -358,7 +358,11 @@ behind store tasks. `load_priority: false` turns the limit off.
   is left for a follow-up, as it adds a read and a nested store to every
   drop and races with deletes.
 - Space: `capacity` counts whole segments, including the open ones and the
-  bytes of deleted objects until their segment drops. A segment left with
+  bytes of deleted objects until their segment drops. A segment replayed at a
+  start counts only up to the end of its last published object: nothing is
+  placed in it again, and counting its preallocated size would cost up to
+  `open_segments` segments of capacity per restart. A filesystem that
+  allocates the preallocated rest holds it beyond `capacity` until the drop. A segment left with
   nothing published (failed writes) is removed when its last writer returns.
   An unlinked segment still open on a reader (a partitioned or stuck one)
   holds its space on the filesystem until that reader closes it or is

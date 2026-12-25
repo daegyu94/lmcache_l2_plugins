@@ -1562,11 +1562,15 @@ impl OwnerPool {
             .filter(|n| format::is_seg_name(n))
             .collect();
         let segs: Vec<SegId> = {
+            // Where each segment's last published object ends.
+            let mut ends: HashMap<SegId, u64> = HashMap::new();
             let mut inner = self.inner.lock().unwrap();
             for rec in recs {
                 match rec {
                     Record::Put { khash, e, key } => {
                         if present.contains(&format::seg_name(e.seg)) {
+                            let end = ends.entry(e.seg).or_insert(0);
+                            *end = (*end).max(e.off + e.alloc());
                             inner.index_set(khash, e, Arc::from(key));
                             inner.segs_setdefault(e.seg).push(khash);
                         }
@@ -1591,12 +1595,17 @@ impl OwnerPool {
                     }
                 }
             }
-            inner.segs_in_order().map(|(s, _)| *s).collect()
+            let segs: Vec<SegId> = inner.segs_in_order().map(|(s, _)| *s).collect();
+            for seg in &segs {
+                // Not the file's size: nothing is placed in an old segment
+                // again, so the preallocated rest of one that was open would
+                // hold capacity for nothing, one segment per stream and start.
+                // A filesystem that allocates that rest (few do on ftruncate)
+                // keeps it on disk beyond the capacity until the drop.
+                inner.size_set(*seg, ends[seg]);
+            }
+            segs
         };
-        for seg in &segs {
-            let size = sys::stat_size(&sys::join(&self.dir, &format::seg_name(*seg)))?;
-            self.inner.lock().unwrap().size_set(*seg, size);
-        }
         // Segments the log no longer names: leftovers of earlier starts (or a
         // concurrent owner's, which then only misses).
         if collect {

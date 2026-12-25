@@ -376,6 +376,21 @@ def test_the_oldest_segment_drops_first_whatever_was_read(root):
     pool.close()
 
 
+def test_restarts_do_not_use_up_the_capacity(root):
+    """A segment left partly filled by a stop counts what was published in
+    it, not its preallocated size: restarts drop nothing."""
+    for i in range(8):  # the pool holds three preallocated segments
+        pool = make_pool(root)
+        assert pool.status()["used_bytes"] == i * 12288
+        assert pool.store([item(i, 9000)])[1]
+        assert pool.status()["dropped_segments"] == 0
+        pool.close()
+    pool = make_pool(root)
+    for i in range(8):
+        assert read_back(pool, item(i, 9000)) == (None, bytes(item(i, 9000)[2]))
+    pool.close()
+
+
 def test_deleted_space_returns_only_when_its_segment_drops(root):
     pool = make_pool(root)
     dropped = []
@@ -596,10 +611,16 @@ def test_random_operations_match_a_model(root):
     the index always equals the model, and every key in it loads exactly."""
     rng = random.Random(5)
     model: dict = {}
+    drops = []  # of every start: status() counts one start's
+
+    def dropped(skeys, sizes):
+        drops.append(len(skeys))
+        for s in skeys:
+            del model[key_index(s)]
 
     def open_pool():
         p = make_pool(root)
-        p.on_dropped = lambda skeys, sizes: [model.pop(key_index(s)) for s in skeys]
+        p.on_dropped = dropped
         return p
 
     pool = open_pool()
@@ -623,7 +644,7 @@ def test_random_operations_match_a_model(root):
             pool.close()
             pool = open_pool()
         assert {key_index(s) for _, s, _ in pool.live()} == set(model)
-    assert pool.status()["dropped_segments"] > 0
+    assert drops
     for it in model.values():
         assert read_back(pool, it) == (None, bytes(it[2]))
     pool.close()
