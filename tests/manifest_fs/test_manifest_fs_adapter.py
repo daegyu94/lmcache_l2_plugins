@@ -295,6 +295,41 @@ def test_wrong_layout_or_larger_buffer_is_a_miss(root):
         adapter.close()
 
 
+def test_a_store_replaces_an_object_of_another_layout(root):
+    """A server restarted with another serde finds its old objects under the
+    same keys, in a layout it cannot load: storing the key again replaces
+    them, also across a restart, and usage and events follow."""
+    arena = Arena()
+    old, new = (2, 16, 64, 8), (2, 9, 64, 8)
+    adapter = make_adapter(root, arena.desc())
+    try:
+        assert store(adapter, [key(1)], [arena.obj(old, fill=3.0)])
+    finally:
+        adapter.close()
+    adapter = make_adapter(root, arena.desc())
+    rec = Recorder()
+    adapter.set_backend_identity("plugin")
+    adapter.register_listener(rec)
+    try:
+        assert load(adapter, [key(1)], [arena.obj(new)]) == [False]
+        assert store(adapter, [key(1)], [arena.obj(new, fill=5.0)])
+        dst = arena.obj(new)
+        assert load(adapter, [key(1)], [dst]) == [True]
+        assert (dst.tensor == 5.0).all()
+        sizes = [fmt.round_up(torch.Size(s).numel() * 2, 4096) for s in (old, new)]
+        assert rec.stored == [(key(1), sizes[0]), (key(1), sizes[1])]
+        assert rec.deleted == [key(1)]
+        assert adapter.get_usage().total_bytes_used == sizes[1]
+        assert len(list_all(adapter)) == 1
+    finally:
+        adapter.close()
+    adapter = make_adapter(root, arena.desc())
+    try:
+        assert load(adapter, [key(1)], [arena.obj(new)]) == [True]
+    finally:
+        adapter.close()
+
+
 def test_corrupt_own_object_is_a_miss_and_is_deleted(root):
     """Self-heal: the load deletes the own object that failed validation and
     tells LMCache, so its usage and listeners follow."""

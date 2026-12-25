@@ -612,16 +612,18 @@ struct Inner {
 }
 
 impl Inner {
-    fn index_set(&mut self, k: KeyHash, e: Entry, skey: Arc<str>) {
+    /// Returns the entry it replaces.
+    fn index_set(&mut self, k: KeyHash, e: Entry, skey: Arc<str>) -> Option<Entry> {
         match self.index.get_mut(&k) {
             Some(s) => {
-                s.e = e;
                 s.skey = skey;
+                Some(std::mem::replace(&mut s.e, e))
             }
             None => {
                 let ord = self.next_ord;
                 self.next_ord += 1;
                 self.index.insert(k, Slot { e, skey, ord });
+                None
             }
         }
     }
@@ -1082,7 +1084,13 @@ impl OwnerPool {
                     return Ok((Vec::new(), false));
                 }
                 for it in &items[n..] {
-                    if inner.index.contains_key(&it.khash) {
+                    // An object of another layout is no copy of this one: no
+                    // load can take it, so this store replaces it.
+                    if inner
+                        .index
+                        .get(&it.khash)
+                        .is_some_and(|s| s.e.length == it.src.len() as u64 && s.e.fmt_fp == it.fp)
+                    {
                         n += 1;
                         continue;
                     }
@@ -1793,9 +1801,16 @@ impl OwnerPool {
             // Indexed under the log lock, so a rotation never misses them.
             let mut inner = self.inner.lock().unwrap();
             for b in &group {
+                let (mut old_skeys, mut old_sizes) = (Vec::new(), Vec::new());
                 for (k, s, e) in &b.puts {
-                    inner.index_set(*k, *e, s.clone());
+                    if let Some(old) = inner.index_set(*k, *e, s.clone()) {
+                        old_skeys.push(s.clone());
+                        old_sizes.push(old.alloc());
+                    }
                     inner.segs_setdefault(e.seg).push(*k);
+                }
+                if !old_skeys.is_empty() {
+                    inner.events.push_back(("deleted", old_skeys, old_sizes));
                 }
                 if !b.puts.is_empty() {
                     let skeys = b.puts.iter().map(|(_, s, _)| s.clone()).collect();
