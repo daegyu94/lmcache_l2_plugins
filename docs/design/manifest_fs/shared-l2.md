@@ -471,12 +471,20 @@ disable client caching, Lustre `flock`).
 - Hit feedback: remote hits do not keep an object across its segment's drop;
   a reader-appended hit record would recover the 2 to 3 points both owner-only
   designs lose against a global view (simulation).
-- A store under an existing key whose object has another length
+- **What validation cannot see:** it proves that the bytes are the ones stored
+  under a key, not that this server reads them as their writer meant them.
+  LMCache's serde wrapper sits above the adapter, so fp8 `e4m3fn` and `e5m2`
+  objects have equal lengths and fingerprints and load as wrong KV under each
+  other's setting; with another AES key the load passes here and fails above,
+  on every hit. `content_tag` puts that context into the storage key (`@tag@`
+  before it, no format change): objects of another tag are misses, are not
+  reported to LMCache, and leave by FIFO. LMCache does not pass the serde
+  config to a plugin, so the operator sets it.
+- Without a tag, a store under an existing key whose object has another length
   or fingerprint (raw to fp8, say) replaces it: a later PUT of a key wins in a
   replay and in the readers. Skipping it as already stored left the key a hit
   whose loads all fail until its segment dropped.
-- One model layout and one serde config per namespace (the layout
-  fingerprint cannot see serde settings). More than 32 servers: one namespace
+- More than 32 servers: one namespace
   per model or rack.
 - Server-side state grows with segments: every reader may hold an fd per
   segment it read from (NFSv4 open state, CephFS caps). Segments are at least

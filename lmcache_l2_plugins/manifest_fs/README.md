@@ -83,6 +83,7 @@ lmcache server ... --l2-adapter '{
 | `io_threads` | 64 | Reads and writes of one batch in flight, and the task threads for loads from other pools |
 | `load_priority` | true | While object reads run, at most `io_threads / 8` (at least 2) object writes run at once: loads are on a request's critical path, stores are not |
 | `max_task_age_s` | 240 | A store task this old publishes nothing, and a load task this old reads nothing into L1: LMCache may then reuse the task's L1 buffers. Keep it below the L1 `read_ttl_seconds` (default 300) |
+| `content_tag` | "" | Names what gives stored bytes their meaning beyond the layout: serde settings, encryption key id, weights version (for example `fp8-e4m3fn` or `aes-key2`). Servers with different tags can share a namespace; objects of another tag are misses |
 
 - Set `shared: true` when several servers mount `root`.
 - The pool evicts by itself; it needs no `eviction` config (LMCache's eviction
@@ -167,10 +168,9 @@ Settings that keep hits high:
 - No dedup across owners, and each owner's eviction sees only its own loads.
 - The checks are not a MAC: anyone who can write `root` can inject KV. Use one
   namespace per tenant.
-- One model layout and one serde config per namespace (the layout
-  fingerprint cannot see serde settings).
-- `clear()` is not implemented. After a weight update under unchanged keys,
-  use a new namespace (or a weight version in the cache key).
+- The adapter cannot see serde settings or weights versions. When either
+  changes under unchanged keys, change `content_tag` on the servers.
+- `clear()` is not implemented.
 
 ## Tests
 

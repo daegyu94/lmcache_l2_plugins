@@ -80,6 +80,7 @@ init_logger("lmcache_l2_plugins.manifest_fs")
 logger = logging.getLogger(__name__)
 
 _POOL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
+_CONTENT_TAG = re.compile(r"[A-Za-z0-9._-]{0,64}")
 _MIN_L1_ALIGN = 4096
 # How long close() waits for running tasks before it gives up on them.
 CLOSE_WAIT_S = 30.0
@@ -95,7 +96,7 @@ def fmt_fingerprint(metadata: Any) -> int:
     format, so two objects of equal length but different layout differ.
     Under a serde wrapper the adapter sees only the serialized ``uint8``
     buffer, so serde settings of equal output size (fp8 ``e4m3fn`` vs
-    ``e5m2``) are not told apart: a namespace needs one serde config.
+    ``e5m2``) are not told apart: ``content_tag`` must name them.
     """
     shapes = metadata.shapes if metadata.shapes is not None else [metadata.shape]
     dtypes = metadata.dtypes if metadata.dtypes is not None else [metadata.dtype]
@@ -168,10 +169,6 @@ class _LoadListener:
         self.adapter._notify_keys_accessed([self.keys[i] for i in idx])
 
 
-def _hash(key: ObjectKey) -> bytes:
-    return native.key_hash(encode_storage_key(key))
-
-
 def _order(e: native.Entry) -> tuple[int, int, int, int]:
     """Listing order and cursor: segment (epoch, number, nonce), then offset."""
     return (e.seg[0], e.seg[2], e.seg[1], e.off)
@@ -221,6 +218,7 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
         sync_log: bool = True,
         load_priority: bool = True,
         max_task_age_s: float = 240.0,
+        content_tag: str = "",
     ) -> None:
         super().__init__()
         self.root = root
@@ -234,6 +232,7 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
         self.sync_log = sync_log
         self.load_priority = load_priority
         self.max_task_age_s = max_task_age_s
+        self.content_tag = content_tag
 
     @classmethod
     def from_dict(cls, d: dict) -> "ManifestFsL2AdapterConfig":
@@ -253,6 +252,9 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
             )
         if "capacity_gb" not in d:
             raise ValueError("capacity_gb is required")
+        content_tag = d.get("content_tag", "")
+        if not isinstance(content_tag, str) or not _CONTENT_TAG.fullmatch(content_tag):
+            raise ValueError("content_tag must be 0-64 characters of [A-Za-z0-9._-]")
         return cls(
             root=root,
             pool_id=pool_id,
@@ -265,6 +267,7 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
             sync_log=_bool(d, "sync_log", True),
             load_priority=_bool(d, "load_priority", True),
             max_task_age_s=_positive(d, "max_task_age_s", 240.0, float),
+            content_tag=content_tag,
         )
 
     @classmethod
@@ -300,6 +303,9 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
             "reads nothing into L1 once its task is this old, as LMCache may "
             "then reuse the task's L1 buffers; keep it below the L1 "
             "read_ttl_seconds, 300 by default (default 240)\n"
+            "- content_tag (str): names what gives stored bytes their meaning "
+            "beyond the layout, such as serde settings, encryption key id or "
+            'weights version; objects of another tag are misses (default "")\n'
             "Set shared: true on the outer plugin entry when several "
             "servers mount the same root."
         )
@@ -341,6 +347,9 @@ class ManifestFsL2Adapter(L2AdapterInterface):
                 "manifest_fs uses O_DIRECT and needs l1 align_bytes >= %d, got %d"
                 % (_MIN_L1_ALIGN, l1_memory_desc.align_bytes)
             )
+        # A storage key starts with the model name, so no untagged one starts
+        # with "@".
+        self._tag = "@%s@" % config.content_tag if config.content_tag else ""
         n = native.setup()
         with ExitStack() as undo:  # releases what was opened if a step fails
             self._pool = native.OwnerPool(
@@ -385,10 +394,10 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         # All come from the pool in index order: a key's deletion is never
         # reported before its store.
         self._pool.on_stored = lambda skeys, sizes: self._notify_keys_stored(
-            [decode_storage_key(s) for s in skeys], sizes
+            *self._decode(skeys, sizes)
         )
         self._pool.on_deleted = self._pool.on_dropped = lambda skeys, sizes: (
-            self._notify_keys_deleted([decode_storage_key(s) for s in skeys], sizes)
+            self._notify_keys_deleted(*self._decode(skeys, sizes))
         )
         self._announced = False  # recovered objects, once the identity is set
         self._tags = MemoryTags(MemorySegment.STORAGE, MemoryResidency.LOCAL)
@@ -438,7 +447,7 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         try:
             skeys, bufs, fps = [], [], []
             for key, obj in zip(keys, objects, strict=True):
-                skeys.append(encode_storage_key(key))
+                skeys.append(self._encode(key))
                 bufs.append(obj.byte_array)
                 fps.append(fingerprint(obj.metadata))
         except Exception as e:
@@ -472,7 +481,7 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         skeys = []
         try:
             for key in keys:
-                skeys.append(encode_storage_key(key))
+                skeys.append(self._encode(key))
         except Exception as e:
             return self._engine.lookup(skeys, len(keys), _why(e))
         return self._engine.lookup(skeys)
@@ -498,7 +507,7 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         there is no fallback to another copy. A task with any key
         not in this pool runs on the threads for other pools.
         """
-        skeys = [encode_storage_key(k) for k in keys]
+        skeys = [self._encode(k) for k in keys]
         try:
             pairs = list(zip(keys, objects, strict=True))
         except ValueError as e:
@@ -546,11 +555,11 @@ class ManifestFsL2Adapter(L2AdapterInterface):
             # In place of the changes not reported yet: a store or delete in
             # flight is counted once, in the snapshot or after it.
             self._announced = True
-            if live:
-                self._notify_keys_stored(
-                    [decode_storage_key(s) for _, s, _ in live],
-                    [e.alloc for _, _, e in live],
-                )
+            keys, sizes = self._decode(
+                [s for _, s, _ in live], [e.alloc for _, _, e in live]
+            )
+            if keys:
+                self._notify_keys_stored(keys, sizes)
 
         self._pool.announce(announce)
 
@@ -564,11 +573,11 @@ class ManifestFsL2Adapter(L2AdapterInterface):
     # Changes before the identity is set are in its one announcement of the
     # live objects; reporting them as well would count them twice.
     def _notify_keys_stored(self, keys: list[ObjectKey], sizes: list[int]) -> None:
-        if self._announced:
+        if self._announced and keys:
             super()._notify_keys_stored(keys, sizes)
 
     def _notify_keys_deleted(self, keys: list[ObjectKey], sizes: list[int]) -> None:
-        if self._announced:
+        if self._announced and keys:
             super()._notify_keys_deleted(keys, sizes)
 
     def _notify_keys_accessed(self, keys: list[ObjectKey]) -> None:
@@ -582,7 +591,9 @@ class ManifestFsL2Adapter(L2AdapterInterface):
     def delete(self, keys: list[ObjectKey]) -> None:
         """Delete own objects (space returns when their segment drops)."""
         # Reported through on_deleted, in index order.
-        self._pool.delete(list(dict.fromkeys(_hash(k) for k in keys)))
+        self._pool.delete(
+            list(dict.fromkeys(native.key_hash(self._encode(k)) for k in keys))
+        )
 
     def list_l2_keys(
         self,
@@ -609,9 +620,9 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         entries: list[KeyEntry] = []
         last = None
         for _, skey, e in sorted(self._pool.live(), key=lambda x: _order(x[2])):
-            if _order(e) <= after:
+            if _order(e) <= after or not self._ours(skey):
                 continue
-            key = decode_storage_key(skey)
+            key = decode_storage_key(skey[len(self._tag) :])
             if model_name is not None and key.model_name != model_name:
                 continue
             if len(entries) == page_size:
@@ -686,11 +697,30 @@ class ManifestFsL2Adapter(L2AdapterInterface):
     # Internals
     # ------------------------------------------------------------------
 
+    def _encode(self, key: ObjectKey) -> str:
+        """The key's name in the pool: its storage key after the content tag."""
+        return self._tag + encode_storage_key(key)
+
+    def _ours(self, skey: str) -> bool:
+        return skey.startswith(self._tag) if self._tag else skey[:1] != "@"
+
+    def _decode(
+        self, skeys: list[str], sizes: list[int]
+    ) -> tuple[list[ObjectKey], list[int]]:
+        """Keys and sizes of the objects of this content tag.
+
+        Objects an earlier start left under another tag are not reported to
+        LMCache, which cannot load them; FIFO eviction reclaims them.
+        """
+        ours = [(s, n) for s, n in zip(skeys, sizes, strict=True) if self._ours(s)]
+        return (
+            [decode_storage_key(s[len(self._tag) :]) for s, _ in ours],
+            [n for _, n in ours],
+        )
+
     def _live_keys(self) -> tuple[list[ObjectKey], list[int]]:
         live = self._pool.live()
-        return [decode_storage_key(s) for _, s, _ in live], [
-            e.alloc for _, _, e in live
-        ]
+        return self._decode([s for _, s, _ in live], [e.alloc for _, _, e in live])
 
 
 def _bitmap(result: Optional[tuple[int, list[int]]]) -> Bitmap | None:

@@ -224,6 +224,7 @@ def test_loader_builds_the_typed_config(root):
             "max_task_age_s": float("inf"),
         },
         {"root": "/x", "pool_id": "a", "capacity_gb": float("nan")},
+        {"root": "/x", "pool_id": "a", "capacity_gb": 1, "content_tag": "a@b"},
     ],
 )
 def test_invalid_config_is_rejected(fields):
@@ -328,6 +329,53 @@ def test_a_store_replaces_an_object_of_another_layout(root):
         assert load(adapter, [key(1)], [arena.obj(new)]) == [True]
     finally:
         adapter.close()
+
+
+def test_objects_of_another_content_tag_are_misses(root):
+    """Equal keys and layouts under two tags are two objects, in the own pool
+    after a restart and in a peer's; LMCache hears only of its own tag's."""
+    arena = Arena()
+    shape = (2, 16, 64, 8)
+    adapter = make_adapter(root, arena.desc(), content_tag="fp8-e4m3fn")
+    try:
+        assert store(adapter, [key(1), key(2)], [arena.obj(shape, fill=3.0)] * 2)
+        assert load(adapter, [key(1)], [arena.obj(shape)]) == [True]
+        assert [e.key.to_object_key() for e in list_all(adapter)] == [key(1), key(2)]
+    finally:
+        adapter.close()
+
+    for tag in ("fp8-e5m2", ""):
+        adapter = make_adapter(root, arena.desc(), content_tag=tag)
+        rec = Recorder()
+        adapter.set_backend_identity("plugin")
+        adapter.register_listener(rec)
+        try:
+            assert lookup(adapter, [key(1)]) == [False]
+            assert load(adapter, [key(1)], [arena.obj(shape)]) == [False]
+            assert list_all(adapter) == rec.stored == []
+            assert store(adapter, [key(1)], [arena.obj(shape, fill=5.0)])
+            dst = arena.obj(shape)
+            assert load(adapter, [key(1)], [dst]) == [True]
+            assert (dst.tensor == 5.0).all()
+            assert [k for k, _ in rec.stored] == [key(1)]
+            adapter.delete([key(1), key(2)])  # key(2) exists under the old tag
+            assert rec.deleted == [key(1)]
+        finally:
+            adapter.close()
+
+    old = make_adapter(root, arena.desc(), content_tag="fp8-e4m3fn")
+    peers = [
+        make_adapter(root, arena.desc(), pool_id=p, content_tag=t, refresh_ms=20)
+        for p, t in (("b", "fp8-e4m3fn"), ("c", "fp8-e5m2"))
+    ]
+    try:
+        _wait_peer_lookup(peers[0], [key(2)])
+        assert load(peers[0], [key(2)], [arena.obj(shape)]) == [True]
+        time.sleep(0.3)  # several refreshes of the peer that must not see it
+        assert lookup(peers[1], [key(2)]) == [False]
+    finally:
+        for a in (old, *peers):
+            a.close()
 
 
 def test_corrupt_own_object_is_a_miss_and_is_deleted(root):
