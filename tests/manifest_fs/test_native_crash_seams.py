@@ -37,6 +37,7 @@ def _power_loss_child(root, journal, point, nth, nops, sync_log, background):
             "nops": nops,
             "sync_log": sync_log,
             "background": background,
+            "object_reuse": False,
         },
     )
     lines = [ln.split() for ln in out.splitlines() if ln]

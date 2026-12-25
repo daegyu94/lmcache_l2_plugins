@@ -160,7 +160,7 @@ def gate():
         threading.Event().wait()  # until die() kills the process
 
 
-pool = make_pool(root, sync_log=%(sync_log)s)
+pool = make_pool(root, sync_log=%(sync_log)s, object_reuse=%(object_reuse)s)
 pool_mod.fault_hook = die
 rng = random.Random(1)
 alive = []
@@ -244,6 +244,7 @@ def power_loss_child(
     nops: int,
     sync_log: bool = True,
     background: bool = False,
+    object_reuse: bool = False,
 ):
     """Run the power-loss workload in a child that journals every write.
 
@@ -267,6 +268,7 @@ def power_loss_child(
             "nops": nops,
             "sync_log": sync_log,
             "background": background,
+            "object_reuse": object_reuse,
         },
     )
     lines = [ln.split() for ln in out.splitlines() if ln]

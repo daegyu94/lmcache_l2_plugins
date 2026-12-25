@@ -720,11 +720,12 @@ impl Inner {
         live.sort_unstable();
         let mut next: HashMap<SegId, u64> = self.seg_size.keys().map(|s| (*s, 0)).collect();
         for (seg, off, len) in live {
-            let at = next.insert(seg, off + len).unwrap_or(0);
-            self.add_hole(seg, at, off - at);
+            let at = next.get(&seg).copied().unwrap_or(0);
+            next.insert(seg, at.max(off + len));
+            self.add_hole(seg, at, off.saturating_sub(at));
         }
         for (seg, at) in next {
-            self.add_hole(seg, at, self.seg_size[&seg] - at);
+            self.add_hole(seg, at, self.seg_size[&seg].saturating_sub(at));
         }
     }
 
@@ -1571,9 +1572,14 @@ impl OwnerPool {
             skey
         };
         self.commit(&Batch::new(vec![format::encode_del(khash, e)], Vec::new()))?;
-        if self.object_reuse && self.seg_fd(e.seg).is_ok() {
-            // Not in a segment whose file is gone.
-            self.inner.lock().unwrap().free_slot(khash, e);
+        if self.object_reuse {
+            let file = self.seg_fd(e.seg);
+            let mut inner = self.inner.lock().unwrap();
+            match file {
+                // The segment's file is gone: nothing can go there.
+                Err(err) if err.errno == libc::ENOENT => inner.drop_holes(e.seg),
+                _ => inner.free_slot(khash, e),
+            }
         }
         self.report();
         Ok(Some(skey))
@@ -1907,6 +1913,11 @@ impl OwnerPool {
             None => true,
             Some((seg, next)) => next + size > inner.seg_size[&seg],
         };
+        if need_new && self.object_reuse {
+            if let Some((seg, next)) = inner.open[slot].take() {
+                inner.add_hole(seg, next, inner.seg_size[&seg] - next);
+            }
+        }
         // Above a capacity that was lowered, segments drop first.
         if need_new && inner.used_bytes <= self.capacity_bytes {
             if let Some((seg, off)) = inner.take_hole(size) {

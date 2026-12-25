@@ -6,8 +6,11 @@ the object's bytes or a miss."""
 # Standard
 import os
 import random
+import threading
+import time
 
 # Third Party
+import diskfmt as fmt
 from manifest_fs_helpers import (
     MiB,
     QUARTER,
@@ -17,11 +20,16 @@ from manifest_fs_helpers import (
     key_index,
     make_pool,
     pool_files,
+    power_loss,
+    power_loss_child,
     read_back,
+    read_journal,
+    size_of,
 )
 import pytest
 
 # First Party
+from lmcache_l2_plugins.manifest_fs import native
 from lmcache_l2_plugins.manifest_fs.native import PeerSet
 
 FULL = 12  # objects of QUARTER bytes that fill make_pool's three segments
@@ -186,9 +194,6 @@ def test_a_later_start_stops_an_owner_that_reuses(root):
     reuse: it cannot keep overwriting objects of the new owner."""
     a = make_pool(root, object_reuse=True)
     put(a, range(FULL))
-    # First Party
-    from lmcache_l2_plugins.manifest_fs import native
-
     native._owned.clear()  # fcntl locks do not conflict within one process
     b = make_pool(root, object_reuse=True)
     assert not a.store([item(60, QUARTER)])[1]
@@ -229,7 +234,8 @@ def test_mixed_sizes_never_overlap_or_exceed_the_capacity(root, seed):
         assert pool.status()["used_bytes"] <= pool.capacity_bytes
     assert pool.status()["reused_slots"] > 0
     check_all(pool, size)
-    assert sum(os.path.getsize(os.path.join(pool.dir, f)) for f in pool_files(root, kind="seg.")) <= pool.capacity_bytes
+    files = [os.path.join(pool.dir, f) for f in pool_files(root, kind="seg.")]
+    assert sum(map(os.path.getsize, files)) <= pool.capacity_bytes
     pool.close()
 
 
@@ -242,4 +248,107 @@ def test_a_smaller_capacity_shrinks_the_pool(root):
         put(pool, [i])
     assert pool.status()["used_bytes"] <= pool.capacity_bytes
     check_all(pool)
+    pool.close()
+
+
+def test_the_rest_of_a_full_segment_is_reused(root):
+    """Three objects of 600 kB leave room for one of 200 kB in each segment."""
+    pool = make_pool(root, object_reuse=True)
+    put(pool, range(9), 600 << 10)
+    put(pool, [20, 21], 200 << 10)
+    assert keys_of(pool) == {*range(9), 20, 21}
+    assert pool.status()["dropped_segments"] == 0
+    pool.close()
+
+
+def test_a_segment_whose_file_is_gone_is_not_reused(root):
+    pool = make_pool(root, object_reuse=True)
+    put(pool, range(8))
+    gone = pool.lookup(item(0, 1)[0])
+    pool.delete([item(1, 1)[0]])  # a hole next to it
+    pool.close()
+    pool = make_pool(root, object_reuse=True)
+    (path,) = [
+        os.path.join(pool.dir, f)
+        for f in pool_files(root, kind="seg.")
+        if f == fmt.seg_name(gone.seg)
+    ]
+    os.unlink(path)
+    assert read_back(pool, item(0, QUARTER))[0] == "absent"
+    pool.discard(item(0, 1)[0], gone)
+    for i in range(20, 24):
+        put(pool, [i])
+    pool.close()
+
+
+def test_churn_race_never_returns_wrong_bytes(root):
+    """Two threads replace objects in place under own and peer reads."""
+    pool = make_pool(root, object_reuse=True, streams=2)
+    peers = PeerSet(root, "r", 0.003)
+    n, stop, counts = [0], threading.Event(), {"ok": 0, "miss": 0, "wrong": 0}
+    lock = threading.Lock()
+
+    def writer():
+        while not stop.is_set():
+            with lock:
+                i = n[0]
+                n[0] += 2
+            pool.store([item(i, QUARTER // 2), item(i + 1, QUARTER // 2)])
+
+    def reader(seed, own):
+        rng = random.Random(seed)
+        while not stop.is_set():
+            it = item(max(0, n[0] - rng.randrange(1, 30)), QUARTER // 2)
+            if own:
+                reason, got = read_back(pool, it)
+            else:
+                got = bytearray(QUARTER // 2)
+                reason = peers.read(it[0], got, 7)
+            kind = "miss" if reason else "ok" if got == it[2] else "wrong"
+            with lock:
+                counts[kind] += 1
+
+    ts = [threading.Thread(target=writer) for _ in range(2)]
+    ts += [threading.Thread(target=reader, args=(s, s % 2)) for s in range(4)]
+    for t in ts:
+        t.start()
+    time.sleep(3)
+    stop.set()
+    for t in ts:
+        t.join(30)
+    assert counts["wrong"] == 0 and counts["ok"] > 0, counts
+    st = pool.status()
+    assert st["reused_slots"] > 20 and st["dropped_segments"] == 0
+    peers.close()
+    pool.close()
+
+
+@pytest.mark.parametrize("p_lose", [0.0, 0.3, 1.0])
+@pytest.mark.parametrize(
+    "point, nth, background",
+    [
+        ("store.after_data", 60, False),
+        ("store.after_put", 60, False),
+        ("rotate.log_written", 6, True),
+    ],
+)
+def test_power_loss_never_returns_wrong_bytes(
+    root, tmp_path, point, nth, background, p_lose
+):
+    """Sectors of an overwrite may land over a live object, in any order."""
+    journal = str(tmp_path / "journal")
+    _, live = power_loss_child(
+        root, journal, point, nth, 80, background=background, object_reuse=True
+    )
+    dst = str(tmp_path / "after")
+    power_loss(read_journal(journal), root, dst, p_lose, 0)
+    pool = make_pool(dst, object_reuse=True)
+    for end in (80, 140):
+        for i in range(end):
+            reason, got = read_back(pool, item(i, size_of(i)))
+            assert reason is not None or got == bytes(item(i, size_of(i))[2])
+            assert reason is None or p_lose or i not in live or end > 80
+        for i in range(end, 140):
+            pool.store([item(i, size_of(i))])
+    assert pool.status()["reused_slots"] > 0
     pool.close()
