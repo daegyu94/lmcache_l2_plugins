@@ -73,18 +73,20 @@ pub static LIVE_CHUNK: Knob = Knob::int("LIVE_CHUNK", 256);
 // the log, and a read past 0x7ffff000 bytes returns short, which ends a
 // replay early.
 pub static READ_MAX_BLOCKS: Knob = Knob::int("READ_MAX_BLOCKS", 2048);
+pub static MIN_SEGMENT_BYTES: Knob = Knob::int("MIN_SEGMENT_BYTES", 64 << 20);
 // peer set
 pub static PEERS_PER_TICK: Knob = Knob::int("PEERS_PER_TICK", 16);
 pub static MAX_PEERS: Knob = Knob::int("MAX_PEERS", 32);
 pub static DISCOVER_TICKS: Knob = Knob::int("DISCOVER_TICKS", 10);
 
-pub static KNOBS: [&Knob; 9] = [
+pub static KNOBS: [&Knob; 10] = [
     &LOG_MIN_BLOCKS,
     &CLOSE_LOG_WAIT_S,
     &ROTATE_RETRY_S,
     &BACKGROUND_ROTATE_KEYS,
     &LIVE_CHUNK,
     &READ_MAX_BLOCKS,
+    &MIN_SEGMENT_BYTES,
     &PEERS_PER_TICK,
     &MAX_PEERS,
     &DISCOVER_TICKS,

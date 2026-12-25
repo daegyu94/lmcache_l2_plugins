@@ -30,7 +30,6 @@ use crate::testing::{self, HookFailed};
 use crate::CallbackError;
 
 pub const SEGMENTS_PER_POOL: u64 = 128;
-pub const MIN_SEGMENT_BYTES: u64 = 64 << 20;
 pub const MAX_SEGMENT_BYTES: u64 = 1 << 30;
 const B: u64 = BLOCK as u64;
 
@@ -134,6 +133,10 @@ pub struct PoolConfig {
     /// A full pool overwrites its least recently used objects in place,
     /// instead of dropping its oldest segment.
     pub object_reuse: bool,
+    /// `object_reuse`: how old a healthy peer's view of this pool can be. A
+    /// range is overwritten that long after its DEL was logged, if others are
+    /// free.
+    pub peer_lag_s: f64,
     pub guard: Arc<dyn OwnedGuard>,
 }
 
@@ -624,11 +627,29 @@ struct Inner {
     holes: BTreeMap<(SegId, u64), u64>,
     /// The same ranges, `(length, segment, offset)`.
     by_len: BTreeSet<(u64, SegId, u64)>,
-    hole_bytes: u64,
     /// DELs of retired objects, for the next log append. It comes before the
     /// PUT of anything stored in their ranges: that PUT's append takes them.
     dels: Vec<Vec<u8>>,
     reused_slots: u64,
+    /// Hits of other servers that kept an object here.
+    peer_hits: u64,
+    /// Ranges retired ahead whose DEL waits for the next append.
+    unlogged: Vec<(SegId, u64, u64)>,
+    /// Ranges whose DEL (or replacing PUT) is in the log, `(ready_at, ...)`,
+    /// oldest first: peers may still list them until `ready_at`.
+    cooling: VecDeque<(f64, SegId, u64, u64)>,
+    /// `(time, bytes)` of the reuses of the last `lead` seconds, and their sum.
+    recent: VecDeque<(f64, u64)>,
+    recent_bytes: u64,
+    /// `PoolConfig::peer_lag_s`.
+    lead: f64,
+    /// Peers' objects this server hit, for its next append (`note_hits`);
+    /// the order of their last hits, from `next_tick`.
+    hits: HashMap<KeyHash, (u64, Entry)>,
+    /// When the last append ended.
+    appended_at: f64,
+    /// Segments nothing is placed in again (a failed write, a missing file).
+    barred: HashSet<SegId>,
 }
 
 impl Inner {
@@ -652,10 +673,9 @@ impl Inner {
     }
 
     fn add_hole(&mut self, seg: SegId, mut off: u64, mut len: u64) {
-        if len == 0 || !self.seg_size.contains_key(&seg) {
+        if len == 0 || !self.seg_size.contains_key(&seg) || self.barred.contains(&seg) {
             return;
         }
-        self.hole_bytes += len;
         if let Some((&(s, o), &l)) = self.holes.range(..(seg, off)).next_back() {
             if s == seg && o + l == off {
                 self.unlist_hole(seg, o);
@@ -681,20 +701,53 @@ impl Inner {
         if !self.reuse {
             return; // its space comes back with its segment
         }
+        self.unlist_key(k, e);
+        // Its DEL or the PUT that replaced it is in the log now.
+        if self.seg_size.contains_key(&e.seg) && !self.barred.contains(&e.seg) {
+            self.cooling
+                .push_back((monotonic() + self.lead, e.seg, e.off, e.alloc()));
+        }
+    }
+
+    fn unlist_key(&mut self, k: &KeyHash, e: &Entry) {
         if let Some(sk) = self.segs.get_mut(&e.seg) {
             if let Some(i) = sk.keys.iter().position(|x| x == k) {
                 sk.keys.remove(i);
             }
         }
-        self.add_hole(e.seg, e.off, e.alloc());
+    }
+
+    /// Bytes of free ranges that can hold objects of `size` bytes.
+    fn usable(&self, size: u64) -> u64 {
+        let fit = |len: u64| len / size * size;
+        self.by_len
+            .range((size, (0, 0, 0), 0)..)
+            .map(|h| fit(h.0))
+            .chain(self.cooling.iter().map(|c| fit(c.3)))
+            .chain(self.unlogged.iter().map(|c| fit(c.2)))
+            .sum()
     }
 
     /// The smallest hole of at least `size` bytes; the rest of it stays one.
+    /// With none, the range that has cooled longest and fits is used early.
     fn take_hole(&mut self, size: u64) -> Option<(SegId, u64)> {
+        let now = monotonic();
+        while self.cooling.front().is_some_and(|c| c.0 <= now) {
+            let (_, seg, off, len) = self.cooling.pop_front().unwrap();
+            self.add_hole(seg, off, len);
+        }
+        if !self.fits(size) {
+            if let Some(i) = self.cooling.iter().position(|c| c.3 >= size) {
+                let (_, seg, off, len) = self.cooling.remove(i).unwrap();
+                self.add_hole(seg, off, len);
+            } else if let Some(i) = self.unlogged.iter().position(|c| c.2 >= size) {
+                let (seg, off, len) = self.unlogged.remove(i);
+                self.add_hole(seg, off, len);
+            }
+        }
         let first = (size, (0, 0, 0), 0);
         let &(len, seg, off) = self.by_len.range(first..).next()?;
         self.unlist_hole(seg, off);
-        self.hole_bytes -= len;
         self.add_hole(seg, off + size, len - size);
         Some((seg, off))
     }
@@ -710,7 +763,20 @@ impl Inner {
             .map(|(h, _)| h.1)
             .collect();
         for off in at {
-            self.hole_bytes -= self.unlist_hole(seg, off).unwrap_or(0);
+            self.unlist_hole(seg, off);
+        }
+        self.cooling.retain(|c| c.1 != seg);
+        self.unlogged.retain(|c| c.0 != seg);
+    }
+
+    /// Nothing is placed in `seg` again; it drops first when room is needed.
+    fn bar(&mut self, seg: SegId) {
+        if self.reuse && self.seg_size.contains_key(&seg) {
+            self.barred.insert(seg);
+            self.drop_holes(seg);
+            for o in &mut self.open {
+                *o = o.filter(|c| c.0 != seg);
+            }
         }
     }
 
@@ -734,16 +800,74 @@ impl Inner {
     }
 
     /// Forget the least recently used object and free its range.
-    fn retire_one(&mut self) -> bool {
-        let Some((_, k)) = self.lru.pop_first() else {
-            return false;
-        };
-        let s = self.index.remove(&k).expect("lru lists indexed keys");
-        self.free_slot(&k, &s.e);
-        self.dels.push(format::encode_del(&k, &s.e));
+    fn retire_one(&mut self, ahead: bool) -> Option<u64> {
+        let (_, k) = self.lru.pop_first()?;
+        Some(self.retire_key(&k, ahead))
+    }
+
+    fn retire_key(&mut self, k: &KeyHash, ahead: bool) -> u64 {
+        let s = self.index_remove(k).expect("lru lists indexed keys");
+        self.unlist_key(k, &s.e);
+        if ahead && self.seg_size.contains_key(&s.e.seg) && !self.barred.contains(&s.e.seg) {
+            self.unlogged.push((s.e.seg, s.e.off, s.e.alloc()));
+        } else {
+            self.add_hole(s.e.seg, s.e.off, s.e.alloc());
+        }
+        self.dels.push(format::encode_del(k, &s.e));
         self.events
             .push_back(("dropped", vec![s.skey], vec![s.e.alloc()]));
         self.freed += 1;
+        s.e.alloc()
+    }
+
+    /// Grow the largest hole of a segment that can hold `size` bytes until it
+    /// does, retiring the colder of its two neighbours each time.
+    fn widen(&mut self, size: u64) -> bool {
+        let Some(&(len, seg, off)) = self
+            .by_len
+            .iter()
+            .rev()
+            .find(|h| self.seg_size.get(&h.1).is_some_and(|s| *s >= size))
+        else {
+            return false;
+        };
+        let mut live: Vec<(u64, u64, u64, KeyHash)> = self
+            .segs
+            .get(&seg)
+            .into_iter()
+            .flat_map(|sk| sk.keys.iter())
+            .filter_map(|k| {
+                let s = self.index.get(k)?;
+                (s.e.seg == seg).then(|| (s.e.off, s.e.alloc(), s.tick, *k))
+            })
+            .collect();
+        live.sort_unstable();
+        live.dedup();
+        let (mut lo, mut hi) = (off, off + len);
+        while hi - lo < size {
+            let l = live.iter().find(|o| o.0 + o.1 == lo).copied();
+            let r = live.iter().find(|o| o.0 == hi).copied();
+            let pick = match (l, r) {
+                (Some(a), Some(b)) => {
+                    if a.2 <= b.2 {
+                        a
+                    } else {
+                        b
+                    }
+                }
+                (Some(a), None) | (None, Some(a)) => a,
+                (None, None) => return false, // a range being written, or the ends
+            };
+            self.retire_key(&pick.3, false);
+            live.retain(|o| o.3 != pick.3);
+            let (&(_, o), &l2) = self
+                .holes
+                .range(..=(seg, lo.min(pick.0)))
+                .next_back()
+                .expect("the hole just widened");
+            lo = o;
+            hi = o + l2;
+        }
         true
     }
 
@@ -807,6 +931,7 @@ impl Inner {
     fn size_pop(&mut self, seg: &SegId) -> Option<u64> {
         let old = self.seg_size.remove(seg)?;
         self.used_bytes -= old;
+        self.barred.remove(seg);
         Some(old)
     }
 
@@ -824,7 +949,12 @@ impl Inner {
         let victim = self
             .segs_in_order()
             .map(|(s, _)| *s)
-            .find(|s| !busy.contains(s))?;
+            .find(|s| !busy.contains(s) && self.barred.contains(s))
+            .or_else(|| {
+                self.segs_in_order()
+                    .map(|(s, _)| *s)
+                    .find(|s| !busy.contains(s))
+            })?;
         let mut gone: Vec<(Arc<str>, u64)> = Vec::new();
         if let Some(keys) = self.segs_pop(&victim) {
             for k in keys {
@@ -972,6 +1102,7 @@ pub struct PoolStatus {
     pub sealed: u64,
     pub expired_stores: u64,
     pub reused_slots: u64,
+    pub peer_hits: u64,
 }
 
 /// `(index, segment order)` at one instant.
@@ -1025,7 +1156,7 @@ impl OwnerPool {
         let streams = cfg.streams;
         let cap = cfg.capacity_bytes;
         let target = format::round_up(cap / SEGMENTS_PER_POOL, B);
-        let segment_bytes = target.clamp(MIN_SEGMENT_BYTES, MAX_SEGMENT_BYTES);
+        let segment_bytes = target.clamp(testing::MIN_SEGMENT_BYTES.get(), MAX_SEGMENT_BYTES);
         let max_segment_bytes = cap / (streams as u64 + 2) / B * B;
         if max_segment_bytes < 4 * B || streams == 0 {
             return Err(PoolError::Value(format!(
@@ -1082,9 +1213,17 @@ impl OwnerPool {
                 next_tick: 0,
                 holes: BTreeMap::new(),
                 by_len: BTreeSet::new(),
-                hole_bytes: 0,
                 dels: Vec::new(),
                 reused_slots: 0,
+                peer_hits: 0,
+                unlogged: Vec::new(),
+                cooling: VecDeque::new(),
+                recent: VecDeque::new(),
+                recent_bytes: 0,
+                lead: cfg.peer_lag_s,
+                hits: HashMap::new(),
+                appended_at: 0.0,
+                barred: HashSet::new(),
             }),
             log: TimedMutex::new(LogState {
                 sb: Super::new(0, 0, 0, String::new()),
@@ -1445,6 +1584,7 @@ impl OwnerPool {
                         &err,
                     );
                     self.seal(e.seg); // its failed range is never written again
+                    self.inner.lock().unwrap().bar(e.seg);
                     None
                 }
             }
@@ -1485,11 +1625,26 @@ impl OwnerPool {
         }
         let ok = written.len() == placed.len();
         if reused > 0 && !written.is_empty() {
-            // The pool is full: retire what a next batch like this one will
-            // overwrite, in the append made here anyway. Peers that follow
-            // the log then know before those bytes change.
+            // The pool is full: retire what stores will overwrite within
+            // `lead`, as they did in the last `lead` seconds, in the append
+            // made here anyway. Peers that follow the log then know before
+            // those bytes change.
+            let size = placed.iter().map(|p| p.4.alloc()).max().unwrap_or(B);
             let mut inner = self.inner.lock().unwrap();
-            while inner.hole_bytes < reused && inner.retire_one() {}
+            let now = monotonic();
+            inner.recent.push_back((now, reused));
+            inner.recent_bytes += reused;
+            while inner.recent.front().is_some_and(|r| r.0 < now - inner.lead) {
+                let gone = inner.recent.pop_front().unwrap().1;
+                inner.recent_bytes -= gone;
+            }
+            let mut need = inner.recent_bytes.saturating_sub(inner.usable(size));
+            while need > 0 {
+                match inner.retire_one(true) {
+                    Some(n) => need = need.saturating_sub(n),
+                    None => break,
+                }
+            }
         }
         let batch = Batch::new(
             written
@@ -1582,7 +1737,7 @@ impl OwnerPool {
             let mut inner = self.inner.lock().unwrap();
             match file {
                 // The segment's file is gone: nothing can go there.
-                Err(err) if err.errno == libc::ENOENT => inner.drop_holes(e.seg),
+                Err(err) if err.errno == libc::ENOENT => inner.bar(e.seg),
                 _ => inner.free_slot(khash, e),
             }
         }
@@ -1592,6 +1747,45 @@ impl OwnerPool {
 
     /// Forget keys; their space comes back when their segment drops.
     /// Returns `(key_hash, entry, storage_key)` of each key that was indexed.
+    /// Objects of peers that a lookup here just hit, a prefix in order. Their
+    /// owners read this pool's log anyway: the next append tells them.
+    pub fn note_hits(&self, hits: &[(KeyHash, Entry)]) {
+        if self.object_reuse && !hits.is_empty() {
+            let mut inner = self.inner.lock().unwrap();
+            for (k, e) in hits.iter().rev() {
+                inner.next_tick += 1;
+                let at = inner.next_tick;
+                inner.hits.insert(*k, (at, *e));
+            }
+        }
+    }
+
+    /// Append the noted hits if no append took them for `peer_lag_s`: a
+    /// server that loads and does not store.
+    pub fn flush_hits(&self) -> PR<()> {
+        {
+            let inner = self.inner.lock().unwrap();
+            if inner.hits.is_empty() || monotonic() < inner.appended_at + inner.lead {
+                return Ok(());
+            }
+        }
+        self.commit(&Batch::new(Vec::new(), Vec::new()))
+    }
+
+    /// DELs in a peer's log that are not of its own objects: hits on this
+    /// pool's, where they name one as it is now.
+    pub fn peer_hits(&self, dels: &[(KeyHash, SegId, u64)]) {
+        if self.object_reuse {
+            let mut inner = self.inner.lock().unwrap();
+            for (k, seg, off) in dels {
+                if (inner.index.get(k)).is_some_and(|s| s.e.seg == *seg && s.e.off == *off) {
+                    inner.touch(std::iter::once(k));
+                    inner.peer_hits += 1;
+                }
+            }
+        }
+    }
+
     pub fn delete(&self, khashes: &[KeyHash]) -> PR<Vec<(KeyHash, Entry, Arc<str>)>> {
         let mut gone = Vec::new();
         {
@@ -1660,6 +1854,7 @@ impl OwnerPool {
             sealed: inner.sealed,
             expired_stores: inner.expired_stores,
             reused_slots: inner.reused_slots,
+            peer_hits: inner.peer_hits,
         }
     }
 
@@ -1930,6 +2125,7 @@ impl OwnerPool {
         if need_new && inner.used_bytes <= self.capacity_bytes {
             if let Some((seg, off)) = inner.take_hole(size) {
                 inner.reused_slots += 1;
+                inner.rr += 1; // the other streams' open segments have room too
                 *inner.writing.entry(seg).or_insert(0) += 1;
                 return Some((entry(seg, off), full));
             }
@@ -2072,31 +2268,60 @@ impl OwnerPool {
             ok = self.try_rotate(g)?;
         }
         if ok {
-            let dels = std::mem::take(&mut self.inner.lock().unwrap().dels);
+            let (dels, unlogged, hits) = {
+                let mut inner = self.inner.lock().unwrap();
+                (
+                    std::mem::take(&mut inner.dels),
+                    std::mem::take(&mut inner.unlogged),
+                    std::mem::take(&mut inner.hits),
+                )
+            };
+            // A hit on a peer's object is a DEL of it in this log: it names a
+            // segment of another start, so it matches nothing here, in a
+            // replay or in a reader, and only its owner takes it as a hit.
+            let mut hits: Vec<_> = hits.into_iter().collect();
+            hits.sort_unstable_by_key(|h| h.1 .0); // the most recent last
+            let hits: Vec<Vec<u8>> = (hits.iter())
+                .map(|(k, h)| format::encode_del(k, &h.1))
+                .collect();
             let recs: Vec<&Vec<u8>> = dels
                 .iter()
                 .chain(group.iter().flat_map(|b| b.recs.iter()))
+                .chain(&hits)
                 .collect();
-            let r = if !dels.is_empty() || recs.iter().any(|r| r[0] == format::REC_DROP) {
-                // The file is unlinked once its DROP commits, or the retired
-                // ranges are overwritten: a later start of the pool may index
-                // it, and only super tells.
-                match self.read_super(g.super_fd) {
-                    Ok(Some(cur)) if cur.epoch > g.sb.epoch => {
-                        self.superseded.store(cur.epoch, Ordering::SeqCst);
-                        Err(OsError::new(
-                            libc::ESTALE,
-                            format!("superseded by epoch {}", cur.epoch),
-                        )
-                        .into())
-                    }
-                    Ok(_) => Ok(()),
-                    Err(e) => Err(e),
+            // A later start of the pool may index what a DROP unlinks and
+            // what a reuse overwrites, and only super tells. Read beside the
+            // append: what it tells is no older than a read before it.
+            let check = self.object_reuse || recs.iter().any(|r| r[0] == format::REC_DROP);
+            let (sfd, epoch) = (g.super_fd, g.sb.epoch);
+            let (seen, appended) = std::thread::scope(|sc| {
+                let h = check.then(|| sc.spawn(move || read_super(sfd)));
+                let a = self.append(g, &recs);
+                (h.map(|h| h.join().expect("super read")), a)
+            });
+            let r = match seen {
+                Some(Ok(Some(cur))) if cur.epoch > epoch => {
+                    self.superseded.store(cur.epoch, Ordering::SeqCst);
+                    Err(
+                        OsError::new(libc::ESTALE, format!("superseded by epoch {}", cur.epoch))
+                            .into(),
+                    )
                 }
-            } else {
-                Ok(())
+                Some(Err(PoolError::Corrupt(m))) => Err(OsError::new(libc::EIO, m).into()),
+                Some(Err(e)) => Err(e),
+                _ => Ok(()),
             };
-            match r.and_then(|()| self.append(g, &recs)) {
+            {
+                let mut inner = self.inner.lock().unwrap();
+                inner.appended_at = monotonic();
+                let at = inner.appended_at + inner.lead;
+                for (seg, off, len) in unlogged {
+                    if inner.seg_size.contains_key(&seg) && !inner.barred.contains(&seg) {
+                        inner.cooling.push_back((at, seg, off, len));
+                    }
+                }
+            }
+            match r.and(appended) {
                 Ok(()) => {}
                 Err(PoolError::Os(err)) => {
                     log::exception(
@@ -2234,6 +2459,9 @@ impl OwnerPool {
     /// `_append`: append records and sync them (log lock held). A lost
     /// append would leave a hole at which readers stop.
     fn append(&self, g: &mut LogState, recs: &[&Vec<u8>]) -> PR<()> {
+        if recs.is_empty() {
+            return Ok(()); // another append took the hits this one was for
+        }
         let mut data = pack(recs, &g.sb, g.log_next)?;
         if g.log_next + (data.len() / BLOCK) as u64 > g.log_cap {
             self.rotate(g)?;
@@ -2623,19 +2851,36 @@ impl OwnerPool {
             if inner.freed != seen {
                 return Ok(true); // room was made meanwhile: place again first
             }
-            // A segment's worth of holes that are all too small means sizes
-            // changed: only dropping a segment makes one large range.
             let reuse = self.object_reuse && inner.used_bytes <= self.capacity_bytes;
-            let segment = self.segment_bytes.min(self.max_segment_bytes);
             if reuse {
                 // In one step: another store would take the ranges one by one.
-                while !inner.fits(size) && inner.hole_bytes < segment && inner.retire_one() {}
-                if inner.fits(size) {
-                    return Ok(true);
+                if !inner.barred.iter().any(|s| !inner.writing.contains_key(s)) {
+                    // What the object needs is the least any choice loses:
+                    // the coldest objects first, then the neighbours of the
+                    // largest range if those were not next to each other.
+                    let mut retired = 0;
+                    while !inner.fits(size) && retired < size {
+                        match inner.retire_one(false) {
+                            Some(n) => retired += n,
+                            None => break,
+                        }
+                    }
+                    if !inner.fits(size) {
+                        // Ranges still cooling merge with the rest: used
+                        // early, which a peer may see as a miss.
+                        let mut waiting = std::mem::take(&mut inner.unlogged);
+                        waiting.extend(inner.cooling.drain(..).map(|c| (c.1, c.2, c.3)));
+                        for (seg, off, len) in waiting {
+                            inner.add_hole(seg, off, len);
+                        }
+                    }
+                    if inner.fits(size) || inner.widen(size) {
+                        return Ok(true);
+                    }
                 }
             }
             let victim = inner.forget_oldest();
-            if victim.is_none() && reuse && inner.retire_one() {
+            if victim.is_none() && reuse && inner.retire_one(false).is_some() {
                 return Ok(true); // stores are using every segment
             }
             victim

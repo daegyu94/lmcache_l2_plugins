@@ -269,7 +269,7 @@ fn khashes_of(list: &Bound<'_, PyAny>) -> PyResult<Vec<KeyHash>> {
 #[pymethods]
 impl PyOwnerPool {
     #[new]
-    #[pyo3(signature = (root, pool_id, capacity_bytes, streams=4, write_threads=None, sync_log=true, load_priority=true, guard=None, object_reuse=false))]
+    #[pyo3(signature = (root, pool_id, capacity_bytes, streams=4, write_threads=None, sync_log=true, load_priority=true, guard=None, object_reuse=false, peer_lag_s=0.0))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
@@ -282,6 +282,7 @@ impl PyOwnerPool {
         load_priority: bool,
         guard: Option<Py<PyAny>>,
         object_reuse: bool,
+        peer_lag_s: f64,
     ) -> PyResult<Self> {
         if streams <= 0 || capacity_bytes < 0 {
             return Err(PyValueError::new_err(format!(
@@ -301,6 +302,7 @@ impl PyOwnerPool {
             sync_log,
             load_priority,
             object_reuse,
+            peer_lag_s,
             guard,
         };
         let pool = guarded(|| {
@@ -506,6 +508,27 @@ impl PyOwnerPool {
         })
     }
 
+    /// Note hits on peers' objects as a lookup does, and append them now.
+    fn note_hits(
+        &self,
+        py: Python<'_>,
+        peers: PyRef<'_, PyPeerSet>,
+        khashes: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let set = peers.set.clone();
+        let hits: Vec<_> = khashes_of(khashes)?
+            .into_iter()
+            .filter_map(|k| Some((k, set.entry(&k)?)))
+            .collect();
+        guarded(|| {
+            py.allow_threads(|| {
+                self.pool.note_hits(&hits);
+                self.pool.flush_hits()
+            })
+            .map_err(pool_err)
+        })
+    }
+
     fn live<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
         let out = PyList::empty(py);
         for (k, s, e) in self.pool.live() {
@@ -525,6 +548,7 @@ impl PyOwnerPool {
         d.set_item("sealed", s.sealed)?;
         d.set_item("expired_stores", s.expired_stores)?;
         d.set_item("reused_slots", s.reused_slots)?;
+        d.set_item("peer_hits", s.peer_hits)?;
         Ok(d)
     }
 
@@ -649,7 +673,7 @@ pub struct PyPeerSet {
 #[pymethods]
 impl PyPeerSet {
     #[new]
-    #[pyo3(signature = (root, own_pool_id, refresh_s, start=true, max_reads=4, busy_wait_s=1.0, nudge_s=0.02, gate=None))]
+    #[pyo3(signature = (root, own_pool_id, refresh_s, start=true, max_reads=4, busy_wait_s=1.0, nudge_s=0.02, gate=None, owner=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
@@ -661,7 +685,9 @@ impl PyPeerSet {
         busy_wait_s: f64,
         nudge_s: f64,
         gate: Option<&Bound<'_, PyAny>>,
+        owner: Option<PyRef<'_, PyOwnerPool>>,
     ) -> PyResult<Self> {
+        let owner = owner.map(|p| Arc::downgrade(&p.pool));
         let gate = match gate {
             None => None,
             Some(g) if g.is_none() => None,
@@ -683,6 +709,7 @@ impl PyPeerSet {
             busy_wait_s,
             nudge_s,
             gate,
+            owner,
         };
         let set = guarded(|| {
             py.allow_threads(move || PeerSet::new(cfg))

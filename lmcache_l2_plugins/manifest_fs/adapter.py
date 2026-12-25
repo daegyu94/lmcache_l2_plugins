@@ -367,6 +367,8 @@ class ManifestFsL2Adapter(L2AdapterInterface):
                 sync_log=config.sync_log,
                 load_priority=config.load_priority,
                 object_reuse=config.object_reuse,
+                # A tick starts each refresh_ms and waits one for its reads.
+                peer_lag_s=2 * config.refresh_ms / 1000,
             )
             undo.callback(self._pool.close)
             self._peers = native.PeerSet(
@@ -376,6 +378,7 @@ class ManifestFsL2Adapter(L2AdapterInterface):
                 max_reads=config.io_threads,
                 nudge_s=config.miss_refresh_ms / 1000,
                 gate=self._pool.gate,
+                owner=self._pool,
             )
             undo.callback(self._peers.close)
             self._store_efd = create_event_notifier()

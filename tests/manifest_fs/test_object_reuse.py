@@ -4,12 +4,14 @@ place. Readers hold nothing, so every case checks the one rule: a read returns
 the object's bytes or a miss."""
 
 # Standard
+import errno
 import os
 import random
 import threading
 import time
 
 # Third Party
+from engines import pool_mod
 import diskfmt as fmt
 from manifest_fs_helpers import (
     MiB,
@@ -24,6 +26,7 @@ from manifest_fs_helpers import (
     power_loss_child,
     read_back,
     read_journal,
+    read_super_of,
     size_of,
 )
 import pytest
@@ -204,17 +207,18 @@ def test_a_later_start_stops_an_owner_that_reuses(root):
     a.close()
 
 
+@pytest.mark.parametrize("lag", [0.0, 0.1])
 @pytest.mark.parametrize("seed", range(4))
-def test_mixed_sizes_never_overlap_or_exceed_the_capacity(root, seed):
+def test_mixed_sizes_never_overlap_or_exceed_the_capacity(root, seed, lag):
     rng = random.Random(seed)
     sizes = [4096, 64 << 10, 200_000, QUARTER, 700_001]
 
     def size(i):
         return sizes[hash((seed, i)) % len(sizes)]
 
-    kw = dict(object_reuse=True, streams=2, capacity_bytes=16 * MiB)
+    kw = dict(object_reuse=True, streams=2, capacity_bytes=16 * MiB, peer_lag_s=lag)
     pool = make_pool(root, **kw)
-    n = 0
+    n = reused = 0
     for _ in range(400):
         op = rng.random()
         live = sorted(keys_of(pool)) if op > 0.7 else []
@@ -228,11 +232,12 @@ def test_mixed_sizes_never_overlap_or_exceed_the_capacity(root, seed):
             pool.delete([item(rng.choice(live), 1)[0]])
         else:
             before = keys_of(pool)
+            reused += pool.status()["reused_slots"]
             pool.close()
             pool = make_pool(root, **kw)
             assert keys_of(pool) == before
         assert pool.status()["used_bytes"] <= pool.capacity_bytes
-    assert pool.status()["reused_slots"] > 0
+    assert reused + pool.status()["reused_slots"] > 0
     check_all(pool, size)
     files = [os.path.join(pool.dir, f) for f in pool_files(root, kind="seg.")]
     assert sum(map(os.path.getsize, files)) <= pool.capacity_bytes
@@ -281,9 +286,10 @@ def test_a_segment_whose_file_is_gone_is_not_reused(root):
     pool.close()
 
 
-def test_churn_race_never_returns_wrong_bytes(root):
+@pytest.mark.parametrize("lag", [0.0, 0.1])
+def test_churn_race_never_returns_wrong_bytes(root, lag):
     """Two threads replace objects in place under own and peer reads."""
-    pool = make_pool(root, object_reuse=True, streams=2)
+    pool = make_pool(root, object_reuse=True, streams=2, peer_lag_s=lag)
     peers = PeerSet(root, "r", 0.003)
     n, stop, counts = [0], threading.Event(), {"ok": 0, "miss": 0, "wrong": 0}
     lock = threading.Lock()
@@ -366,3 +372,124 @@ def test_free_ranges_below_the_capacity_evict_nothing(root):
     assert keys_of(pool) == set(range(FULL))
     check_all(pool)
     pool.close()
+
+
+def test_segment_tails_do_not_turn_reuse_off(root, monkeypatch):
+    """Four objects leave 248 kB in each 2 MiB segment; together those tails
+    are more than a segment, and none takes an object."""
+    monkeypatch.setattr(pool_mod, "MIN_SEGMENT_BYTES", 2 << 20)
+    size = 450 << 10
+    pool = make_pool(root, object_reuse=True, capacity_bytes=40 << 20)
+    for i in range(140):
+        put(pool, [i], size)
+    st = pool.status()
+    assert st["dropped_segments"] == 0 and st["reused_slots"] >= 60
+    assert keys_of(pool) == set(range(140 - 79, 140))
+    check_all(pool, lambda i: size)
+    pool.close()
+
+
+def test_a_segment_that_failed_a_write_goes_first(root, io_plan):
+    """Nothing more is placed in it, and once it is gone reuse goes on."""
+    pool = make_pool(root, object_reuse=True)
+    for i in range(FULL):
+        put(pool, [i])
+    seg = pool.lookup(item(1, 1)[0]).seg
+    bad = io_plan.fail("pwrite", "/" + fmt.seg_name(seg), errno.EIO, times=None)
+    done = [pool.store([item(i, QUARTER)])[1] for i in range(20, 50)]
+    assert bad.hits == 1 and done.count(False) == 1
+    st = pool.status()
+    assert st["dropped_segments"] <= 1 and st["reused_slots"] >= 20
+    check_all(pool)
+    pool.close()
+
+
+def test_a_store_into_a_free_range_finds_a_later_owner(root):
+    """Without a DEL to log: the check covers every store. Its append may
+    succeed, but nobody follows that log, so nothing is acknowledged."""
+    pool = make_pool(root, object_reuse=True)
+    put(pool, range(8))
+    pool.delete([item(0, 1)[0]])
+    path = os.path.join(root, "pools", "a", "super")
+    cur = read_super_of(root, "a")
+    name = fmt.log_name(cur.epoch + 1, 7, 0)
+    fd = fmt.open_file(path, os.O_RDWR)
+    fmt.write_super(fd, fmt.Super(cur.seq + 1, cur.epoch + 1, 7, name))
+    os.close(fd)
+    assert pool.store([item(20, QUARTER)]) == ([], False)
+    assert pool.store([item(21, QUARTER)]) == ([], False)
+    assert pool.lookup(item(20, 1)[0]) is None
+    pool.close()
+
+
+def test_a_range_is_overwritten_only_after_peers_could_know(root):
+    """In a steady state every range was unlisted for ``peer_lag_s``."""
+    lag = 0.2
+    pool = make_pool(root, object_reuse=True, peer_lag_s=lag, capacity_bytes=6 * SEG)
+    listed, gone, early = {}, {}, 0
+    for i in range(80):
+        ready = time.monotonic()
+        put(pool, [i])
+        now = {(e.seg, e.off): s for _, s, e in pool.live()}
+        for at in listed.keys() - now.keys():
+            gone[at] = time.monotonic()
+        at = next(a for a, s in now.items() if key_index(s) == i)
+        early += i >= 50 and ready - gone.get(at, 0) < lag - 0.04
+        listed = now
+        time.sleep(0.03)
+    assert early == 0 and pool.status()["reused_slots"] > 40
+    pool.close()
+
+
+def test_a_pool_turned_over_faster_than_peers_look_goes_on_storing(root):
+    pool = make_pool(root, object_reuse=True, peer_lag_s=60)
+    for i in range(60):
+        put(pool, [i])
+    st = pool.status()
+    assert st["reused_slots"] >= 40 and st["dropped_segments"] == 0
+    check_all(pool)
+    pool.close()
+
+
+def test_a_large_object_costs_about_its_size(root, monkeypatch):
+    """Small objects make room for large ones without a segment drop."""
+    monkeypatch.setattr(pool_mod, "MIN_SEGMENT_BYTES", 4 << 20)
+    pool = make_pool(root, object_reuse=True, capacity_bytes=40 << 20)
+    for i in range(0, 200, 4):
+        put(pool, range(i, i + 4), 256 << 10)
+    small = len(keys_of(pool))
+    for i in range(300, 306):
+        put(pool, [i], 1 << 20)
+    live = keys_of(pool)
+    assert pool.status()["dropped_segments"] == 0
+    assert live >= set(range(300, 306))
+    assert small - len(live - set(range(300, 306))) <= 6 * 9  # 2x and one more
+    pool.close()
+
+
+def test_a_peers_hit_keeps_an_object(root):
+    """The hit rides in the peer's own log; every other reader ignores it."""
+    a = make_pool(root, object_reuse=True)
+    b = make_pool(root, pool_id="b", object_reuse=True)
+    at_a = PeerSet(root, "a", 1.0, start=False, owner=a)
+    at_b = PeerSet(root, "b", 1.0, start=False, owner=b)
+    at_c = PeerSet(root, "c", 1.0, start=False)
+    put(b, [100])
+    for i in range(FULL):
+        put(a, [i])
+    for ps in (at_a, at_b, at_c):
+        ps.tick()
+    b.note_hits(at_b, [item(i, 1)[0] for i in (0, 1)])
+    for ps in (at_a, at_c):
+        ps.tick()
+    assert a.status()["peer_hits"] == 2
+    assert at_c.lookup(item(0, 1)[0]) and at_c.lookup(item(100, 1)[0])
+    for i in range(20, 24):
+        put(a, [i])
+    assert {0, 1} <= keys_of(a) and not {2, 3, 4, 5} & keys_of(a)
+    b.close()
+    b = make_pool(root, pool_id="b", object_reuse=True)  # replays the hits
+    assert keys_of(b) == {100}
+    assert [s for _, s, _ in native.read_pool(b.dir)] == [item(100, 1)[1]]
+    for x in (at_a, at_b, at_c, a, b):
+        x.close()

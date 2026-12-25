@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use crate::format::{self, Entry, KeyHash, Record, SegId, Super};
 use crate::iopool::panic_text;
 use crate::log;
-use crate::pool::{read_log_with, read_object, read_super, LoadFirst, PoolError};
+use crate::pool::{read_log_with, read_object, read_super, LoadFirst, OwnerPool, PoolError};
 use crate::sync::{monotonic, secs, Event};
 use crate::sys::{self, Fd, OsError, R};
 use crate::testing;
@@ -32,6 +32,10 @@ struct Table {
 }
 
 impl Table {
+    fn lists(&self, khash: &KeyHash, seg: SegId, off: u64) -> bool {
+        (self.index.get(khash)).is_some_and(|e| e.seg == seg && e.off == off)
+    }
+
     /// Apply one record; a DROP's segment goes to `dropped`.
     fn apply(&mut self, rec: Record, dropped: &mut Vec<SegId>) {
         match rec {
@@ -40,11 +44,7 @@ impl Table {
                 self.by_seg.entry(e.seg).or_default().push(khash);
             }
             Record::Del { khash, seg, off } => {
-                if self
-                    .index
-                    .get(&khash)
-                    .is_some_and(|e| e.seg == seg && e.off == off)
-                {
+                if self.lists(&khash, seg, off) {
                     self.index.remove(&khash);
                 }
             }
@@ -198,6 +198,8 @@ pub struct PeerConfig {
     pub busy_wait_s: f64,
     pub nudge_s: f64,
     pub gate: Option<Arc<LoadFirst>>,
+    /// This server's pool: it hears of peers' hits on its objects.
+    pub owner: Option<Weak<OwnerPool>>,
 }
 
 struct PeerList {
@@ -221,6 +223,7 @@ pub struct PeerSet {
     nudge_s: f64,
     nudged_at: Mutex<f64>,
     gate: Option<Arc<LoadFirst>>,
+    owner: Option<Weak<OwnerPool>>,
     /// Set by a lookup miss, served by the refresh loop.
     wake: Event,
     /// The listing thread's end, once one started.
@@ -263,6 +266,7 @@ impl PeerSet {
             nudge_s: cfg.nudge_s,
             nudged_at: Mutex::new(0.0),
             gate: cfg.gate.clone(),
+            owner: cfg.owner.clone(),
             wake: Event::new(),
             discoverer: Mutex::new(None),
             stop: AtomicBool::new(false),
@@ -292,9 +296,14 @@ impl PeerSet {
 
     /// Whether a peer lists `khash`: a hint, nothing is pinned.
     pub fn lookup(&self, khash: &KeyHash) -> bool {
+        self.entry(khash).is_some()
+    }
+
+    /// The entry a peer lists for `khash`, of the first one that does.
+    pub fn entry(&self, khash: &KeyHash) -> Option<Entry> {
         self.snapshot()
             .iter()
-            .any(|p| p.lock.lock().unwrap().table.index.contains_key(khash))
+            .find_map(|p| p.lock.lock().unwrap().table.index.get(khash).copied())
     }
 
     /// Validated read of a peer object into `dst`: None, or the miss reason
@@ -845,14 +854,23 @@ impl PeerSet {
             false,
             |r| recs.push(r),
         )?;
+        let mut foreign = Vec::new();
         let fds: Vec<Fd> = {
             let mut sh = peer.lock.lock().unwrap();
             let mut gone = Vec::new();
             for r in recs {
+                if let Record::Del { khash, seg, off } = &r {
+                    if !sh.table.lists(khash, *seg, *off) {
+                        foreign.push((*khash, *seg, *off));
+                    }
+                }
                 sh.table.apply(r, &mut gone);
             }
             gone.iter().filter_map(|s| sh.data_fds.remove(s)).collect()
         };
+        if let Some(owner) = self.owner.as_ref().and_then(Weak::upgrade) {
+            owner.peer_hits(&foreign);
+        }
         for fd in fds {
             sys::close(fd)?; // an unlinked segment holds space while it is open
         }

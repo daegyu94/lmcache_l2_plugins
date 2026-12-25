@@ -384,17 +384,19 @@ impl Engine {
         let n = n.max(skeys.len());
         let r = catch_unwind(AssertUnwindSafe(|| {
             let mut bits = vec![false; n];
-            let mut own = Vec::new();
+            let (mut own, mut peer) = (Vec::new(), Vec::new());
             for (i, s) in skeys.iter().enumerate() {
                 let k = checks::key_hash(s.as_bytes());
                 bits[i] = self.pool.lookup(&k).is_some();
                 if bits[i] {
                     own.push(k);
-                } else {
-                    bits[i] = self.peers.lookup(&k);
+                } else if let Some(e) = self.peers.entry(&k) {
+                    bits[i] = true;
+                    peer.push((k, e));
                 }
             }
             self.pool.touch(&own); // the load that follows finds them
+            self.pool.note_hits(&peer);
             bits
         }));
         let bits = match r {
@@ -611,6 +613,13 @@ impl Engine {
         st.completed_load.insert(tid, bits);
         if !st.closed {
             eventfd_notify(self.efds.load);
+        }
+        drop(st);
+        if !own_only {
+            // The load is complete: this append delays nobody.
+            if let Err(e) = self.pool.flush_hits() {
+                log::exception(log::ADAPTER, "manifest_fs: cannot log hits", &e);
+            }
         }
     }
 

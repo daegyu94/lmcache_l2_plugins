@@ -923,3 +923,24 @@ def test_close_releases_the_pool_even_if_the_engine_shutdown_raises(root):
         make_adapter(root).close()
     finally:
         engine.shutdown_and_wait(0)
+
+
+def test_a_server_that_only_loads_keeps_its_peers_objects(root):
+    """``object_reuse``: b stores nothing; its hits still reach a's LRU."""
+    arena = Arena()
+    a = make_adapter(root, arena.desc(), object_reuse=True, refresh_ms=20)
+    b = make_adapter(root, arena.desc(), pool_id="b", object_reuse=True, refresh_ms=20)
+    try:
+        assert store(a, [key(1)], [arena.obj((4, 256), fill=3.0)])
+        deadline = time.monotonic() + 30
+        while not lookup(b, [key(1)])[0]:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        while a.report_status()["peer_hits"] == 0:
+            assert time.monotonic() < deadline
+            assert lookup(b, [key(1)]) == [True]
+            assert load(b, [key(1)], [arena.obj((4, 256))]) == [True]
+            time.sleep(0.01)
+    finally:
+        a.close()
+        b.close()

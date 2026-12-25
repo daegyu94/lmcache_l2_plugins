@@ -165,6 +165,7 @@ class OwnerPool:
         sync_log: bool = True,
         load_priority: bool = True,
         object_reuse: bool = False,
+        peer_lag_s: float = 0.0,
     ) -> None:
         n = setup()
         self._n = n.OwnerPool(
@@ -177,6 +178,7 @@ class OwnerPool:
             load_priority,
             _Owned,
             object_reuse,
+            peer_lag_s,
         )
         self.root, self.pool_id, self.dir = root, pool_id, self._n.dir
         self.capacity_bytes = self._n.capacity_bytes
@@ -258,6 +260,11 @@ class OwnerPool:
         """Mark keys used, a prefix in order (``object_reuse`` only)."""
         self._n.touch(khashes)
 
+    def note_hits(self, peers: "PeerSet", khashes: list) -> None:
+        """Tell the owners of ``khashes`` in ``peers`` that they were hit here,
+        a prefix in order (``object_reuse`` only)."""
+        self._n.note_hits(peers._n, khashes)
+
     def live(self) -> list[tuple[bytes, str, Entry]]:
         return [(k, s, to_entry(t)) for k, s, t in self._n.live()]
 
@@ -300,10 +307,19 @@ class PeerSet:
         busy_wait_s: float = 1.0,
         nudge_s: float = 0.02,
         gate: Any = None,
+        owner: Optional[OwnerPool] = None,
     ) -> None:
         n = setup()
         self._n = n.PeerSet(
-            root, own_pool_id, refresh_s, start, max_reads, busy_wait_s, nudge_s, gate
+            root,
+            own_pool_id,
+            refresh_s,
+            start,
+            max_reads,
+            busy_wait_s,
+            nudge_s,
+            gate,
+            owner._n if owner else None,
         )
         self.root, self.own, self.refresh_s = root, own_pool_id, refresh_s
 
