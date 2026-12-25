@@ -1,0 +1,27 @@
+
+peer: rounds are load, then recompute and store again if it did not load
+  raw       -> raw       good | good | good | good
+  raw       -> fp8-e4m3  miss/stored | good | good | good
+  raw       -> fp8-e5m2  miss/stored | good | good | good
+  raw       -> aes-keyA  miss/stored | good | good | good
+  raw       -> aes-keyB  miss/stored | good | good | good
+  fp8-e4m3  -> raw       miss/stored | good | good | good
+  fp8-e4m3  -> fp8-e4m3  good | good | good | good
+  fp8-e4m3  -> fp8-e5m2  miss/stored | good | good | good
+  fp8-e4m3  -> aes-keyA  miss/stored | good | good | good
+  fp8-e4m3  -> aes-keyB  miss/stored | good | good | good
+  fp8-e5m2  -> raw       miss/stored | good | good | good
+  fp8-e5m2  -> fp8-e4m3  miss/stored | good | good | good
+  fp8-e5m2  -> fp8-e5m2  good | good | good | good
+  fp8-e5m2  -> aes-keyA  miss/stored | good | good | good
+  fp8-e5m2  -> aes-keyB  miss/stored | good | good | good
+  aes-keyA  -> raw       miss/stored | good | good | good
+  aes-keyA  -> fp8-e4m3  miss/stored | good | good | good
+  aes-keyA  -> fp8-e5m2  miss/stored | good | good | good
+  aes-keyA  -> aes-keyA  good | good | good | good
+  aes-keyA  -> aes-keyB  miss/stored | good | good | good
+  aes-keyB  -> raw       miss/stored | good | good | good
+  aes-keyB  -> fp8-e4m3  miss/stored | good | good | good
+  aes-keyB  -> fp8-e5m2  miss/stored | good | good | good
+  aes-keyB  -> aes-keyA  miss/stored | good | good | good
+  aes-keyB  -> aes-keyB  good | good | good | good

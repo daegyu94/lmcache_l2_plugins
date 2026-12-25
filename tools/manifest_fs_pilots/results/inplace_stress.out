@@ -1,0 +1,2 @@
+{"slots": 4, "lag_ms": 1.0, "overwrites_s": 206.4, "read_ms": 11.9, "write_ms": 12.7, "reads": 16484, "torn": 284, "other": 11269, "wrong_accepted": {"none": 11553, "header": 73, "self": 11269, "bound": 0}, "lost_pct": 70.086, "model_pct": 73.353}
+{"slots": 4, "lag_ms": 5.0, "overwrites_s": 95.4, "read_ms": 13.8, "write_ms": 27.5, "reads": 10362, "torn": 393, "other": 6607, "wrong_accepted": {"none": 7000, "header": 48, "self": 6607, "bound": 0}, "lost_pct": 67.555, "model_pct": 66.819}

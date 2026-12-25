@@ -1,0 +1,6 @@
+{"case": "direct", "pools": 4, "idle": {"ops_s": 40, "top": {"READ": 40, "GETATTR": 0}, "cpu": 0.005}, "busy": {"ops_s": 477, "top": {"READ": 477, "GETATTR": 0}, "cpu": 0.059, "visible_ms": [19.9, 38.3, 33]}}
+{"case": "direct", "pools": 8, "idle": {"ops_s": 80, "top": {"READ": 80, "GETATTR": 0}, "cpu": 0.008}, "busy": {"ops_s": 869, "top": {"READ": 868, "GETATTR": 1, "ACCESS": 0}, "cpu": 0.095, "visible_ms": [20.0, 23.3, 33]}}
+{"case": "direct", "pools": 16, "idle": {"ops_s": 160, "top": {"READ": 160, "GETATTR": 0}, "cpu": 0.012}, "busy": {"ops_s": 1619, "top": {"READ": 1618, "GETATTR": 0}, "cpu": 0.109, "visible_ms": [20.1, 22.2, 33]}}
+{"case": "direct", "pools": 32, "idle": {"ops_s": 160, "top": {"READ": 160, "GETATTR": 0}, "cpu": 0.013}, "busy": {"ops_s": 2888, "top": {"READ": 2887, "GETATTR": 0}, "cpu": 0.143, "visible_ms": [20.5, 231.3, 34]}}
+{"case": "direct", "pools": 64, "idle": {"ops_s": 160, "top": {"READ": 160, "GETATTR": 0}, "cpu": 0.013}, "busy": {"ops_s": 6057, "top": {"READ": 6057, "GETATTR": 0}, "cpu": 0.186, "visible_ms": [20.3, 22.3, 33]}}
+{"case": "merged", "pools": 1, "idle": {"ops_s": 10, "top": {"READ": 10, "GETATTR": 0}, "cpu": 0.002}, "busy": {"ops_s": 151, "top": {"READ": 151}, "cpu": 0.05, "visible_ms": [19.4, 21.9, 34]}}

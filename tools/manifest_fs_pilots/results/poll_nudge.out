@@ -1,0 +1,4 @@
+before {"case": "direct", "pools": 8, "idle": {"ops_s": 81, "top": {"READ": 80, "GETATTR": 1}, "cpu": 0.008}, "busy": {"ops_s": 858, "top": {"READ": 858, "GETATTR": 0}, "cpu": 0.086, "visible_ms": [19.5, 22.7, 25]}}
+before {"case": "direct", "pools": 32, "idle": {"ops_s": 161, "top": {"READ": 160, "GETATTR": 1}, "cpu": 0.011}, "busy": {"ops_s": 2768, "top": {"READ": 2767, "GETATTR": 0}, "cpu": 0.118, "visible_ms": [20.6, 371.7, 25]}}
+after {"case": "direct", "pools": 8, "idle": {"ops_s": 81, "top": {"READ": 80, "GETATTR": 1}, "cpu": 0.008}, "busy": {"ops_s": 508, "top": {"READ": 508, "GETATTR": 0}, "cpu": 0.068, "visible_ms": [20.0, 33.9, 24]}}
+after {"case": "direct", "pools": 32, "idle": {"ops_s": 161, "top": {"READ": 160, "GETATTR": 1}, "cpu": 0.013}, "busy": {"ops_s": 1646, "top": {"READ": 1645, "GETATTR": 0}, "cpu": 0.114, "visible_ms": [20.4, 22.7, 25]}}

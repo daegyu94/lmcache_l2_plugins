@@ -1,0 +1,14 @@
+# manifest_fs pilots, 2026-12-25
+
+One client host and one storage host (knfsd on tmpfs, NFS 4.2 over TCP). Runs are short and single: use them for
+direction, not as benchmark results. The numbers come from the engine of the branch this one is based on,
+except `before` in `poll_nudge.out`.
+
+| Script | Question | Output |
+|---|---|---|
+| `inplace.py` | Can slots be reused in place under running readers without pins or leases? Not part of the engine | `results/inplace*.out` |
+| `poll_scale.py` | Small reads one server issues to follow N pools | `results/poll_*.out` |
+| `cut.py` | Do loads and stores return when the server stops answering? Needs `sudo iptables` | `results/cut.out` |
+| `serde_matrix.py` | What happens when the serde or key changes? `TAG=1` sets `content_tag` | `results/nfs_*.out` |
+
+`WRITER_MNT` and `READER_MNT` are two mounts of the export (`nosharecache`); `NFS_SERVER` is the address `cut.py` blocks.
