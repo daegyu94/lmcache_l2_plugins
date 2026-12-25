@@ -699,6 +699,10 @@ impl Inner {
         Some((seg, off))
     }
 
+    fn fits(&self, size: u64) -> bool {
+        self.by_len.range((size, (0, 0, 0), 0)..).next().is_some()
+    }
+
     fn drop_holes(&mut self, seg: SegId) {
         let at: Vec<u64> = self
             .holes
@@ -1330,7 +1334,8 @@ impl OwnerPool {
                 }
                 break;
             }
-            if !self.evict_one(seen)? {
+            let size = format::round_up(items[n].src.len() as u64, B);
+            if !self.evict_one(seen, size)? {
                 // Nothing can drop: the rest fail.
                 ok = false;
                 break;
@@ -1918,18 +1923,19 @@ impl OwnerPool {
                 inner.add_hole(seg, next, inner.seg_size[&seg] - next);
             }
         }
+        let want = self.segment_bytes.max(4 * size).min(self.max_segment_bytes);
+        let want = format::round_up(want.max(size), B);
+        let full = inner.used_bytes + want > self.capacity_bytes;
         // Above a capacity that was lowered, segments drop first.
         if need_new && inner.used_bytes <= self.capacity_bytes {
             if let Some((seg, off)) = inner.take_hole(size) {
                 inner.reused_slots += 1;
                 *inner.writing.entry(seg).or_insert(0) += 1;
-                return Some((entry(seg, off), true));
+                return Some((entry(seg, off), full));
             }
         }
         if need_new {
-            let want = self.segment_bytes.max(4 * size).min(self.max_segment_bytes);
-            let want = format::round_up(want.max(size), B);
-            if inner.used_bytes + want > self.capacity_bytes {
+            if full {
                 return None;
             }
             inner.seg_n += 1;
@@ -2603,7 +2609,7 @@ impl OwnerPool {
     /// was `seen`. True if room was made since (a drop, a seal or a removed
     /// empty segment by another store, or now: a drop of the oldest segment
     /// no store is using).
-    fn evict_one(&self, seen: u64) -> PR<bool> {
+    fn evict_one(&self, seen: u64, size: u64) -> PR<bool> {
         if sys::hook_armed() {
             // Test seam (`OwnerPool._evict_one` in the Python engine's tests).
             sys::point("evict")?;
@@ -2620,9 +2626,13 @@ impl OwnerPool {
             // A segment's worth of holes that are all too small means sizes
             // changed: only dropping a segment makes one large range.
             let reuse = self.object_reuse && inner.used_bytes <= self.capacity_bytes;
-            let few = inner.hole_bytes < self.segment_bytes.min(self.max_segment_bytes);
-            if reuse && few && inner.retire_one() {
-                return Ok(true);
+            let segment = self.segment_bytes.min(self.max_segment_bytes);
+            if reuse {
+                // In one step: another store would take the ranges one by one.
+                while !inner.fits(size) && inner.hole_bytes < segment && inner.retire_one() {}
+                if inner.fits(size) {
+                    return Ok(true);
+                }
             }
             let victim = inner.forget_oldest();
             if victim.is_none() && reuse && inner.retire_one() {

@@ -215,7 +215,7 @@ def test_mixed_sizes_never_overlap_or_exceed_the_capacity(root, seed):
     kw = dict(object_reuse=True, streams=2, capacity_bytes=16 * MiB)
     pool = make_pool(root, **kw)
     n = 0
-    for step in range(400):
+    for _ in range(400):
         op = rng.random()
         live = sorted(keys_of(pool)) if op > 0.7 else []
         if op <= 0.7:
@@ -351,4 +351,18 @@ def test_power_loss_never_returns_wrong_bytes(
         for i in range(end, 140):
             pool.store([item(i, size_of(i))])
     assert pool.status()["reused_slots"] > 0
+    pool.close()
+
+
+def test_free_ranges_below_the_capacity_evict_nothing(root):
+    """A restart turns the rest of the open segment into a free range; using
+    it must not retire anything while a new segment still fits."""
+    pool = make_pool(root, object_reuse=True)
+    put(pool, [0])
+    pool.close()
+    pool = make_pool(root, object_reuse=True)
+    for i in range(1, FULL):
+        put(pool, [i])
+    assert keys_of(pool) == set(range(FULL))
+    check_all(pool)
     pool.close()
