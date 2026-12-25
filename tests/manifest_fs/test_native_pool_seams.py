@@ -711,6 +711,33 @@ def test_a_failed_drop_append_keeps_a_segment_super_cannot_vouch_for(root, io_pl
     pool.close()
 
 
+@pytest.mark.parametrize("torn", [False, True])
+def test_a_failed_drop_append_keeps_a_segment_of_an_equal_epoch_owner(
+    root, io_plan, torn
+):
+    """Two starts without a working fcntl lock can pick the same epoch: only
+    the nonce tells them apart. Nor does a super with no valid copy vouch."""
+    pool = make_pool(root)
+    _fill(pool, 0, 12)
+    path = os.path.join(root, "pools", "a", "super")
+    if torn:
+        with open(path, "r+b") as f:
+            f.write(b"\xff" * os.path.getsize(path))
+    else:
+        cur = read_super_of(root, "a")
+        nonce = cur.nonce ^ 1
+        name = fmt.log_name(cur.epoch, nonce, 0)
+        other = fmt.Super(cur.seq + 1, cur.epoch, nonce, name)
+        fd = fmt.open_file(path, os.O_RDWR)
+        fmt.write_super(fd, other)
+        os.close(fd)
+    _fail_log_writes_of_drops(io_plan, times=None)
+    pool.store([item(20, QUARTER)])
+    assert pool.status()["dropped_segments"] == 1
+    assert not io_plan.ops("unlink", SEG_FILE)
+    pool.close()
+
+
 class _FullFilesystem:
     """Counts the 4 KiB blocks each pool file takes: none is free but those
     of files unlinked from now on (other users hold the rest)."""

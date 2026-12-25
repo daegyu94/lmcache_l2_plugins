@@ -1906,16 +1906,21 @@ impl OwnerPool {
         Ok(())
     }
 
-    /// Whether no later start owns the pool, as far as super tells now (log
-    /// lock held); false if it cannot be read.
+    /// Whether no other start owns the pool, as far as super tells now (log
+    /// lock held); false if it cannot be read or has no valid copy. Starts
+    /// without a working fcntl lock can pick equal epochs, not equal nonces.
     fn still_owner(&self, g: &LogState) -> bool {
         match self.read_super(g.super_fd) {
-            Ok(Some(cur)) if cur.epoch > g.sb.epoch => {
+            Ok(Some(cur)) if (cur.epoch, cur.nonce) == (g.sb.epoch, g.sb.nonce) => {
+                !self.is_closed() && self.superseded() == 0
+            }
+            // A start that has not named its first log yet.
+            Ok(Some(cur)) if cur.epoch < g.sb.epoch => !self.is_closed(),
+            Ok(Some(cur)) => {
                 self.superseded.store(cur.epoch, Ordering::SeqCst);
                 false
             }
-            Ok(_) => !self.is_closed() && self.superseded() == 0,
-            Err(_) => false,
+            Ok(None) | Err(_) => false,
         }
     }
 
