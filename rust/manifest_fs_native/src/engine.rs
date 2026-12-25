@@ -384,10 +384,17 @@ impl Engine {
         let n = n.max(skeys.len());
         let r = catch_unwind(AssertUnwindSafe(|| {
             let mut bits = vec![false; n];
+            let mut own = Vec::new();
             for (i, s) in skeys.iter().enumerate() {
                 let k = checks::key_hash(s.as_bytes());
-                bits[i] = self.pool.lookup(&k).is_some() || self.peers.lookup(&k);
+                bits[i] = self.pool.lookup(&k).is_some();
+                if bits[i] {
+                    own.push(k);
+                } else {
+                    bits[i] = self.peers.lookup(&k);
+                }
             }
+            self.pool.touch(&own); // the load that follows finds them
             bits
         }));
         let bits = match r {

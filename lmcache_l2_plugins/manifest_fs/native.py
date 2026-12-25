@@ -164,6 +164,7 @@ class OwnerPool:
         write_threads: Optional[int] = None,
         sync_log: bool = True,
         load_priority: bool = True,
+        object_reuse: bool = False,
     ) -> None:
         n = setup()
         self._n = n.OwnerPool(
@@ -175,6 +176,7 @@ class OwnerPool:
             sync_log,
             load_priority,
             _Owned,
+            object_reuse,
         )
         self.root, self.pool_id, self.dir = root, pool_id, self._n.dir
         self.capacity_bytes = self._n.capacity_bytes
@@ -182,6 +184,7 @@ class OwnerPool:
         self.max_segment_bytes = self._n.max_segment_bytes
         self.max_object_bytes = self._n.max_object_bytes
         self.sync_log = sync_log
+        self.object_reuse = object_reuse
         self.gate = self._n.gate
         # Called with (storage keys, sizes) of keys indexed (on_stored), and
         # of keys unindexed by a delete or a self-heal (on_deleted) or by a
@@ -250,6 +253,10 @@ class OwnerPool:
 
     def delete(self, khashes: list) -> list[tuple[bytes, Entry, str]]:
         return [(k, to_entry(t), s) for k, t, s in self._n.delete(list(khashes))]
+
+    def touch(self, khashes: list) -> None:
+        """Mark keys used, a prefix in order (``object_reuse`` only)."""
+        self._n.touch(khashes)
 
     def live(self) -> list[tuple[bytes, str, Entry]]:
         return [(k, s, to_entry(t)) for k, s, t in self._n.live()]

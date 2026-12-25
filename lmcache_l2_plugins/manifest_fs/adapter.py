@@ -219,6 +219,7 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
         load_priority: bool = True,
         max_task_age_s: float = 240.0,
         content_tag: str = "",
+        object_reuse: bool = False,
     ) -> None:
         super().__init__()
         self.root = root
@@ -233,6 +234,7 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
         self.load_priority = load_priority
         self.max_task_age_s = max_task_age_s
         self.content_tag = content_tag
+        self.object_reuse = object_reuse
 
     @classmethod
     def from_dict(cls, d: dict) -> "ManifestFsL2AdapterConfig":
@@ -268,6 +270,7 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
             load_priority=_bool(d, "load_priority", True),
             max_task_age_s=_positive(d, "max_task_age_s", 240.0, float),
             content_tag=content_tag,
+            object_reuse=_bool(d, "object_reuse", False),
         )
 
     @classmethod
@@ -306,6 +309,9 @@ class ManifestFsL2AdapterConfig(L2AdapterConfigBase):
             "- content_tag (str): names what gives stored bytes their meaning "
             "beyond the layout, such as serde settings, encryption key id or "
             'weights version; objects of another tag are misses (default "")\n'
+            "- object_reuse (bool): a full pool overwrites its least recently "
+            "used objects in place instead of dropping its oldest segment "
+            "(default false)\n"
             "Set shared: true on the outer plugin entry when several "
             "servers mount the same root."
         )
@@ -360,6 +366,7 @@ class ManifestFsL2Adapter(L2AdapterInterface):
                 write_threads=config.io_threads,
                 sync_log=config.sync_log,
                 load_priority=config.load_priority,
+                object_reuse=config.object_reuse,
             )
             undo.callback(self._pool.close)
             self._peers = native.PeerSet(
@@ -594,6 +601,12 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         self._pool.delete(
             list(dict.fromkeys(native.key_hash(self._encode(k)) for k in keys))
         )
+
+    def submit_touch(self, keys: list[ObjectKey]) -> None:
+        """Mark keys used: LMCache served them, from any tier."""
+        if self._pool.object_reuse:
+            self._pool.touch([native.key_hash(self._encode(k)) for k in keys])
+        super().submit_touch(keys)
 
     def list_l2_keys(
         self,

@@ -269,7 +269,7 @@ fn khashes_of(list: &Bound<'_, PyAny>) -> PyResult<Vec<KeyHash>> {
 #[pymethods]
 impl PyOwnerPool {
     #[new]
-    #[pyo3(signature = (root, pool_id, capacity_bytes, streams=4, write_threads=None, sync_log=true, load_priority=true, guard=None))]
+    #[pyo3(signature = (root, pool_id, capacity_bytes, streams=4, write_threads=None, sync_log=true, load_priority=true, guard=None, object_reuse=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
@@ -281,6 +281,7 @@ impl PyOwnerPool {
         sync_log: bool,
         load_priority: bool,
         guard: Option<Py<PyAny>>,
+        object_reuse: bool,
     ) -> PyResult<Self> {
         if streams <= 0 || capacity_bytes < 0 {
             return Err(PyValueError::new_err(format!(
@@ -299,6 +300,7 @@ impl PyOwnerPool {
             write_threads: write_threads.filter(|&w| w > 0).map(|w| w as usize),
             sync_log,
             load_priority,
+            object_reuse,
             guard,
         };
         let pool = guarded(|| {
@@ -495,6 +497,15 @@ impl PyOwnerPool {
         Ok(out)
     }
 
+    /// Mark keys used, a prefix in order.
+    fn touch(&self, py: Python<'_>, khashes: &Bound<'_, PyAny>) -> PyResult<()> {
+        let ks = khashes_of(khashes)?;
+        guarded(|| {
+            py.allow_threads(|| self.pool.touch(&ks));
+            Ok(())
+        })
+    }
+
     fn live<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
         let out = PyList::empty(py);
         for (k, s, e) in self.pool.live() {
@@ -513,6 +524,7 @@ impl PyOwnerPool {
         d.set_item("dropped_segments", s.dropped_segments)?;
         d.set_item("sealed", s.sealed)?;
         d.set_item("expired_stores", s.expired_stores)?;
+        d.set_item("reused_slots", s.reused_slots)?;
         Ok(d)
     }
 
