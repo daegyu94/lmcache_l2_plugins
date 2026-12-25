@@ -73,6 +73,8 @@ struct Refresh {
     /// `(epoch, seq)` of the newest super followed.
     seq_seen: (u32, u64),
     log_name: String,
+    /// Epoch and nonce of the followed log.
+    log_id: (u32, u64),
     log_fd: Fd,
     next_block: u64,
     super_fd: Fd,
@@ -101,6 +103,9 @@ pub struct Peer {
     worker: Mutex<Option<Arc<Event>>>,
     /// Set by the tick or a nudge: refresh once.
     kick: Event,
+    /// Set by the tick: the next refresh also reads super. A refresh that only
+    /// a nudge asked for tails the log it follows, one read instead of two.
+    read_super: AtomicBool,
     /// Clear while a refresh runs.
     idle: Event,
     /// Its directory was removed: no new refresh and no new fd.
@@ -123,6 +128,7 @@ impl Peer {
             refresh: Mutex::new(Refresh {
                 seq_seen: (0, 0),
                 log_name: String::new(),
+                log_id: (0, 0),
                 log_fd: -1,
                 next_block: 0,
                 super_fd: -1,
@@ -136,6 +142,7 @@ impl Peer {
             failed: Mutex::new(None),
             worker: Mutex::new(None),
             kick: Event::new(),
+            read_super: AtomicBool::new(true),
             idle,
             gone: AtomicBool::new(false),
             kicked_at: AtomicU64::new(0f64.to_bits()),
@@ -370,6 +377,8 @@ impl PeerSet {
             let cursor = self.cursor.load(Ordering::SeqCst);
             for i in 0..n {
                 let peer = &peers[(cursor + i) % peers.len()];
+                // Also for a peer that is busy now: its next refresh does it.
+                peer.read_super.store(true, Ordering::SeqCst);
                 if self.kick(peer) {
                     // else still blocked: only this peer is late
                     kicked.push(peer.clone());
@@ -777,11 +786,28 @@ impl PeerSet {
                 Err(e) => return Err(e.into()),
             };
         }
+        // The flag is taken before the read: a tick from here on asks again.
+        // An empty name: no log yet, or the next one did not read.
+        if !peer.read_super.swap(false, Ordering::SeqCst)
+            && !rs.log_name.is_empty()
+            && peer.failed().is_none()
+        {
+            return self.tail(peer, rs);
+        }
+        let r = self.follow_super(peer, rs);
+        if !matches!(r, Ok(true)) {
+            peer.read_super.store(true, Ordering::SeqCst); // not done yet
+        }
+        r.map(|_| ())
+    }
+
+    /// Read super, then the log it names; false if there was none to follow.
+    fn follow_super(&self, peer: &Peer, rs: &mut Refresh) -> Result<bool, PoolError> {
         let sb: Option<Super> = read_super(rs.super_fd)?;
         if peer.failed().is_some() {
             match &sb {
                 Some(s) if (s.epoch, s.seq) > rs.seq_seen => {}
-                _ => return Ok(()),
+                _ => return Ok(false),
             }
             // The owner wrote a newer super (a restart or a new log): retry.
             log::info(
@@ -795,20 +821,30 @@ impl PeerSet {
             Some(s) if !s.log_name.is_empty() && (s.epoch, s.seq) >= rs.seq_seen => s,
             // Torn, no log yet, or a late write of an older start: an old log
             // only gets no more records, so keep the current one.
-            _ => return Ok(()),
+            _ => return Ok(false),
         };
         rs.seq_seen = (sb.epoch, sb.seq);
         if sb.version != format::FORMAT_VERSION {
             fail(peer, &format!("unknown format version {}", sb.version));
-            return Ok(());
+            return Ok(false);
         }
         if sb.log_name != rs.log_name {
             return self.rebuild(peer, rs, &sb);
         }
+        self.tail(peer, rs).map(|()| true)
+    }
+
+    /// Apply the records appended to the followed log since the last refresh.
+    fn tail(&self, peer: &Peer, rs: &mut Refresh) -> Result<(), PoolError> {
         let mut recs = Vec::new();
-        let nxt = read_log_with(rs.log_fd, sb.epoch, sb.nonce, rs.next_block, false, |r| {
-            recs.push(r)
-        })?;
+        let nxt = read_log_with(
+            rs.log_fd,
+            rs.log_id.0,
+            rs.log_id.1,
+            rs.next_block,
+            false,
+            |r| recs.push(r),
+        )?;
         let fds: Vec<Fd> = {
             let mut sh = peer.lock.lock().unwrap();
             let mut gone = Vec::new();
@@ -826,11 +862,11 @@ impl PeerSet {
     }
 
     /// `_rebuild`: read a peer's new log from its start into a fresh table,
-    /// then swap.
-    fn rebuild(&self, peer: &Peer, rs: &mut Refresh, sb: &Super) -> Result<(), PoolError> {
+    /// then swap; false if the log is gone.
+    fn rebuild(&self, peer: &Peer, rs: &mut Refresh, sb: &Super) -> Result<bool, PoolError> {
         let fd = match sys::open_direct(&sys::join(&peer.dir, &sb.log_name), libc::O_RDONLY) {
             Ok(fd) => fd,
-            Err(_) => return Ok(()), // rotated again meanwhile: the next refresh reads the new name
+            Err(_) => return Ok(false), // rotated again meanwhile: the next refresh reads the new name
         };
         // One block at a time: no whole log of parsed records.
         let mut table = Table::default();
@@ -863,9 +899,10 @@ impl PeerSet {
         // The new state first: a failed close must not lose the new log fd.
         rs.log_fd = fd;
         rs.log_name = sb.log_name.clone();
+        rs.log_id = (sb.epoch, sb.nonce);
         rs.next_block = nxt;
         sys::close_fds(&fds);
-        Ok(())
+        Ok(true)
     }
 
     /// `_data_fd`: the peer segment's fd, opened outside the lock (an open

@@ -46,7 +46,7 @@ single-process tier, and sharing it would tie a POSIX DFS tier to NIXL.
 | cost | size (one host, NFS 4.2 knfsd on tmpfs, 4 stores in flight; §12) |
 |---|---|
 | CRC on every store and load | the main client CPU cost: 83 to 90 % of the CPU difference to `fs_native` at 16 MiB objects, 64 to 73 % at 4 MiB; client CPU per GiB is 1.3 to 2.0x `fs_native`'s |
-| Manifest polling | `N x (2 x min(N, 16) + 1)` small reads per `refresh_ms` over N servers |
+| Manifest polling | `N x (2 x min(N, 16) + 1)` small reads per `refresh_ms` over N servers; while lookups miss, up to `N x (N - 1)` more per `miss_refresh_ms` (one server following 32 pools over NFS 4.2: 160 reads/s idle, 1,650/s under steady misses) |
 | Whole-segment FIFO eviction | L2 token hit rate 0.1 to 1.8 points below per-object LRU, up to 3.6 with 8x larger segments (simulation, §7) |
 | One synced 4 KiB manifest append per group commit | within noise on NFS 4.2 and GlusterFS |
 | Copies | one per owner, no dedup |
@@ -308,7 +308,9 @@ behind store tasks. `load_priority: false` turns the limit off.
   within `miss_refresh_ms` of the last such pass do nothing, so a miss
   storm costs at most one refresh per peer per `miss_refresh_ms`; an idle
   fleet keeps the `refresh_ms` polling only. A refresh that finds nothing
-  new reads the super and one log block.
+  new reads one log block, and the super first if a tick asked for it: a
+  refresh on demand only tails the log it follows, so after a restart or a
+  log switch of a peer its new keys wait for the next tick.
 - **Peer reads** run on their own executor (loads of own keys only never use
   it): at most `io_threads - 1` reads (at least 1) run on one peer; a further
   read waits up to 1 s for a slot and then misses (`busy`); after such a

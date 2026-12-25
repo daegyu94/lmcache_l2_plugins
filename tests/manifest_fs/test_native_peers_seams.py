@@ -477,6 +477,61 @@ def test_a_miss_storm_refreshes_each_peer_once_per_interval(root, io_plan):
     a.close()
 
 
+def test_a_nudge_tails_the_log_and_leaves_super_to_the_tick(root, monkeypatch, io_plan):
+    """A nudge reads only the followed log; the next tick finds a new log."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 4)
+    a = _owner(root, "a")
+    a.store([item(1, 9000)])
+    peers = PeerSet(root, "r", 30.0, start=False, nudge_s=0.001)
+    _settle(peers)
+
+    def nudged(it):
+        time.sleep(0.002)
+        mark = len(io_plan.calls)
+        peers._nudge_pass()
+        _wait_until(lambda: peers.status()["peers_refreshing"] == 0)
+        return peers.lookup(it[0]), [
+            os.path.basename(c[1])[:5] for c in io_plan.calls[mark:] if c[0] == "pread"
+        ]
+
+    x, y = item(2, 9000), item(3, 9000)
+    a.store([x])
+    found, reads = nudged(x)
+    assert found and "super" not in reads
+    _rotate(a, root)
+    a.store([y])
+    assert not nudged(y)[0]
+    peers.tick()
+    assert peers.lookup(y[0])
+    peers.close()
+    a.close()
+
+
+def test_a_new_log_that_did_not_read_is_retried_by_the_next_nudge(
+    root, monkeypatch, io_plan
+):
+    """The tick's request to read super lasts until a refresh followed it: a
+    nudge after a failed read of the new log does not go back to the old one."""
+    monkeypatch.setattr(pool_mod, "LOG_MIN_BLOCKS", 4)
+    a = _owner(root, "a")
+    a.store([item(1, 9000)])
+    peers = PeerSet(root, "r", 30.0, start=False, nudge_s=0.001)
+    _settle(peers)
+    _rotate(a, root)
+    y = item(3, 9000)
+    a.store([y])
+    new_log = read_super_of(root, "a").log_name
+    io_plan.fail("pread", "/pools/a/" + new_log)
+    peers.tick()
+    assert not peers.lookup(y[0])
+    time.sleep(0.002)
+    peers._nudge_pass()
+    _wait_until(lambda: peers.status()["peers_refreshing"] == 0)
+    assert peers.lookup(y[0])
+    peers.close()
+    a.close()
+
+
 def test_a_refresh_thread_that_cannot_start_leaves_the_peer_idle(root, io_plan):
     """No thread left: the kick fails, the peer stays idle (not stuck as
     refreshing) and a later kick starts it."""
