@@ -269,11 +269,13 @@ behind store tasks. `load_priority: false` turns the limit off.
 ## 6. Readers
 
 - **Discovery:** readers list `<root>/pools` on a separate thread every 10
-  ticks; a pool is its directory. A pool directory an operator removes stays
-  indexed until the reader restarts (its reads then miss).
+  ticks; a pool is its directory. A pool that two successful listings in a row do
+  not show, and whose directory is then not found by name either, was removed
+  by an operator: the reader forgets its keys, closes its files and gives its
+  slot to a pool that had none. A failed listing removes nothing.
 - **At most 32 indexed pools:** the first 32 found other than the reader's
   own (by name at the first listing, then in the order they appear); later
-  ones are counted (`peers_not_indexed`). A stopped pool keeps its slot and
+  ones are counted (`peers_not_indexed`) and wait for a slot. A stopped pool keeps its slot and
   its objects stay readable until its segments go.
 - **Refresh** (every `refresh_ms`, at most 16 peers per tick, round-robin):
   read `super`; if its `(epoch, seq)` is older than the newest followed (a late
@@ -288,8 +290,8 @@ behind store tasks. `load_priority: false` turns the limit off.
   extent past 2^63, or a stored key that does not hash to its key hash. A
   `super` naming a log of another epoch or nonce, and file names other than
   the canonical `seg.`/`log.` names, are refused the same way. A pool directory removed and recreated under the same id is
-  picked up by readers that get ESTALE (NFS) or restart; others keep missing
-  its keys.
+  picked up by readers that get ESTALE (NFS), restart, or saw two listings
+  without it; others keep missing its keys.
 - **One refresh thread per peer.** The tick kicks up to 16 idle peers, waits
   for them at most `refresh_ms` and skips a peer whose last refresh has not
   returned, so a peer whose files block (a partitioned owner's caps, a hung

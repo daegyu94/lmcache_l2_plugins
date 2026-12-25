@@ -103,6 +103,8 @@ pub struct Peer {
     kick: Event,
     /// Clear while a refresh runs.
     idle: Event,
+    /// Its directory was removed: no new refresh and no new fd.
+    gone: AtomicBool,
     /// Monotonic start of the last refresh asked for (f64 bits).
     kicked_at: AtomicU64,
 }
@@ -135,6 +137,7 @@ impl Peer {
             worker: Mutex::new(None),
             kick: Event::new(),
             idle,
+            gone: AtomicBool::new(false),
             kicked_at: AtomicU64::new(0f64.to_bits()),
         })
     }
@@ -194,6 +197,8 @@ struct PeerList {
     peers: Vec<Arc<Peer>>,
     /// Pools beyond MAX_PEERS.
     unindexed: HashSet<String>,
+    /// Known pools that the last listing did not show.
+    missed: HashSet<String>,
 }
 
 /// Read-only view of every other pool in the namespace.
@@ -242,6 +247,7 @@ impl PeerSet {
             list: Mutex::new(PeerList {
                 peers: Vec::new(),
                 unindexed: HashSet::new(),
+                missed: HashSet::new(),
             }),
             cursor: AtomicUsize::new(0),
             ticks: AtomicU64::new(0),
@@ -417,6 +423,9 @@ impl PeerSet {
         }
         {
             let mut w = peer.worker.lock().unwrap();
+            if peer.gone.load(Ordering::SeqCst) {
+                return false;
+            }
             if w.is_none() {
                 let Some(me) = self.me.upgrade() else {
                     return false;
@@ -546,7 +555,7 @@ impl PeerSet {
         loop {
             peer.kick.wait();
             peer.kick.clear();
-            if self.stopped() {
+            if self.stopped() || peer.gone.load(Ordering::SeqCst) {
                 break;
             }
             {
@@ -617,7 +626,8 @@ impl PeerSet {
         }
     }
 
-    /// `_discover`: index new pool directories, the first `MAX_PEERS` by name.
+    /// `_discover`: forget removed pool directories, then index new ones, the
+    /// first `MAX_PEERS` by name.
     fn discover(&self) -> R<()> {
         let mut ids = match sys::listdir(&sys::join(&self.root, "pools")) {
             Ok(ids) => ids,
@@ -625,20 +635,23 @@ impl PeerSet {
             Err(e) => return Err(e),
         };
         ids.sort();
+        self.forget_removed(&ids);
         let mut warn = Vec::new();
         {
             let mut l = self.list.lock().unwrap();
             let mut known: HashSet<String> = l.peers.iter().map(|p| p.pool_id.clone()).collect();
             let max = testing::MAX_PEERS.get() as usize;
             for pid in ids {
-                if pid == self.own || known.contains(&pid) || l.unindexed.contains(&pid) {
+                if pid == self.own || known.contains(&pid) {
                     continue;
                 }
                 if l.peers.len() >= max {
-                    warn.push(pid.clone());
-                    l.unindexed.insert(pid);
+                    if l.unindexed.insert(pid.clone()) {
+                        warn.push(pid);
+                    }
                     continue;
                 }
+                l.unindexed.remove(&pid);
                 l.peers.push(Peer::new(&self.root, &pid));
                 known.insert(pid);
             }
@@ -654,6 +667,47 @@ impl PeerSet {
             );
         }
         Ok(())
+    }
+
+    /// Drop the pools that two successful listings in a row did not show and
+    /// that cannot be found by name either: a listing of a directory that is
+    /// changing may skip an entry, and a client may serve it from its cache.
+    fn forget_removed(&self, ids: &[String]) {
+        let twice: Vec<String> = {
+            let mut l = self.list.lock().unwrap();
+            let known = l.peers.iter().map(|p| &p.pool_id).chain(&l.unindexed);
+            let absent: HashSet<String> = known
+                .filter(|p| ids.binary_search(p).is_err())
+                .cloned()
+                .collect();
+            let twice = absent.intersection(&l.missed).cloned().collect();
+            l.missed = absent;
+            twice
+        };
+        for pid in twice {
+            let dir = sys::join(&sys::join(&self.root, "pools"), &pid);
+            if !matches!(sys::stat_size(&dir), Err(e) if e.errno == libc::ENOENT) {
+                continue;
+            }
+            let peer = {
+                let mut l = self.list.lock().unwrap();
+                l.unindexed.remove(&pid);
+                let at = l.peers.iter().position(|p| p.pool_id == pid);
+                at.map(|i| l.peers.remove(i))
+            };
+            let Some(peer) = peer else { continue };
+            log::info(
+                log::PEERS,
+                &format!("manifest_fs: pool {pid} was removed; forgetting it"),
+            );
+            peer.gone.store(true, Ordering::SeqCst); // before the worker lock: see kick
+            let has_worker = peer.worker.lock().unwrap().is_some();
+            if has_worker {
+                peer.kick.set(); // the worker sees gone, closes the peer and exits
+            } else {
+                close_peer(&peer, &mut peer.refresh.lock().unwrap());
+            }
+        }
     }
 
     /// `_refresh`: follow the peer's super and tail its log.
@@ -806,7 +860,9 @@ impl PeerSet {
             let mut sh = peer.lock.lock().unwrap();
             // Closed, or its DROP was applied while it was opened: keeping
             // the fd would pin an unlinked file.
-            let gone = self.stopped() || !sh.table.by_seg.contains_key(&seg);
+            let gone = self.stopped()
+                || peer.gone.load(Ordering::SeqCst)
+                || !sh.table.by_seg.contains_key(&seg);
             let fd = if gone {
                 new
             } else {

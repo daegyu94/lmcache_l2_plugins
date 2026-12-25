@@ -160,8 +160,9 @@ Settings that keep hits high:
 
 - Pools are directories under `<root>/pools`. Remove the directory of a pool
   id that will not come back: its files and its index slot stay otherwise.
-- After removing and recreating a pool directory under the same id, restart
-  the readers (on NFS they notice by themselves).
+  Readers free the slot after two pool listings (20 refresh periods).
+- After removing and recreating a pool directory under the same id within that
+  time, restart the readers (on NFS they notice by themselves).
 
 ## Limitations
 

@@ -507,6 +507,51 @@ def test_a_failing_tick_keeps_the_refresh_period(root, io_plan):
     a.close()
 
 
+def test_a_removed_pool_is_forgotten_and_frees_its_slot(root, monkeypatch, io_plan):
+    """An operator removed a pool directory: after two successful listings
+    without it the reader drops its keys and fds and indexes a pool that had
+    no slot. A failed listing, or a directory whose absence cannot be
+    confirmed, does not count as removed."""
+    monkeypatch.setattr(peers_mod, "MAX_PEERS", 2)
+    monkeypatch.setattr(peers_mod, "DISCOVER_TICKS", 1)
+    pools = {p: _owner(root, p) for p in ("a", "b", "c", "d")}
+    its = {p: item(i, 9000) for i, p in enumerate(pools, 1)}
+    for p, pool in pools.items():
+        pool.store([its[p]])
+    fds = _open_fds()
+    peers = _reader(root)
+    _settle(peers)
+    assert _read(peers, its["a"])[0] is None
+    st = peers.status()
+    assert (st["peers"], st["peers_not_indexed"]) == (2, 2)
+
+    failing = io_plan.fail("listdir", "/pools", errno.EIO, times=None)
+    for _ in range(3):
+        _settle(peers)
+    assert failing.hits and peers.lookup(its["a"][0])
+    io_plan.remove(failing)
+
+    for p in ("a", "d"):
+        shutil.rmtree(os.path.join(root, "pools", p))
+    unsure = io_plan.fail("stat", "/pools/", errno.EACCES, times=None)
+    for _ in range(3):
+        _settle(peers)
+    assert unsure.hits and peers.lookup(its["a"][0])
+    io_plan.remove(unsure)
+
+    _settle(peers)
+    st = peers.status()
+    assert (st["peers"], st["peers_not_indexed"]) == (2, 0)
+    assert not peers.lookup(its["a"][0]) and _read(peers, its["a"])[0] == "absent"
+    for p in ("b", "c"):
+        assert _read(peers, its[p]) == (None, bytes(its[p][2]))
+    peers.close()
+    _wait_until(lambda: not _refresh_threads())
+    assert _open_fds() == fds
+    for pool in pools.values():
+        pool.close()
+
+
 def test_a_missing_super_is_looked_up_again_after_listing_its_dir(root, io_plan):
     """A super not found on open is retried once after listing its pool
     directory (which refreshes an NFS client's cached absence)."""
