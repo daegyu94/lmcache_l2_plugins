@@ -269,15 +269,20 @@ class OwnerPool:
         return [(k, s, to_entry(t)) for k, s, t in self._n.live()]
 
     def announce(self, cb: Callable[[list[tuple[bytes, str, Entry]]], None]) -> None:
-        """Call ``cb`` with ``live()`` in place of the changes not reported yet.
+        """Report the changes queued so far, then call ``cb`` with ``live()``.
 
-        Under the reporter's lock, so the changes queued so far are those the
-        snapshot holds, and every later one is reported after ``cb``.
+        Under the reporter's lock, so the snapshot holds what was reported
+        before ``cb``, and every later change is reported after it.
         """
         self._n.announce(lambda live: cb([(k, s, to_entry(t)) for k, s, t in live]))
 
     def status(self) -> dict:
         return self._n.status()
+
+    @property
+    def superseded(self) -> int:
+        """The epoch of the later start that owns the pool now, or 0."""
+        return self._n.superseded
 
     def close(self) -> None:
         self._n.close()

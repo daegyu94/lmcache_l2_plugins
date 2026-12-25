@@ -538,10 +538,6 @@ def test_a_refresh_thread_that_cannot_start_leaves_the_peer_idle(root, io_plan):
     a = _owner(root, "a")
     a.store([item(1, 9000)])
     peers = PeerSet(root, "r", 30.0, start=False)
-    peers.tick()  # discovers; the first kick may already start a thread
-    _wait_until(lambda: not peers.status()["peers_refreshing"])
-    peer = peers._snapshot()[0]
-    peer.forget_worker()
     no_thread = io_plan.fail(
         "thread_start",
         "manifest-fs-refresh-",
@@ -549,6 +545,9 @@ def test_a_refresh_thread_that_cannot_start_leaves_the_peer_idle(root, io_plan):
         msg="no thread",
         times=None,
     )
+    peers.tick()
+    _wait_until(peers._snapshot)
+    peer = peers._snapshot()[0]
     assert not peers._kick(peer)
     assert peer.is_idle() and not peer.has_worker()
     io_plan.remove(no_thread)

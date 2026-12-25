@@ -27,7 +27,6 @@ from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any, Optional
 import hashlib
 import logging
-import math
 import re
 import threading
 import traceback
@@ -179,10 +178,9 @@ def _positive(d: dict, name: str, default: Any, kind: type) -> Any:
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-        or value <= 0
+        or not 0 < value <= 1e15  # what the engine's clocks and sizes take
     ):
-        raise ValueError("%s must be a positive number" % name)
+        raise ValueError("%s must be a positive number up to 1e15" % name)
     if kind is int and value != int(value):
         raise ValueError("%s must be an integer" % name)
     return kind(value)
@@ -575,10 +573,18 @@ class ManifestFsL2Adapter(L2AdapterInterface):
 
     def register_listener(self, listener: L2AdapterListener) -> None:
         """Register ``listener`` and replay the live objects to it, oldest first."""
-        super().register_listener(listener)
-        keys, sizes = self._live_keys()
-        if keys:
-            listener.on_l2_keys_stored(keys, sizes)
+
+        def replay(live: list) -> None:
+            # Changes before the snapshot went to the other listeners only,
+            # and later ones reach this one after its replay.
+            super(ManifestFsL2Adapter, self).register_listener(listener)
+            keys, sizes = self._decode(
+                [s for _, s, _ in live], [e.alloc for _, _, e in live]
+            )
+            if keys:
+                listener.on_l2_keys_stored(keys, sizes)
+
+        self._pool.announce(replay)
 
     # Changes before the identity is set are in its one announcement of the
     # live objects; reporting them as well would count them twice.
@@ -638,8 +644,8 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         for _, skey, e in sorted(self._pool.live(), key=lambda x: _order(x[2])):
             if _order(e) <= after or not self._ours(skey):
                 continue
-            key = decode_storage_key(skey[len(self._tag) :])
-            if model_name is not None and key.model_name != model_name:
+            key = self._key(skey)
+            if key is None or (model_name is not None and key.model_name != model_name):
                 continue
             if len(entries) == page_size:
                 return KeyListPage(
@@ -661,7 +667,9 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         status = {**self._pool.status(), **self._peers.status()}
         misses = self._engine.misses()
         return {
-            "is_healthy": status["log_error"] is None and not self._engine.closed,
+            "is_healthy": status["log_error"] is None
+            and not self._pool.superseded  # another start owns the pool
+            and not self._engine.closed,
             "type": "manifest_fs",
             **status,
             "misses": misses,
@@ -703,6 +711,9 @@ class ManifestFsL2Adapter(L2AdapterInterface):
                         steps.callback(step)
                     # Queued tasks are cancelled; running ones get CLOSE_WAIT_S.
                     self._engine.shutdown_and_wait(CLOSE_WAIT_S)
+                # They hold this adapter, a cycle that gc cannot see.
+                self._pool.on_stored = None
+                self._pool.on_deleted = self._pool.on_dropped = None
             stuck = self._engine.stuck()
         if stuck:
             raise RuntimeError(
@@ -726,17 +737,24 @@ class ManifestFsL2Adapter(L2AdapterInterface):
         """Keys and sizes of the objects of this content tag.
 
         Objects an earlier start left under another tag are not reported to
-        LMCache, which cannot load them; FIFO eviction reclaims them.
+        LMCache, which cannot load them; FIFO eviction reclaims them. Nor are
+        keys this LMCache cannot decode.
         """
-        ours = [(s, n) for s, n in zip(skeys, sizes, strict=True) if self._ours(s)]
-        return (
-            [decode_storage_key(s[len(self._tag) :]) for s, _ in ours],
-            [n for _, n in ours],
-        )
+        ours = [
+            (k, n)
+            for s, n in zip(skeys, sizes, strict=True)
+            if self._ours(s) and (k := self._key(s)) is not None
+        ]
+        return [k for k, _ in ours], [n for _, n in ours]
 
-    def _live_keys(self) -> tuple[list[ObjectKey], list[int]]:
-        live = self._pool.live()
-        return self._decode([s for _, s, _ in live], [e.alloc for _, _, e in live])
+    def _key(self, skey: str) -> Optional[ObjectKey]:
+        """The key ``_encode`` made ``skey`` of; None if this LMCache cannot
+        decode it: the pool outlives the version that filled it."""
+        try:
+            return decode_storage_key(skey[len(self._tag) :])
+        except ValueError:
+            logger.warning("manifest_fs: skipping the undecodable key %r", skey)
+            return None
 
 
 def _bitmap(result: Optional[tuple[int, list[int]]]) -> Bitmap | None:

@@ -17,12 +17,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{IoSlice, IoSliceMut};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use crate::format::{self, Entry, FormatError, KeyHash, Record, SegId, Super, BLOCK};
-use crate::iopool::{panic_text, run_all, IoPool};
+use crate::iopool::{panic_text, run_all, IoPool, JobError};
 use crate::log;
 use crate::sync::{monotonic, secs, Event, RLock, TimedMutex};
 use crate::sys::{self, AlignedBuf, Fd, OsError, R};
@@ -284,18 +285,10 @@ pub fn read_object(
     if fmt_fp != e.fmt_fp {
         return Some("fmt");
     }
-    struct End<'a>(Option<&'a LoadFirst>);
-    impl Drop for End<'_> {
-        fn drop(&mut self) {
-            if let Some(g) = self.0 {
-                g.read_end();
-            }
-        }
-    }
-    if let Some(g) = gate {
+    let _end = gate.map(|g| {
         g.read_begin();
-    }
-    let _end = End(gate);
+        OnDrop(|| g.read_end())
+    });
     if expired(deadline) {
         return Some("expired");
     }
@@ -303,6 +296,15 @@ pub fn read_object(
 }
 
 /// Whether `deadline` (a `monotonic()` time) has passed.
+/// Runs its closure when dropped, also when a panic unwinds.
+pub struct OnDrop<F: FnMut()>(pub F);
+
+impl<F: FnMut()> Drop for OnDrop<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
 pub fn expired(deadline: Option<f64>) -> bool {
     deadline.is_some_and(|d| monotonic() > d)
 }
@@ -497,8 +499,8 @@ pub fn read_log_with<F: FnMut(Record)>(
             }
             block_no += 1;
         }
-        if n < want * BLOCK {
-            return Ok(block_no);
+        if n < BLOCK {
+            return Ok(block_no); // a short read alone is not the end
         }
         want = (2 * want).min(testing::READ_MAX_BLOCKS.get().max(1) as usize);
     }
@@ -592,6 +594,8 @@ struct Slot {
 struct SegKeys {
     seq: u64,
     keys: Vec<KeyHash>,
+    /// A PUT named it: only a DROP tells its readers that it is gone.
+    published: bool,
 }
 
 /// What `_lock` guards: `_index`, `_segs`, `_seg_size`, `_seg_fds`, ...
@@ -725,8 +729,9 @@ impl Inner {
         self.by_len
             .range((size, (0, 0, 0), 0)..)
             .map(|h| fit(h.0))
-            .chain(self.cooling.iter().map(|c| fit(c.3)))
-            .chain(self.unlogged.iter().map(|c| fit(c.2)))
+            // Whole: they merge with what is retired next to them.
+            .chain(self.cooling.iter().map(|c| c.3))
+            .chain(self.unlogged.iter().map(|c| c.2))
             .sum()
     }
 
@@ -822,17 +827,19 @@ impl Inner {
         s.e.alloc()
     }
 
-    /// Grow the largest hole of a segment that can hold `size` bytes until it
-    /// does, retiring the colder of its two neighbours each time.
+    /// Grow the largest hole that can become `size` bytes until it does,
+    /// retiring the colder of its two neighbours each time.
     fn widen(&mut self, size: u64) -> bool {
-        let Some(&(len, seg, off)) = self
-            .by_len
-            .iter()
-            .rev()
-            .find(|h| self.seg_size.get(&h.1).is_some_and(|s| *s >= size))
-        else {
+        let holes: Vec<_> = self.by_len.iter().rev().copied().collect();
+        holes.into_iter().any(|h| self.widen_hole(h, size))
+    }
+
+    /// `widen` for one hole; false, with nothing retired, if ranges being
+    /// written or the segment's ends leave it no room.
+    fn widen_hole(&mut self, (len, seg, off): (u64, SegId, u64), size: u64) -> bool {
+        if self.seg_size.get(&seg).is_none_or(|s| *s < size) {
             return false;
-        };
+        }
         let mut live: Vec<(u64, u64, u64, KeyHash)> = self
             .segs
             .get(&seg)
@@ -845,6 +852,24 @@ impl Inner {
             .collect();
         live.sort_unstable();
         live.dedup();
+        let mut free: Vec<(u64, u64)> = live.iter().map(|o| (o.0, o.1)).collect();
+        let holes = self.holes.range((seg, 0)..=(seg, u64::MAX));
+        free.extend(holes.map(|(&(_, o), &l)| (o, l)));
+        free.sort_unstable();
+        // The run of live objects and holes around this one.
+        let (mut run, mut end) = (0, 0);
+        for (o, l) in free {
+            if o != end {
+                if end > off {
+                    break;
+                }
+                run = o;
+            }
+            end = o + l;
+        }
+        if end - run < size {
+            return false;
+        }
         let (mut lo, mut hi) = (off, off + len);
         while hi - lo < size {
             let l = live.iter().find(|o| o.0 + o.1 == lo).copied();
@@ -858,7 +883,7 @@ impl Inner {
                     }
                 }
                 (Some(a), None) | (None, Some(a)) => a,
-                (None, None) => return false, // a range being written, or the ends
+                (None, None) => unreachable!("the run is long enough"),
             };
             self.retire_key(&pick.3, false);
             live.retain(|o| o.3 != pick.3);
@@ -905,10 +930,16 @@ impl Inner {
                 SegKeys {
                     seq,
                     keys: Vec::new(),
+                    published: false,
                 },
             );
         }
         &mut self.segs.get_mut(&seg).unwrap().keys
+    }
+
+    fn list_key(&mut self, seg: SegId, k: KeyHash) {
+        self.segs_setdefault(seg).push(k);
+        self.segs.get_mut(&seg).unwrap().published = true;
     }
 
     fn segs_pop(&mut self, seg: &SegId) -> Option<Vec<KeyHash>> {
@@ -1137,6 +1168,7 @@ pub struct OwnerPool {
     bg: Mutex<Option<Arc<NewLog>>>,
     pending: Mutex<Vec<Arc<Batch>>>,
     evict: Mutex<()>,
+    flushing: AtomicBool,
     pub gate: Arc<LoadFirst>,
     writers: IoPool,
     on_stored: Mutex<Option<KeysCallback>>,
@@ -1245,6 +1277,7 @@ impl OwnerPool {
             bg: Mutex::new(None),
             pending: Mutex::new(Vec::new()),
             evict: Mutex::new(()),
+            flushing: AtomicBool::new(false),
             gate: Arc::new(LoadFirst::new(n, few)),
             writers: IoPool::new("lmcache-manifest-fs-write", n),
             on_stored: Mutex::new(None),
@@ -1398,18 +1431,31 @@ impl OwnerPool {
             // Nothing could be published: try a new log first, else fail
             // before writing data or dropping segments for it.
             let mut g = self.log.lock();
-            let ok =
-                !self.is_closed() && (self.log_error().is_none() || self.try_rotate(&mut g)?);
+            let ok = if self.is_closed() {
+                Ok(false)
+            } else if self.log_error().is_none() {
+                Ok(true)
+            } else {
+                self.try_rotate(&mut g)
+            };
+            if self.is_closed() {
+                // close() may have timed out waiting for this.
+                self.release_ownership(&mut g);
+            }
             drop(g);
             self.report(); // a segment may have dropped to make room for the log
-            if !ok {
+            if !ok? {
                 return Ok((Vec::new(), false));
             }
         }
         let mut placed: Vec<Placed<'_>> = Vec::new();
-        let r = self.store_placed(items, &mut placed, deadline);
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            self.store_placed(items, &mut placed, deadline)
+        }));
         // `finally: self._release(placed)`: its error replaces the body's.
-        match self.release(&placed) {
+        let released = self.release(&placed);
+        let r = r.unwrap_or_else(|panic| resume_unwind(panic));
+        match released {
             Err(e) => Err(e.into()),
             Ok(()) => r,
         }
@@ -1424,6 +1470,8 @@ impl OwnerPool {
         let mut ok = true;
         let mut n = 0usize;
         let mut reused = 0u64;
+        let keys: Vec<KeyHash> = items.iter().map(|it| it.khash).collect();
+        self.touch(&keys); // those already here stay for the rest
         loop {
             let mut seen = 0u64;
             {
@@ -1443,8 +1491,8 @@ impl OwnerPool {
                         continue;
                     }
                     if inner.placing.contains(&it.khash) {
-                        // A concurrent store has it.
-                        ok = false;
+                        // A concurrent store has it, or this batch names it twice.
+                        ok &= placed.iter().any(|p| p.1 == it.khash);
                         n += 1;
                         continue;
                     }
@@ -1483,7 +1531,8 @@ impl OwnerPool {
             }
         }
         let (stored, published) = self.write_and_publish(placed, reused, deadline)?;
-        // Before release: a segment drops only after its stores are reported.
+        self.touch(&keys); // the batch in its order, as a load of it needs
+                           // Before release: a segment drops only after its stores are reported.
         self.report();
         Ok((stored, ok && published))
     }
@@ -1510,7 +1559,7 @@ impl OwnerPool {
                     continue;
                 }
                 inner.writing.remove(&seg);
-                let published = inner.segs.get(&seg).is_some_and(|s| !s.keys.is_empty());
+                let published = inner.segs.get(&seg).is_some_and(|s| s.published);
                 if !open_segs.contains(&seg) && !published {
                     // Left behind with nothing published (failed writes, a
                     // full filesystem): remove it now, or it would count
@@ -1560,15 +1609,13 @@ impl OwnerPool {
             let e = Entry { crc, digest, ..*at };
             // May wait for loads: the deadline is checked again after.
             let r = self.gate.write_begin().and_then(|()| {
-                let r = if expired(deadline) {
-                    Ok(false)
-                } else {
-                    self.seg_fd(e.seg)
-                        .and_then(|fd| write_object(fd, &e, src))
-                        .map(|()| true)
-                };
-                self.gate.write_end();
-                r
+                let _end = OnDrop(|| self.gate.write_end());
+                if expired(deadline) {
+                    return Ok(false);
+                }
+                self.seg_fd(e.seg)
+                    .and_then(|fd| write_object(fd, &e, src))
+                    .map(|()| true)
             });
             match r {
                 Ok(false) => {
@@ -1597,9 +1644,13 @@ impl OwnerPool {
             // published.
             run_all(&self.writers, placed.iter().collect(), &write)
                 .into_iter()
-                .map(|r| match r {
+                .zip(placed)
+                .map(|(r, p)| match r {
                     Ok(v) => v,
                     Err(e) => {
+                        if matches!(e, JobError::NotSubmitted(_) | JobError::Cancelled) {
+                            idle.lock().unwrap().push(p.4); // it never ran
+                        }
                         log::error(
                             log::POOL,
                             &format!("manifest_fs: a batch write did not complete: {e}"),
@@ -1648,11 +1699,15 @@ impl OwnerPool {
                 }
             }
         }
+        let mut recs: Vec<Vec<u8>> = written
+            .iter()
+            .map(|(_, k, s, e)| format::encode_put(k, e, s.as_bytes()))
+            .collect();
+        if self.object_reuse {
+            recs.reverse(); // a replay makes the last one the most recent
+        }
         let batch = Batch::new(
-            written
-                .iter()
-                .map(|(_, k, s, e)| format::encode_put(k, e, s.as_bytes()))
-                .collect(),
+            recs,
             written
                 .iter()
                 .map(|(_, k, s, e)| (*k, s.clone(), *e))
@@ -1747,8 +1802,6 @@ impl OwnerPool {
         Ok(Some(skey))
     }
 
-    /// Forget keys; their space comes back when their segment drops.
-    /// Returns `(key_hash, entry, storage_key)` of each key that was indexed.
     /// Objects of peers that a lookup here just hit, a prefix in order. Their
     /// owners read this pool's log anyway: the next append tells them.
     pub fn note_hits(&self, hits: &[(KeyHash, Entry)]) {
@@ -1766,15 +1819,22 @@ impl OwnerPool {
     }
 
     /// Append the noted hits if no append took them for `peer_lag_s`: a
-    /// server that loads and does not store.
+    /// server that loads and does not store. One caller at a time: the log may
+    /// hang, and the others are load threads.
     pub fn flush_hits(&self) -> PR<()> {
+        if self.flushing.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        let _end = OnDrop(|| self.flushing.store(false, Ordering::SeqCst));
         {
             let inner = self.inner.lock().unwrap();
             if inner.hits.is_empty() || monotonic() < inner.appended_at + inner.lead {
                 return Ok(());
             }
         }
-        self.commit(&Batch::new(Vec::new(), Vec::new()))
+        self.commit(&Batch::new(Vec::new(), Vec::new()))?;
+        self.report(); // a segment may have dropped to make room for the log
+        Ok(())
     }
 
     /// DELs in a peer's log that are not of its own objects: hits on this
@@ -1791,6 +1851,8 @@ impl OwnerPool {
         }
     }
 
+    /// Forget keys; their space comes back when their segment drops.
+    /// Returns `(key_hash, entry, storage_key)` of each key that was indexed.
     pub fn delete(&self, khashes: &[KeyHash]) -> PR<Vec<(KeyHash, Entry, Arc<str>)>> {
         let mut gone = Vec::new();
         {
@@ -1835,16 +1897,19 @@ impl OwnerPool {
         self.inner.lock().unwrap().live()
     }
 
-    /// Call `cb` with `live()` in place of the changes not reported yet.
-    /// Under the reporter's lock, so the changes queued so far are those the
-    /// snapshot holds, and every later one is reported after `cb`.
+    /// Report the changes queued so far, then call `cb` with `live()`. Under
+    /// the reporter's lock, so the snapshot holds what was reported before
+    /// `cb`, and every later change is reported after it.
     pub fn announce<T>(&self, cb: impl FnOnce(Vec<(KeyHash, Arc<str>, Entry)>) -> T) -> T {
         let _r = self.report.lock();
-        let live = {
+        self.report();
+        let (events, live) = {
             let mut inner = self.inner.lock().unwrap();
-            inner.events.clear();
-            inner.live()
+            (std::mem::take(&mut inner.events), inner.live())
         };
+        for e in events {
+            self.deliver(e);
+        }
         cb(live)
     }
 
@@ -1934,7 +1999,14 @@ impl OwnerPool {
             return Err(e.into());
         }
         // A copy of another format version raises PoolCorruptError here.
-        let copies = read_supers(g.super_fd)?;
+        // The probe wrote the third block: a short read is an error, not a super
+        // with fewer copies, whose replay would remove what the others name.
+        let mut buf = AlignedBuf::new(2 * BLOCK);
+        let n = sys::preadv(g.super_fd, &mut [IoSliceMut::new(buf.as_mut_slice())], 0)?;
+        if n < 2 * BLOCK {
+            return Err(OsError::new(libc::EIO, "short read of super").into());
+        }
+        let copies = format::decode_supers(buf.as_slice())?;
         let names = sys::listdir(&self.dir)?;
         // Above every epoch on disk too: with both super copies torn, readers
         // that saw the old one still follow (they ignore an older epoch).
@@ -2038,10 +2110,14 @@ impl OwnerPool {
                             let end = ends.entry(e.seg).or_insert(0);
                             *end = (*end).max(e.off + e.alloc());
                             inner.index_set(khash, e, Arc::from(key));
-                            inner.segs_setdefault(e.seg).push(khash);
+                            inner.list_key(e.seg, khash);
                             if self.object_reuse {
                                 inner.touch([khash].iter());
                             }
+                        } else {
+                            // It replaced the key's earlier entry, whose range
+                            // may hold another object by now.
+                            inner.index_remove(&khash);
                         }
                     }
                     Record::Drop { seg } => {
@@ -2065,16 +2141,26 @@ impl OwnerPool {
                 }
             }
             let segs: Vec<SegId> = inner.segs_in_order().map(|(s, _)| *s).collect();
+            let used: u64 = segs.iter().map(|s| ends[s]).sum();
+            let mut room = self.capacity_bytes.saturating_sub(used);
             for seg in &segs {
                 // Not the file's size: nothing is placed in an old segment
                 // again, so the preallocated rest of one that was open would
                 // hold capacity for nothing, one segment per stream and start.
                 // A filesystem that allocates that rest (few do on ftruncate)
                 // keeps it on disk beyond the capacity until the drop.
-                // `object_reuse` places objects there: it is one more hole.
+                // `object_reuse` places objects there: it is one more hole,
+                // as far as the capacity has room for it.
                 let end = if self.object_reuse {
                     let path = sys::join(&self.dir, &format::seg_name(*seg));
-                    sys::stat_size(&path).unwrap_or(0).max(ends[seg]) / B * B
+                    let full = sys::stat_size(&path).unwrap_or(0).max(ends[seg]) / B * B;
+                    let rest = full - ends[seg];
+                    if rest <= room {
+                        room -= rest;
+                        full
+                    } else {
+                        ends[seg]
+                    }
                 } else {
                     ends[seg]
                 };
@@ -2298,14 +2384,21 @@ impl OwnerPool {
             // what a reuse overwrites, and only super tells. Read beside the
             // append: what it tells is no older than a read before it.
             let check = self.object_reuse || recs.iter().any(|r| r[0] == format::REC_DROP);
-            let (sfd, epoch) = (g.super_fd, g.sb.epoch);
+            let (sfd, epoch, nonce) = (g.super_fd, g.sb.epoch, g.sb.nonce);
             let (seen, appended) = std::thread::scope(|sc| {
-                let h = check.then(|| sc.spawn(move || read_super(sfd)));
+                let read = move || read_super(sfd);
+                let h = check.then(|| std::thread::Builder::new().spawn_scoped(sc, read));
                 let a = self.append(g, &recs);
-                (h.map(|h| h.join().expect("super read")), a)
+                // No thread to be had (a pids limit): read it here instead.
+                (
+                    h.map(|h| h.map_or_else(|_| read(), |h| h.join().expect("super read"))),
+                    a,
+                )
             });
             let r = match seen {
-                Some(Ok(Some(cur))) if cur.epoch > epoch => {
+                Some(Ok(Some(cur)))
+                    if cur.epoch > epoch || (cur.epoch == epoch && cur.nonce != nonce) =>
+                {
                     self.superseded.store(cur.epoch, Ordering::SeqCst);
                     Err(
                         OsError::new(libc::ESTALE, format!("superseded by epoch {}", cur.epoch))
@@ -2353,7 +2446,7 @@ impl OwnerPool {
                         old_skeys.push(s.clone());
                         old_sizes.push(old.alloc());
                     }
-                    inner.segs_setdefault(e.seg).push(*k);
+                    inner.list_key(e.seg, *k);
                 }
                 if self.object_reuse {
                     inner.touch(b.puts.iter().map(|p| &p.0));
@@ -2638,7 +2731,7 @@ impl OwnerPool {
             }
             testing::fault("rotate.log_written")?;
             if let Some(cur) = self.read_super(g.super_fd)? {
-                if cur.epoch > g.sb.epoch {
+                if cur.epoch > g.sb.epoch || (cur.epoch == g.sb.epoch && cur.nonce != g.sb.nonce) {
                     // A later start owns the pool (our lock did not hold):
                     // never overwrite its super; store nothing any more.
                     self.superseded.store(cur.epoch, Ordering::SeqCst);
@@ -2688,9 +2781,6 @@ impl OwnerPool {
         // longer matters.
         self.set_log_error(None);
         g.made_room = false;
-        if old >= 0 {
-            sys::close(old)?;
-        }
         // The other super copy names old_name: a restart that cannot read the
         // new copy replays it, so only the log before it goes.
         if !g.prev_log.is_empty() {
@@ -2700,6 +2790,9 @@ impl OwnerPool {
         for n in std::mem::take(&mut g.unsettled) {
             // No super copy names them any more.
             unlink_quiet(&sys::join(&self.dir, &n));
+        }
+        if old >= 0 {
+            sys::close(old)?;
         }
         Ok(())
     }
@@ -2954,23 +3047,27 @@ impl OwnerPool {
         let _r = self.report.lock();
         loop {
             let next = self.inner.lock().unwrap().events.pop_front();
-            let Some((kind, skeys, sizes)) = next else {
+            let Some(event) = next else {
                 return;
             };
-            let cb = match kind {
-                "stored" => &self.on_stored,
-                "deleted" => &self.on_deleted,
-                _ => &self.on_dropped,
-            };
-            let cb = cb.lock().unwrap().clone();
-            if let Some(cb) = cb {
-                if let Err(e) = cb(&skeys, &sizes) {
-                    log::exception(
-                        log::POOL,
-                        &format!("manifest_fs: reporting {kind} keys failed"),
-                        &e,
-                    );
-                }
+            self.deliver(event);
+        }
+    }
+
+    fn deliver(&self, (kind, skeys, sizes): (&'static str, Vec<Arc<str>>, Vec<u64>)) {
+        let cb = match kind {
+            "stored" => &self.on_stored,
+            "deleted" => &self.on_deleted,
+            _ => &self.on_dropped,
+        };
+        let cb = cb.lock().unwrap().clone();
+        if let Some(cb) = cb {
+            if let Err(e) = cb(&skeys, &sizes) {
+                log::exception(
+                    log::POOL,
+                    &format!("manifest_fs: reporting {kind} keys failed"),
+                    &e,
+                );
             }
         }
     }
@@ -3018,3 +3115,7 @@ impl Background {
         !self.0.finished.is_set()
     }
 }
+
+#[cfg(test)]
+#[path = "pool_model_test.rs"]
+mod model_test;

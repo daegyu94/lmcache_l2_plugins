@@ -114,7 +114,7 @@ Settings that keep hits high:
 
 ## How it works
 
-- **Store**: the owner appends the object to one of `num_workers` open
+- **Store**: the owner appends the object to one of `open_segments` open
   segment files with O_DIRECT, then appends a PUT record to its manifest log
   and syncs it (one sync per group of stores). Data is never synced.
 - **Read the other pools**: each server lists `<root>/pools` and reads every

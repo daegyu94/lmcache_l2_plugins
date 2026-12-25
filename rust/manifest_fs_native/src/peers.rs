@@ -17,12 +17,21 @@ use std::time::{Duration, Instant};
 use crate::format::{self, Entry, KeyHash, Record, SegId, Super};
 use crate::iopool::panic_text;
 use crate::log;
-use crate::pool::{read_log_with, read_object, read_super, LoadFirst, OwnerPool, PoolError};
+use crate::pool::{
+    read_log_with, read_object, read_super, LoadFirst, OnDrop, OwnerPool, PoolError,
+};
 use crate::sync::{monotonic, secs, Event};
 use crate::sys::{self, Fd, OsError, R};
 use crate::testing;
 
-const REOPEN_ERRNOS: [i32; 3] = [libc::ESTALE, libc::ENOENT, libc::EBADF];
+/// An fd that may have failed for good, where a new open would work.
+const REOPEN_ERRNOS: [i32; 5] = [
+    libc::ESTALE,
+    libc::ENOENT,
+    libc::EBADF,
+    libc::ENOTCONN,
+    libc::EIO,
+];
 
 /// `_Table`: one peer's index and each segment's keys.
 #[derive(Default)]
@@ -166,10 +175,6 @@ impl Peer {
     }
 
     /// Forget the refresh thread (tests).
-    pub fn forget_worker(&self) {
-        *self.worker.lock().unwrap() = None;
-    }
-
     pub fn has_worker(&self) -> bool {
         self.worker.lock().unwrap().is_some()
     }
@@ -324,11 +329,12 @@ impl PeerSet {
                 reason = Some("busy"); // earlier reads held every slot past the wait
                 continue;
             }
+            let end = OnDrop(|| self.exit_read(&peer));
             reason = match self.data_fd(&peer, e.seg) {
                 Err(_) => Some("errno"), // dropped meanwhile; another peer may have it
                 Ok(fd) => read_object(fd, khash, &e, dst, fmt_fp, None, deadline), // see gate_reads
             };
-            self.exit_read(&peer);
+            drop(end);
             if matches!(reason, None | Some("expired")) {
                 return reason; // a hit, or no time left for another peer
             }
@@ -829,8 +835,13 @@ impl PeerSet {
         let sb = match sb {
             Some(s) if !s.log_name.is_empty() && (s.epoch, s.seq) >= rs.seq_seen => s,
             // Torn, no log yet, or a late write of an older start: an old log
-            // only gets no more records, so keep the current one.
-            _ => return Ok(false),
+            // only gets no more records, so keep following the current one.
+            _ => {
+                if !rs.log_name.is_empty() {
+                    self.tail(peer, rs)?;
+                }
+                return Ok(false);
+            }
         };
         rs.seq_seen = (sb.epoch, sb.seq);
         if sb.version != format::FORMAT_VERSION {
@@ -871,9 +882,7 @@ impl PeerSet {
         if let Some(owner) = self.owner.as_ref().and_then(Weak::upgrade) {
             owner.peer_hits(&foreign);
         }
-        for fd in fds {
-            sys::close(fd)?; // an unlinked segment holds space while it is open
-        }
+        sys::close_fds(&fds); // an unlinked segment holds space while it is open
         rs.next_block = nxt;
         rs.last_error.clear();
         Ok(())
@@ -884,7 +893,9 @@ impl PeerSet {
     fn rebuild(&self, peer: &Peer, rs: &mut Refresh, sb: &Super) -> Result<bool, PoolError> {
         let fd = match sys::open_direct(&sys::join(&peer.dir, &sb.log_name), libc::O_RDONLY) {
             Ok(fd) => fd,
-            Err(_) => return Ok(false), // rotated again meanwhile: the next refresh reads the new name
+            // Rotated again meanwhile: the next refresh reads the new name.
+            Err(e) if e.errno == libc::ENOENT => return Ok(false),
+            Err(e) => return Err(e.into()),
         };
         // One block at a time: no whole log of parsed records.
         let mut table = Table::default();

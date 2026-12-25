@@ -19,7 +19,7 @@ setup is in the plugin README.
 
 - One namespace `root` on a POSIX DFS. Every LMCache MP server owns one pool,
   is its only writer, and reads every other pool directly. No RPCs between
-  servers, no core changes, Python only (`isal` optional for a faster CRC).
+  servers, no core changes, a native engine in Rust ([native-port.md](native-port.md)).
 - Not a replacement for `fs_native` on a node-local disk.
 
 ### 1.1 Why a separate adapter
@@ -91,7 +91,7 @@ single-process tier, and sharing it would tie a POSIX DFS tier to NIXL.
   after a failed append, so a block of another start or position is invalid.
 - Segment size: `capacity / 128`, clamped to [64 MiB, 1 GiB], at least four
   objects of the size being stored and at most `capacity / (streams + 2)`.
-  `streams` segments (one per I/O worker) are open for appends at once; objects
+  `streams` segments (`open_segments`) are open for appends at once; objects
   go round-robin, because a server may serialize writes to one file (§12: a
   single open segment cost 28 % of store throughput on knfsd).
 
@@ -416,7 +416,8 @@ covers M and the payload, so they fail as any foreign object does. The rest of
 2. **Make room.** Otherwise the least recently used objects are retired
    (removed from the index, their DELs queued) until a range fits, up to the
    object's size. If they were not next to each other, the largest free range
-   grows by its colder neighbour until it fits. Only when that fails too, a
+   that has room to grow (no range being written in its way) grows by its
+   colder neighbour until it fits. Only when that fails too, a
    segment is dropped as above. So an object costs about its own size, at most
    twice that and one object, whatever sizes the pool holds.
 3. **Retire ahead.** A store that reused ranges in a full pool also retires
@@ -429,7 +430,8 @@ covers M and the payload, so they fail as any foreign object does. The rest of
    `peer_lag_s` over the time the pool takes to turn over (0.7 % at one minute
    and the default 200 ms). A pool that turns over within `peer_lag_s` uses
    ranges early.
-4. **Order.** A lookup hit or a store makes a batch the most recent, its first
+4. **Order.** A lookup hit or a store makes a batch the most recent (a store
+   also what it finds already stored, before it makes room for the rest), its first
    key last, so the end of a prefix chain leaves before its start. A compacted
    log lists the coldest objects first, so the order survives a restart.
 5. **Hits of other servers.** Server B's lookup hits on A's objects ride in B's
@@ -443,7 +445,9 @@ covers M and the payload, so they fail as any foreign object does. The rest of
 6. **Bad segments.** One that failed a write, or whose file is gone, takes
    nothing more and is the first to drop.
 7. **Restart.** Free ranges are the gaps between the live objects of each
-   segment. The option can change at any start; an engine without it reads the
+   segment, and the unused end of a segment as far as the capacity allows. A
+   PUT whose segment is gone still removes the key's earlier entry, whose range
+   may be another object's by then. The option can change at any start; an engine without it reads the
    same pool (free ranges stay unused until their segment drops).
 
 *Cost.* Every append also reads `super` (one 8 KiB read beside the append, not
@@ -459,7 +463,8 @@ overwrite costs what they charge for it: measure before turning it on.
   nonce (above every epoch named on disk, also when both `super` copies are
   torn), replay the newest log by `(epoch, seq)` (PUT, DEL, DROP), keep
   entries whose segment file exists, write a compacted log and a `super`
-  naming it (other logs are unlinked before it is written to make room on a
+  naming it (a read of `super` or the log that returns less than the file holds
+  is an error or read on, never the end; other logs are unlinked before it is written to make room on a
   full mount; if that is not enough, the oldest segment drops as below), unlink segments the log does not name. If the newest
   copy's log does not open, the older copy's log is replayed and nothing is
   removed, as the newer log may still appear. The lock is taken without

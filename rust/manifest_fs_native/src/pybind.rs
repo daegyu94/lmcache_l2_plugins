@@ -656,12 +656,6 @@ impl PyPeer {
     fn has_worker(&self) -> bool {
         self.peer.has_worker()
     }
-
-    /// Forget the refresh thread (tests: `peer.worker = None`); the next
-    /// kick starts a new one.
-    fn forget_worker(&self) {
-        self.peer.forget_worker()
-    }
 }
 
 /// `peers.PeerSet` on the native engine.

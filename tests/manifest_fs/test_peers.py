@@ -5,6 +5,7 @@ blocked or broken peers, races and crashes under a reader."""
 # Standard
 from dataclasses import replace
 import fcntl
+import logging
 import os
 import random
 import signal
@@ -40,6 +41,8 @@ from lmcache_l2_plugins.manifest_fs.native import PeerSet
 # that tests inject last HANG_S, far longer than any bound they assert.
 WAIT_S = 60.0
 HANG_S = 120.0
+
+LOGGER = logging.getLogger("lmcache_l2_plugins.manifest_fs")
 
 
 def _owner(root, pool_id, **kw):
@@ -746,9 +749,10 @@ def test_the_owner_lock_survives_a_reader_of_the_same_pool(root):
     a.close()
 
 
-def test_a_peer_of_another_format_fails_once(root, caplog):
+def test_a_peer_of_another_format_fails_once(root, caplog, monkeypatch):
     """A pool whose super has another format version is failed once (its keys
     miss), not logged with a traceback on every refresh."""
+    monkeypatch.setattr(LOGGER, "propagate", True)  # LMCache's init turns it off
     a = _owner(root, "a")
     a.store([item(1, 9000)])
     with open(os.path.join(a.dir, "super"), "r+b") as f:
