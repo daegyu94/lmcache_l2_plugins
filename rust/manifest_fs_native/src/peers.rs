@@ -310,7 +310,7 @@ impl PeerSet {
             }
             reason = match self.data_fd(&peer, e.seg) {
                 Err(_) => Some("errno"), // dropped meanwhile; another peer may have it
-                Ok(fd) => read_object(fd, khash, &e, dst, fmt_fp, self.gate.as_deref(), deadline),
+                Ok(fd) => read_object(fd, khash, &e, dst, fmt_fp, None, deadline), // see gate_reads
             };
             self.exit_read(&peer);
             if matches!(reason, None | Some("expired")) {
@@ -594,8 +594,9 @@ impl PeerSet {
             let left = deadline.saturating_duration_since(now);
             let timed_out = now >= deadline;
             if s.stalled || timed_out || self.stopped() {
-                if timed_out {
+                if timed_out && !s.stalled {
                     s.stalled = true;
+                    self.gate_reads(s.reads, false);
                 }
                 return false;
             }
@@ -606,14 +607,35 @@ impl PeerSet {
             return false;
         }
         s.reads += 1;
+        self.gate_reads(1, true);
         true
     }
 
     fn exit_read(&self, peer: &Peer) {
         let mut s = peer.slots.lock().unwrap();
+        if s.stalled {
+            s.stalled = false;
+            self.gate_reads(s.reads, true);
+        }
         s.reads -= 1;
-        s.stalled = false;
+        self.gate_reads(1, false);
         peer.slot_freed.notify_all();
+    }
+
+    /// Count `n` more or fewer peer reads in the load-first gate, with the
+    /// peer's slots locked. The reads of a stalled peer do not count: on a
+    /// hung mount they use no bandwidth and may never return, and would hold
+    /// this server's stores back for as long.
+    fn gate_reads(&self, n: usize, begin: bool) {
+        if let Some(g) = &self.gate {
+            for _ in 0..n {
+                if begin {
+                    g.read_begin();
+                } else {
+                    g.read_end();
+                }
+            }
+        }
     }
 
     fn discover_logged(&self) {

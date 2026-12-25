@@ -262,7 +262,8 @@ deletes nothing.
 A load is on a request's critical path; a store is not. On one filesystem's
 bandwidth, `io_threads` object writes in flight queue the loads behind them
 (pNFS, 16 batches in flight per instance: load p50 30 to 210 ms). While any
-object data read runs (own or peer, not the wait for a peer slot), at most
+object data read runs (own or peer, not the wait for a peer slot, nor the
+reads of a stalled peer, §6: hung reads use no bandwidth), at most
 `io_threads / 8` (at least 2) object writes run at once; stores keep going.
 Writes already running finish; closing the pool fails writes still waiting
 for a slot. Loads of own keys also run on task threads of their own, never

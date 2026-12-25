@@ -286,6 +286,41 @@ def test_blocked_peer_reads_are_capped(root, io_plan):
     good.close()
 
 
+def test_reads_of_a_stalled_peer_do_not_hold_stores_back(root, io_plan):
+    """Reads that hang on one peer's files leave the load-first gate once the
+    peer counts as stalled, and the ones left count again when one returns."""
+    a = _owner(root, "a")
+    x = item(1, 9000)
+    a.store([x])
+    gate = native.module().LoadFirst(8, 2)
+    peers = PeerSet(root, "r", 0.05, start=False, busy_wait_s=0.2, gate=gate)
+    _settle(peers)
+    entered = threading.Semaphore(0)
+    releases = [threading.Event() for _ in range(3)]
+    for i, release in enumerate(releases):
+        _hold_reads(io_plan, "/pools/a/seg.", "hang-%d" % i, release, entered)
+    hung = [
+        threading.Thread(target=lambda: _read(peers, x), name="hang-%d" % i)
+        for i in range(3)
+    ]
+    for t in hung:
+        t.start()
+        assert entered.acquire(timeout=WAIT_S)
+    assert gate.counts() == (3, 0)
+    assert _read(peers, x)[0] == "busy"  # stalled from now on
+    assert gate.counts() == (0, 0)
+    assert _read(peers, x)[0] == "busy"
+    assert gate.counts() == (0, 0)
+    for i, left in enumerate((2, 1, 0)):
+        releases[i].set()
+        hung[i].join()
+        assert gate.counts() == (left, 0)
+    assert _read(peers, x) == (None, bytes(x[2]))
+    assert gate.counts() == (0, 0)
+    peers.close()
+    a.close()
+
+
 def test_reads_past_the_cap_of_a_healthy_peer_wait_for_a_slot(root, io_plan):
     """More concurrent loads of one healthy peer than its slots: the extra
     read waits for a slot and hits instead of missing as busy."""
