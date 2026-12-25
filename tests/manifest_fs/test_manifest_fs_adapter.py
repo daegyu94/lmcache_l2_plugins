@@ -296,12 +296,13 @@ def test_wrong_layout_or_larger_buffer_is_a_miss(root):
         adapter.close()
 
 
-def test_a_store_replaces_an_object_of_another_layout(root):
+@pytest.mark.parametrize("new", [(2, 9, 64, 8), (2, 8, 128, 8)])
+def test_a_store_replaces_an_object_of_another_layout(root, new):
     """A server restarted with another serde finds its old objects under the
     same keys, in a layout it cannot load: storing the key again replaces
     them, also across a restart, and usage and events follow."""
     arena = Arena()
-    old, new = (2, 16, 64, 8), (2, 9, 64, 8)
+    old = (2, 16, 64, 8)  # `new` has another length, or the same one
     adapter = make_adapter(root, arena.desc())
     try:
         assert store(adapter, [key(1)], [arena.obj(old, fill=3.0)])

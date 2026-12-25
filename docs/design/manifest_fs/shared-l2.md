@@ -479,7 +479,8 @@ disable client caching, Lustre `flock`).
   on every hit. `content_tag` puts that context into the storage key (`@tag@`
   before it, no format change): objects of another tag are misses, are not
   reported to LMCache, and leave by FIFO. LMCache does not pass the serde
-  config to a plugin, so the operator sets it.
+  config to a plugin, so the operator sets it. An engine older than
+  `content_tag` cannot decode tagged keys: do not start one on such a pool.
 - Without a tag, a store under an existing key whose object has another length
   or fingerprint (raw to fp8, say) replaces it: a later PUT of a key wins in a
   replay and in the readers. Skipping it as already stored left the key a hit
