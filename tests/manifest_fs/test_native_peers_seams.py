@@ -468,6 +468,45 @@ def test_a_refresh_thread_that_cannot_start_leaves_the_peer_idle(root, io_plan):
     a.close()
 
 
+def test_a_discovery_thread_that_cannot_start_is_retried_later(root, io_plan):
+    """No thread left for the pools listing: the known peers still refresh and
+    the listing is tried again when it is next due, not in a busy loop."""
+    a = _owner(root, "a")
+    peers = PeerSet(root, "r", 0.02, start=False)
+    peers.tick()
+    no_thread = io_plan.fail(
+        "thread_start", "manifest-fs-discover", errno.EAGAIN, times=None
+    )
+    x = item(1, 9000)
+    a.store([x])
+    for _ in range(2 * peers_mod.DISCOVER_TICKS):
+        peers.tick()
+    assert no_thread.hits == 2
+    _wait_until(lambda: peers.lookup(x[0]))
+    io_plan.remove(no_thread)
+    b = _owner(root, "b")
+    for _ in range(peers_mod.DISCOVER_TICKS):
+        peers.tick()
+    _wait_until(lambda: peers.status()["peers"] == 2)
+    peers.close()
+    a.close()
+    b.close()
+
+
+def test_a_failing_tick_keeps_the_refresh_period(root, io_plan):
+    """A tick that dies is not due again at once: the refresh loop must not
+    spin, with an error logged each time."""
+    a = _owner(root, "a")
+    broken = io_plan.call("point", "kick:", lambda *_: ("panic", "bug"), times=None)
+    peers = PeerSet(root, "r", 0.05, start=True)
+    _wait_until(lambda: broken.hits)
+    before = broken.hits
+    time.sleep(0.5)
+    assert broken.hits - before <= 0.5 / 0.05 + 1
+    peers.close()
+    a.close()
+
+
 def test_a_missing_super_is_looked_up_again_after_listing_its_dir(root, io_plan):
     """A super not found on open is retried once after listing its pool
     directory (which refreshes an NFS client's cached absence)."""

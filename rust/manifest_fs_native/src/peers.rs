@@ -331,7 +331,7 @@ impl PeerSet {
                 return Ok(());
             };
             let d2 = done.clone();
-            spawn("manifest-fs-discover".into(), move || {
+            let started = spawn("manifest-fs-discover".into(), move || {
                 // A panic is logged like a failed listing; `done` is always
                 // set, so the next due tick starts discovery again.
                 let r =
@@ -344,9 +344,18 @@ impl PeerSet {
                     );
                 }
                 d2.set();
-            })?;
-            *self.discoverer.lock().unwrap() = Some(done.clone());
-            done.wait_for(secs(self.refresh_s));
+            });
+            match started {
+                Ok(()) => {
+                    *self.discoverer.lock().unwrap() = Some(done.clone());
+                    done.wait_for(secs(self.refresh_s));
+                }
+                // No thread left: the known peers still refresh, and the next
+                // due tick tries again.
+                Err(e) => {
+                    log::exception(log::PEERS, "manifest_fs: cannot start pool discovery", &e)
+                }
+            }
         }
         let peers = self.snapshot();
         let mut kicked = Vec::new();
@@ -513,6 +522,8 @@ impl PeerSet {
                         self.nudge_pass();
                     }
                     if monotonic() >= next_tick {
+                        // Before the tick too: one that fails must not be due again at once.
+                        next_tick = monotonic() + self.refresh_s;
                         self.tick()?;
                         next_tick = monotonic() + self.refresh_s;
                     }
