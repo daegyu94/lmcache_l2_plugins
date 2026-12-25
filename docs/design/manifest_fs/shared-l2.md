@@ -413,6 +413,12 @@ covers M and the payload, so they fail as any foreign object does. The rest of
    range that fits, then a new segment if the capacity allows one. A range
    whose DEL is younger than `peer_lag_s` counts as free only when nothing
    else fits and the pool is full.
+   Older ranges become free one at a time, in the order they were retired, and
+   only when no free range fits. A batch then spreads over the segments of the
+   batch it replaces. Freeing them all at once merged neighbours into one long
+   range, and a whole batch went into one file: on GlusterFS, where writes to
+   one file wait for each other, that tripled the p99 of 256 KiB stores. With
+   mixed object sizes a batch can still share a file.
 2. **Make room.** Otherwise the least recently used objects are retired
    (removed from the index, their DELs queued) until a range fits, up to the
    object's size. If they were not next to each other, the largest free range

@@ -4,6 +4,7 @@
 # Standard
 import errno
 import threading
+import time
 
 # Third Party
 from engines import pool_mod
@@ -156,3 +157,22 @@ def test_a_replay_does_not_revive_a_replaced_entry(root, io_plan):
         bad |= {k for k in keys_of(pool) - {0} if read_back(pool, item(k, QUARTER))[0]}
     pool.close()
     assert not revived and not bad, (revived, bad)
+
+
+def test_a_batch_that_reuses_space_stays_spread_over_segments(root):
+    """Some filesystems write one file at a time, so a batch must not pile up
+    in one, whatever ranges next to each other have become free."""
+    lag = 0.05
+    kw = dict(object_reuse=True, streams=4, capacity_bytes=16 * SEG, peer_lag_s=lag)
+    pool = make_pool(root, **kw)
+    n, spread = 0, []
+    for _ in range(40):
+        for _ in range(3):  # a burst retires several objects of each segment
+            stored, ok = pool.store([item(i, QUARTER) for i in range(n, n + 4)])
+            assert ok
+            if pool.status()["reused_slots"] > 32:
+                spread.append(len({e.seg for _, e in stored}))
+            n += 4
+        time.sleep(1.2 * lag)  # all of them are ready, and merged if they touch
+    pool.close()
+    assert len(spread) > 20 and min(spread) == 4, spread

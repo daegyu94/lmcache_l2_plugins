@@ -739,7 +739,10 @@ impl Inner {
     /// With none and `early`, the range that has cooled longest and fits.
     fn take_hole(&mut self, size: u64, early: bool) -> Option<(SegId, u64)> {
         let now = monotonic();
-        while self.cooling.front().is_some_and(|c| c.0 <= now) {
+        // One at a time, in the order they were retired: a batch then spreads
+        // over as many segments as the one it replaces, not over one merged
+        // range (some filesystems write one file at a time).
+        while !self.fits(size) && self.cooling.front().is_some_and(|c| c.0 <= now) {
             let (_, seg, off, len) = self.cooling.pop_front().unwrap();
             self.add_hole(seg, off, len);
         }
