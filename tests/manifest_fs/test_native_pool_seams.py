@@ -10,6 +10,7 @@ map is in ``engines.PYTHON_ONLY``.
 # Standard
 import errno
 import os
+import shutil
 import threading
 import time
 
@@ -46,6 +47,7 @@ import pytest
 
 # First Party
 from lmcache_l2_plugins.manifest_fs import native
+from lmcache_l2_plugins.manifest_fs.native import PeerSet
 
 
 def _in_thread(name):
@@ -634,6 +636,78 @@ def test_an_unlink_error_on_a_dropped_segment_does_not_fail_the_store(root, io_p
     _fill(pool, 0, 12)
     assert pool.store([item(12, QUARTER)])[1]  # drops the first segment
     assert sorted(key_index(s) for s in dropped) == [0, 1, 2, 3]
+    pool.close()
+
+
+def _fail_log_writes_of_drops(plan, err=errno.EIO, times=1):
+    """Every DROP's append fails, and with ``times`` None all log writes after
+    the first DROP's do."""
+    plan.call(
+        "point",
+        "encode_drop",
+        lambda *_: plan.fail("pwrite", LOG, err, times=times) and None,
+        times=None,
+    )
+
+
+def test_a_failed_drop_append_leaves_no_segment_behind(root, monkeypatch, io_plan):
+    """A DROP that cannot be written still frees its segment's file: files
+    nobody counts would take the pool past its capacity until a restart."""
+    monkeypatch.setattr(pool_mod, "ROTATE_RETRY_S", 0.0)
+    pool = make_pool(root)
+    _fill(pool, 0, 12)  # full
+    _fail_log_writes_of_drops(io_plan)
+    for i in range(20, 40):
+        assert pool.store([item(i, QUARTER)])[1]
+    st = pool.status()
+    assert st["dropped_segments"] >= 5 and st["log_error"] is None
+    assert len(pool_files(root, kind="seg.")) == st["segments"]
+    live = [key_index(s) for _, s, _ in pool.live()]
+    pool.close()
+    pool = make_pool(root)
+    assert sorted(key_index(s) for _, s, _ in pool.live()) == sorted(live)
+    for i in live:
+        assert read_back(pool, item(i, QUARTER))[0] is None
+    pool.close()
+
+
+def test_a_segment_gone_before_its_drop_is_logged_only_misses(root, io_plan):
+    """The owner dies, or a reader looks, while the log still names a segment
+    whose file went: its keys miss and every other key is found."""
+    pool = make_pool(root)
+    _fill(pool, 0, 12)
+    peers = PeerSet(root, "reader", 0.05, start=False)
+    peers.tick()
+    first, last = item(0, QUARTER), item(11, QUARTER)
+    assert peers.lookup(first[0])
+    _fail_log_writes_of_drops(io_plan, times=None)  # and no new log either
+    assert pool.store([item(20, QUARTER)]) == ([], False)
+    assert pool.log_error
+    peers.tick()
+    dst = payload(QUARTER, 0)
+    assert peers.read(first[0], dst, 7) == "errno"
+    assert peers.read(last[0], dst, 7) is None and bytes(dst) == bytes(last[2])
+    peers.close()
+    io_plan.rules.clear()
+    crashed = root + "/crashed"
+    shutil.copytree(root + "/pools", crashed + "/pools")
+    after = make_pool(crashed)
+    assert {key_index(s) for _, s, _ in after.live()} == set(range(4, 12))
+    assert read_back(after, last) == (None, bytes(last[2]))
+    after.close()
+    pool.close()
+
+
+def test_a_failed_drop_append_keeps_a_segment_super_cannot_vouch_for(root, io_plan):
+    """With super unreadable a later start cannot be ruled out: the file of
+    a DROP that was not written stays."""
+    pool = make_pool(root)
+    _fill(pool, 0, 12)
+    _fail_log_writes_of_drops(io_plan, times=None)
+    io_plan.fail("pread", SUPER, times=None)
+    pool.store([item(20, QUARTER)])
+    assert pool.status()["dropped_segments"] == 1
+    assert len([c for c in io_plan.ops("unlink", SEG_FILE)]) == 0
     pool.close()
 
 

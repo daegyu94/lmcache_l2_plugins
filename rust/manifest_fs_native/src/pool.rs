@@ -753,6 +753,8 @@ struct LogState {
 struct Batch {
     recs: Vec<Vec<u8>>,
     puts: Vec<(KeyHash, Arc<str>, Entry)>,
+    /// The segment its DROP names.
+    drop: Option<SegId>,
     /// `(done, ok)`
     st: Mutex<(bool, bool)>,
 }
@@ -762,6 +764,16 @@ impl Batch {
         Arc::new(Batch {
             recs,
             puts,
+            drop: None,
+            st: Mutex::new((false, false)),
+        })
+    }
+
+    fn dropping(seg: SegId) -> Arc<Self> {
+        Arc::new(Batch {
+            recs: vec![format::encode_drop(seg)],
+            puts: Vec::new(),
+            drop: Some(seg),
             st: Mutex::new((false, false)),
         })
     }
@@ -1768,9 +1780,12 @@ impl OwnerPool {
         // A store that outlived close() publishes nothing. After a failed
         // append the log is never appended to again (its next block may
         // have landed): each commit first tries to start a new one.
-        let mut ok = !self.is_closed()
-            && self.superseded() == 0
-            && (self.log_error().is_none() || self.try_rotate(g)?);
+        let drops: Vec<SegId> = group.iter().filter_map(|b| b.drop).collect();
+        let mut ok = !self.is_closed() && self.superseded() == 0;
+        if ok && self.log_error().is_some() {
+            self.unlink_unpublished(g, &drops);
+            ok = self.try_rotate(g)?;
+        }
         if ok {
             let recs: Vec<&Vec<u8>> = group.iter().flat_map(|b| b.recs.iter()).collect();
             let r = if recs.iter().any(|r| r[0] == format::REC_DROP) {
@@ -1801,6 +1816,7 @@ impl OwnerPool {
                     );
                     ok = false;
                     self.set_log_error(Some(format!("append failed: {err}")));
+                    self.unlink_unpublished(g, &drops);
                     self.try_rotate(g)?;
                 }
                 Err(other) => return Err(other),
@@ -1842,6 +1858,32 @@ impl OwnerPool {
             self.start_background_rotation(g);
         }
         Ok(())
+    }
+
+    /// Whether no later start owns the pool, as far as super tells now (log
+    /// lock held); false if it cannot be read.
+    fn still_owner(&self, g: &LogState) -> bool {
+        match self.read_super(g.super_fd) {
+            Ok(Some(cur)) if cur.epoch > g.sb.epoch => {
+                self.superseded.store(cur.epoch, Ordering::SeqCst);
+                false
+            }
+            Ok(_) => !self.is_closed() && self.superseded() == 0,
+            Err(_) => false,
+        }
+    }
+
+    /// Remove dropped segments whose DROP could not be written (log lock
+    /// held), or their space would stay taken until a restart, and a full
+    /// filesystem would never have room for the next log. The log then still
+    /// names them: a replay skips a PUT whose segment is gone, and a reader's
+    /// open fails, which is a miss. No later log of this start names them.
+    fn unlink_unpublished(&self, g: &LogState, segs: &[SegId]) {
+        if !segs.is_empty() && self.still_owner(g) {
+            for seg in segs {
+                unlink_quiet(&sys::join(&self.dir, &format::seg_name(*seg)));
+            }
+        }
     }
 
     /// `_try_rotate`: start a new log (log lock held); false if that failed
@@ -2316,11 +2358,6 @@ impl OwnerPool {
             }
             inner.seg_fds.remove(&victim)
         };
-        // Test seam (`format.encode_drop` in the Python engine's tests).
-        sys::point("encode_drop")?;
-        let batch = Batch::new(vec![format::encode_drop(victim)], Vec::new());
-        self.commit(&batch)?;
-        testing::fault("drop.after_record")?;
         if let Some(fd) = fd {
             // Before the unlink: no NFS silly rename of our own file.
             if let Err(e) = sys::close(fd) {
@@ -2331,8 +2368,14 @@ impl OwnerPool {
                 );
             }
         }
-        // Unpublished (closed, log error) or superseded: a later start may
-        // index the segment, so the file stays; a restart reclaims it.
+        // Test seam (`format.encode_drop` in the Python engine's tests).
+        sys::point("encode_drop")?;
+        let batch = Batch::dropping(victim);
+        self.commit(&batch)?;
+        testing::fault("drop.after_record")?;
+        // Closed or superseded: a later start may index the segment, so the
+        // file stays; a restart reclaims it. After a failed append commit()
+        // removed it if it could.
         if batch.ok() && self.superseded() == 0 {
             unlink_quiet(&sys::join(&self.dir, &format::seg_name(victim)));
         }

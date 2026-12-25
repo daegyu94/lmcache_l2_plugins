@@ -160,8 +160,8 @@ appended at step 1 is applied early, whole, as in a synchronous rotation.
 (A read of the index in chunks without one copy was tried first: it could
 see one key of a multi-key delete and not the other, a state no prefix of
 the log produces.) A segment dropped during step 2 has its DROP in the
-catch-up list, so its file is unlinked only after a synced DROP in `L`,
-and `L'` drops it too.
+catch-up list, so its file is unlinked after a synced DROP in `L` (or after
+a failed one, §7), and `L'` drops it too.
 
 A commit that finds `L` full while step 2 runs waits for the write, then
 does step 3 itself, so `L` is never appended to past its size and the work
@@ -332,8 +332,12 @@ behind store tasks. `load_priority: false` turns the limit off.
   `capacity`, the oldest segment that is neither open nor being written is
   dropped first (one at a time): DROP is appended, the owner closes its fd
   and unlinks the file, and the dropped keys are reported to LMCache. The
-  file is unlinked only if the DROP was published and no later start owns
-  the pool (else a restart reclaims it). A drop happens before the new
+  file is unlinked only while the pool is open and no later start owns it
+  (else a restart reclaims it). A DROP whose append failed does not keep the
+  file: the owner rereads `super` and, if it still owns the pool, unlinks it.
+  Until the next log is named the old one still lists its keys, which is
+  safe: a replay skips a PUT whose segment is gone, and a reader's open fails
+  (a miss). A drop happens before the new
   segment is written, so on a full filesystem a drop can still be followed
   by an ENOSPC store. If no
   segment can drop (all are in use by stores), the objects that do not fit
