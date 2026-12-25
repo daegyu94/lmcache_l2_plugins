@@ -29,6 +29,7 @@ from manifest_fs_helpers import (
     read_super_of,
     size_of,
 )
+from native_seams import LOG, SUPER
 import pytest
 
 # First Party
@@ -493,3 +494,41 @@ def test_a_peers_hit_keeps_an_object(root):
     assert [s for _, s, _ in native.read_pool(b.dir)] == [item(100, 1)[1]]
     for x in (at_a, at_b, at_c, a, b):
         x.close()
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_failed_log_and_super_io_leaves_no_two_objects_in_one_range(
+    root, monkeypatch, io_plan, seed
+):
+    """After a failed append or super read the next log starts from the index:
+    no replay finds an object whose DEL was lost, nor a store that failed."""
+    monkeypatch.setattr(pool_mod, "ROTATE_RETRY_S", 0.0)
+    rng = random.Random(seed)
+    pool = make_pool(root, object_reuse=True, peer_lag_s=0.02 * (seed % 2))
+    n, failed = 0, 0
+    for _ in range(300):
+        op = rng.random()
+        if op < 0.2:
+            rng.choice(
+                [
+                    lambda: io_plan.fail("pwrite", LOG),
+                    lambda: io_plan.after("pwrite", LOG),  # it landed
+                    lambda: io_plan.fail("pread", SUPER),
+                ]
+            )()
+        if op < 0.8:
+            failed += not pool.store([item(n, QUARTER), item(n + 1, QUARTER)])[1]
+            n += 2
+        elif op < 0.95 and keys_of(pool):
+            pool.delete([item(rng.choice(sorted(keys_of(pool))), 1)[0]])
+        else:
+            io_plan.rules.clear()
+            put(pool, [n])  # a store that works: its log is the pool's
+            n += 1
+            before = keys_of(pool)
+            pool.close()
+            pool = make_pool(root, object_reuse=True, peer_lag_s=0.02 * (seed % 2))
+            assert keys_of(pool) == before
+            check_all(pool)
+    assert failed > 5
+    pool.close()

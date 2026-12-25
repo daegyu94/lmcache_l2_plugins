@@ -731,14 +731,14 @@ impl Inner {
     }
 
     /// The smallest hole of at least `size` bytes; the rest of it stays one.
-    /// With none, the range that has cooled longest and fits is used early.
-    fn take_hole(&mut self, size: u64) -> Option<(SegId, u64)> {
+    /// With none and `early`, the range that has cooled longest and fits.
+    fn take_hole(&mut self, size: u64, early: bool) -> Option<(SegId, u64)> {
         let now = monotonic();
         while self.cooling.front().is_some_and(|c| c.0 <= now) {
             let (_, seg, off, len) = self.cooling.pop_front().unwrap();
             self.add_hole(seg, off, len);
         }
-        if !self.fits(size) {
+        if early && !self.fits(size) {
             if let Some(i) = self.cooling.iter().position(|c| c.3 >= size) {
                 let (_, seg, off, len) = self.cooling.remove(i).unwrap();
                 self.add_hole(seg, off, len);
@@ -2128,7 +2128,7 @@ impl OwnerPool {
         let full = inner.used_bytes + want > self.capacity_bytes;
         // Above a capacity that was lowered, segments drop first.
         if need_new && inner.used_bytes <= self.capacity_bytes {
-            if let Some((seg, off)) = inner.take_hole(size) {
+            if let Some((seg, off)) = inner.take_hole(size, full) {
                 inner.reused_slots += 1;
                 inner.rr += 1; // the other streams' open segments have room too
                 *inner.writing.entry(seg).or_insert(0) += 1;

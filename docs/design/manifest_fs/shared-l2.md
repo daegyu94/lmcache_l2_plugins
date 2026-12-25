@@ -68,7 +68,7 @@ single-process tier, and sharing it would tie a POSIX DFS tier to NIXL.
 ```
 <root>/pools/<id>/lock                  empty; the owner's fcntl lock (readers never open it)
 <root>/pools/<id>/super                 two 4 KiB copies: version, seq, epoch, nonce, log name
-<root>/pools/<id>/seg.<e>.<nonce>.<n>   segment files, preallocated, each byte range written once
+<root>/pools/<id>/seg.<e>.<nonce>.<n>   segment files, preallocated, each byte range written once (§7.1: again, with object_reuse)
 <root>/pools/<id>/log.<e>.<nonce>.<n>   manifest: sealed 4 KiB blocks of PUT, DEL, DROP records
 ```
 
@@ -98,7 +98,8 @@ single-process tier, and sharing it would tie a POSIX DFS tier to NIXL.
 ## 4. Store
 
 1. Place each object of the batch at the next offset of the next open
-   segment (under the pool lock; no allocator, no free list).
+   segment (under the pool lock; no allocator, no free list; with
+   `object_reuse` a full pool uses free ranges, §7.1).
 2. Compute the payload's two checks and write the object. A failed or short
    write **seals** its segment: nothing new is placed in it (objects already
    placed there still finish), the failed object is not published, and the
@@ -219,7 +220,8 @@ computed with the identity M the index entry names, equal the entry's.
 [o, o + n) of s is written once, by the start that s's name carries,
 before its PUT exists, and never again: placement only moves forward, a sealed
 segment is never written, a restarted owner never appends to an old segment,
-and names are never reused. So any version of those bytes a read can return is
+and names are never reused (with `object_reuse` a range is written again, which
+adds one case: §7.1). So any version of those bytes a read can return is
 either that object's bytes or bytes that were never a complete write of them:
 zeros, a hole, a partial or late write, a reader-side stale cache, a stale
 replica, corruption, or another object's bytes. Where those bytes differ from
@@ -380,6 +382,75 @@ behind store tasks. `load_priority: false` turns the limit off.
   evicted, so leave free space for `store bandwidth x eviction time of a
   lost client`.
 
+### 7.1 Object reuse (`object_reuse: true`)
+
+A full pool overwrites its least recently used objects in place instead of
+dropping its oldest segment. Nothing on disk changes format: a reuse is a DEL
+of the old object and a PUT of the new one.
+
+**No reader is asked or waited for.** A load copies the object into L1 before
+anything uses it, and §5 checks that copy, so a load that raced with the
+overwrite fails its checks and is a miss. There is no pin, lease or
+acknowledgement, a store never waits, and a stuck or partitioned reader never
+holds space.
+
+*Why S still holds.* A range is now written more than once, so a read can also
+return an earlier or later object of the same range, or a mix of both. Those
+are bytes of another M, or of the same key with another payload; XXH3-128
+covers M and the payload, so they fail as any foreign object does. The rest of
+§5 does not depend on a range being written once. What reuse can cost is hits:
+
+| Event | Effect |
+|---|---|
+| A reader has not applied the DEL yet | its load of that object is a miss |
+| The owner dies after the overwrite, before its log append | the old object is still listed; its first load misses and deletes it |
+| Power loss keeps any part of the overwrite | the same |
+| A superseded owner (§8, no working lock) overwrites one more batch | the new owner's objects there become misses; that store's own check then finds the later epoch, and nothing is acknowledged or overwritten after it |
+
+*Steps.*
+
+1. **Place.** An open segment's free end is used first, then the smallest free
+   range that fits, then a new segment if the capacity allows one. A range
+   whose DEL is younger than `peer_lag_s` counts as free only when nothing
+   else fits and the pool is full.
+2. **Make room.** Otherwise the least recently used objects are retired
+   (removed from the index, their DELs queued) until a range fits, up to the
+   object's size. If they were not next to each other, the largest free range
+   grows by its colder neighbour until it fits. Only when that fails too, a
+   segment is dropped as above. So an object costs about its own size, at most
+   twice that and one object, whatever sizes the pool holds.
+3. **Retire ahead.** A store that reused ranges in a full pool also retires
+   what the reuses of the last `peer_lag_s` took, less what is already free.
+   Those DELs ride in the append it makes anyway. `peer_lag_s` is
+   `2 x refresh_ms`: a tick starts every `refresh_ms` and waits that long for
+   its reads, so a healthy peer (of up to 16) has seen a DEL by then and no
+   longer offers the object. It is an optimisation only: a peer that lags gets
+   a miss. It leaves `reuse rate x peer_lag_s` bytes idle, which is
+   `peer_lag_s` over the time the pool takes to turn over (0.7 % at one minute
+   and the default 200 ms). A pool that turns over within `peer_lag_s` uses
+   ranges early.
+4. **Order.** A lookup hit or a store makes a batch the most recent, its first
+   key last, so the end of a prefix chain leaves before its start. A compacted
+   log lists the coldest objects first, so the order survives a restart.
+5. **Hits of other servers.** Server B's lookup hits on A's objects ride in B's
+   next append, as DEL records that name A's segments. A tails B's log anyway,
+   finds a DEL that B's index does not list, and if it names an object A holds
+   as it is now, touches it. No other reader is affected: a segment id carries
+   the 63-bit nonce of the start that wrote it, so such a DEL matches nothing
+   in B's own replay, in B's readers, or in an engine without this mode. A
+   server that loads and does not store appends its hits after a load, at most
+   once per `peer_lag_s`. A lost hit costs nothing but the recency.
+6. **Bad segments.** One that failed a write, or whose file is gone, takes
+   nothing more and is the first to drop.
+7. **Restart.** Free ranges are the gaps between the live objects of each
+   segment. The option can change at any start; an engine without it reads the
+   same pool (free ranges stay unused until their segment drops).
+
+*Cost.* Every append also reads `super` (one 8 KiB read beside the append, not
+before it), so that a store into a free range finds a later owner. On
+filesystems that do not overwrite in place (btrfs, ZFS, erasure-coded pools) an
+overwrite costs what they charge for it: measure before turning it on.
+
 ## 8. Start, restart and failures
 
 - **Start:** take the fcntl lock on `lock` without waiting (another live
@@ -490,9 +561,8 @@ disable client caching, Lustre `flock`).
 - Neither check is a MAC: anyone who can write `root` can inject
   KV that validates. One namespace per tenant. A 64-bit check would make a
   false accept 2^-64 at about 1.5x the CPU (§11).
-- Hit feedback: remote hits do not keep an object across its segment's drop;
-  a reader-appended hit record would recover the 2 to 3 points both owner-only
-  designs lose against a global view (simulation).
+- Without `object_reuse`, hits do not keep an object across its segment's drop.
+  With it, a server that has the mode off tells no owner of its hits.
 - **What validation cannot see:** it proves that the bytes are the ones stored
   under a key, not that this server reads them as their writer meant them.
   LMCache's serde wrapper sits above the adapter, so fp8 `e4m3fn` and `e5m2`
@@ -523,7 +593,9 @@ disable client caching, Lustre `flock`).
   those filesystem properties. On the same host and bench its throughput and
   CPU were equal to this design's, and its object LRU was 0.1 to 1.8 points
   above segment FIFO (§7); it was dropped for its protocol, about 1.7x
-  the code.
+  the code. That protocol existed to keep a reader from ever seeing reused
+  bytes. With the identity and payload bound into one check, seeing them is a
+  miss, so `object_reuse` (§7.1) reuses ranges without any of it.
 - **Drop the CRC, sync data before the PUT and delay first use by δ:**
   rejected, as S would then rest on filesystem behaviour that is commonly
   violated (§5).
@@ -545,8 +617,42 @@ disable client caching, Lustre `flock`).
   medians of 3 (this design vs the best-fit design): store 3.99 vs 3.79 GiB/s
   (4 MiB) and 4.44 vs 4.50 (16 MiB) at RTT 0; 2.14 vs 2.15 and 2.79 vs 2.82 at
   RTT 1 ms; loads and CPU per GiB equal within noise.
+- `object_reuse` against segment drops, the engine on two hosts: storage on one
+  (tmpfs, no replication), owner and two readers on the other through separate
+  mounts, 200 Gb/s Ethernet, a full 4 GiB pool written as fast as possible, the
+  readers asking for the newest 1.2 pools of objects. Medians of three runs of
+  5 s, segment drops to `object_reuse`:
+
+  | | NFS 4.2 | GlusterFS 11.1 | CephFS 19.2 |
+  |---|---|---|---|
+  | 4 MiB, no reader: store MB/s | 1485 to 1804 | 778 to 972 | 1636 to 1822 |
+  | 4 MiB, no reader: batch p99 ms | 79 to 26 | 148 to 43 | 46 to 32 |
+  | 4 MiB, two readers: store MB/s | 1258 to 1400 | 852 to 1040 | 1440 to 1654 |
+  | 256 KiB, no reader: store MB/s | 1019 to 1035 | 218 to 217 | 440 to 498 |
+  | 256 KiB, no reader: batch p99 ms | 3.4 to 3.4 | 14.6 to 27.7 | 7.3 to 6.1 |
+  | 256 KiB, two readers: store MB/s | 1078 to 1001 | 301 to 323 | 501 to 531 |
+
+  No load returned wrong bytes (358,563 loads in all modes), and none of the
+  122,056 loads with `object_reuse` was rejected. With `peer_lag_s` 0 (ranges
+  overwritten one batch after their DEL) 0.2 to 0.6 % were. Segment drops
+  create, preallocate and unlink a file inside a store, which is their p99 at 4
+  MiB. The higher p99 at 256 KiB on GlusterFS is not explained yet. The two NFS
+  mounts shared one client id; the others had two clients.
+- Four traces replayed through the engine (4 servers, random routing, L2 at
+  20 % of the unique chunks, 127 segments per pool, 3 seeds, other pools seen
+  through their logs, refreshed once per request), mean token hit rate:
+
+  | | segment drops | `object_reuse`, own hits | and peers' hits |
+  |---|---|---|---|
+  | conversation | 30.4 % | 34.0 % | 36.3 % |
+  | toolagent | 53.9 % | 56.2 % | 57.9 % |
+  | traceA | 46.9 % | 49.3 % | 51.3 % |
+  | coder | 59.7 % | 61.6 % | 62.8 % |
+
+  Random routing favours peers' hits: with requests routed to the server that
+  holds their prefix, most hits are the owner's own.
 - Multi-client correctness on one host (four clients in network namespaces;
   Lustre with one server and four client VMs), run by hand with a harness
   kept outside this PR (a separate branch of the contributor's fork): see
   the PR for the per-filesystem table.
-- Everything was measured on one host; multi-node behaviour is not measured.
+- Everything but `object_reuse` was measured on one host; larger multi-node behaviour is not measured.

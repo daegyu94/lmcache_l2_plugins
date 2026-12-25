@@ -3,7 +3,7 @@
 A persistent L2 tier shared by every LMCache MP server, on a POSIX distributed
 filesystem you already run. Each server owns one pool in a shared directory
 and is its only writer; the other servers read it directly from the
-filesystem. Objects go into segment files that are never rewritten, and every
+filesystem. Objects go into segment files, and every
 load is validated (length, layout fingerprint, and a CRC32 and XXH3-128 of the
 payload bound to the object's identity), so a late, lost or foreign byte
 becomes a miss, never wrong KV (barring a collision of both on accidental
@@ -84,6 +84,7 @@ lmcache server ... --l2-adapter '{
 | `load_priority` | true | While object reads run, at most `io_threads / 8` (at least 2) object writes run at once: loads are on a request's critical path, stores are not |
 | `max_task_age_s` | 240 | A store task this old publishes nothing, and a load task this old reads nothing into L1: LMCache may then reuse the task's L1 buffers. Keep it below the L1 `read_ttl_seconds` (default 300) |
 | `content_tag` | "" | Names what gives stored bytes their meaning beyond the layout: serde settings, encryption key id, weights version (for example `fp8-e4m3fn` or `aes-key2`). Servers with different tags can share a namespace; objects of another tag are misses |
+| `object_reuse` | false | A full pool overwrites its least recently used objects in place instead of dropping its oldest segment: hits of any server that has it on keep an object, and stores create no files (design §7.1) |
 
 - Set `shared: true` when several servers mount `root`.
 - The pool evicts by itself; it needs no `eviction` config (LMCache's eviction
@@ -123,6 +124,8 @@ Settings that keep hits high:
   and validates it.
 - **Evict**: when a store needs a new segment beyond `capacity_gb`, the
   owner drops its oldest segment first (FIFO; hits do not keep an object).
+  With `object_reuse` it overwrites the least recently used objects in place.
+  Readers are not asked: a load that raced with an overwrite is a miss.
   Segment size is automatic (about capacity / 128).
 - **Restart**: the pool is replayed from its manifest at once; the lock is
   taken without waiting (filesystem calls can still block on a hung mount).
