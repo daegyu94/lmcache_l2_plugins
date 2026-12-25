@@ -30,6 +30,8 @@ use crate::testing::{self, HookFailed};
 use crate::CallbackError;
 
 pub const SEGMENTS_PER_POOL: u64 = 128;
+/// Bounds `Inner::hits` while nothing is appended: about 3 MB of log.
+const MAX_NOTED_HITS: usize = 1 << 16;
 pub const MAX_SEGMENT_BYTES: u64 = 1 << 30;
 const B: u64 = BLOCK as u64;
 
@@ -1752,6 +1754,9 @@ impl OwnerPool {
     pub fn note_hits(&self, hits: &[(KeyHash, Entry)]) {
         if self.object_reuse && !hits.is_empty() {
             let mut inner = self.inner.lock().unwrap();
+            if inner.hits.len() + hits.len() > MAX_NOTED_HITS {
+                inner.hits.clear(); // no append took them for long: they are old
+            }
             for (k, e) in hits.iter().rev() {
                 inner.next_tick += 1;
                 let at = inner.next_tick;
@@ -2879,11 +2884,7 @@ impl OwnerPool {
                     }
                 }
             }
-            let victim = inner.forget_oldest();
-            if victim.is_none() && reuse && inner.retire_one(false).is_some() {
-                return Ok(true); // stores are using every segment
-            }
-            victim
+            inner.forget_oldest()
         };
         match victim {
             None => Ok(false),
