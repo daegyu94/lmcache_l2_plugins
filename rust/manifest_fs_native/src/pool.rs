@@ -669,6 +669,40 @@ impl Inner {
         Some(old)
     }
 
+    /// Forget the oldest segment that no store is using, and its objects;
+    /// returns it and its fd. In one step, as evictions and a log that needs
+    /// room both pick one.
+    fn forget_oldest(&mut self) -> Option<(SegId, Option<Fd>)> {
+        let busy: HashSet<SegId> = self
+            .open
+            .iter()
+            .flatten()
+            .map(|c| c.0)
+            .chain(self.writing.keys().copied())
+            .collect();
+        let victim = self
+            .segs_in_order()
+            .map(|(s, _)| *s)
+            .find(|s| !busy.contains(s))?;
+        let mut gone: Vec<(Arc<str>, u64)> = Vec::new();
+        if let Some(keys) = self.segs_pop(&victim) {
+            for k in keys {
+                if self.index.get(&k).is_some_and(|s| s.e.seg == victim) {
+                    let s = self.index.remove(&k).unwrap();
+                    gone.push((s.skey, s.e.alloc()));
+                }
+            }
+        }
+        self.size_pop(&victim);
+        self.dropped_segments += 1;
+        self.freed += 1;
+        if !gone.is_empty() {
+            let (skeys, sizes) = gone.into_iter().unzip();
+            self.events.push_back(("dropped", skeys, sizes));
+        }
+        Some((victim, self.seg_fds.remove(&victim)))
+    }
+
     /// `_live_locked`: every indexed object, oldest segment first.
     fn live(&self) -> Vec<(KeyHash, Arc<str>, Entry)> {
         let mut out = Vec::with_capacity(self.index.len());
@@ -747,6 +781,8 @@ struct LogState {
     lock_fd: Fd,
     super_fd: Fd,
     released: bool,
+    /// A segment was dropped to make room for a log not named yet.
+    made_room: bool,
 }
 
 /// `_Batch`: records waiting for the next group commit, and their entries.
@@ -910,6 +946,7 @@ impl OwnerPool {
                 lock_fd: -1,
                 super_fd: -1,
                 released: false,
+                made_room: false,
             }),
             bg: Mutex::new(None),
             pending: Mutex::new(Vec::new()),
@@ -1067,7 +1104,11 @@ impl OwnerPool {
             // Nothing could be published: try a new log first, else fail
             // before writing data or dropping segments for it.
             let mut g = self.log.lock();
-            if self.is_closed() || (self.log_error().is_some() && !self.try_rotate(&mut g)?) {
+            let ok =
+                !self.is_closed() && (self.log_error().is_none() || self.try_rotate(&mut g)?);
+            drop(g);
+            self.report(); // a segment may have dropped to make room for the log
+            if !ok {
                 return Ok((Vec::new(), false));
             }
         }
@@ -1546,7 +1587,11 @@ impl OwnerPool {
             }
         }
         g.log_n = -1;
-        self.rotate(g)
+        if collect {
+            self.rotate_making_room(g)
+        } else {
+            self.rotate(g) // a later start may still need every segment
+        }
     }
 
     /// `_replay`: index the log `prev` names; false if that log does not
@@ -1895,7 +1940,7 @@ impl OwnerPool {
             return Ok(false);
         }
         g.rotate_after = now + testing::ROTATE_RETRY_S.secs();
-        match self.rotate(g) {
+        match self.rotate_making_room(g) {
             Ok(()) => Ok(true),
             Err(PoolError::Os(err)) => {
                 log::exception(
@@ -1908,6 +1953,28 @@ impl OwnerPool {
             }
             Err(other) => Err(other),
         }
+    }
+
+    /// `rotate`; if the filesystem is full, drop the oldest idle segment for
+    /// the new log's space and try once more. Stores wait for a log before
+    /// they can evict, so nothing else would free any. One segment at most
+    /// until a log is named: if that is no help, the space goes elsewhere.
+    fn rotate_making_room(&self, g: &mut LogState) -> PR<()> {
+        let r = self.rotate(g);
+        let full = matches!(&r, Err(PoolError::Os(e))
+            if e.errno == libc::ENOSPC || e.errno == libc::EDQUOT);
+        if !full || g.made_room || !self.still_owner(g) {
+            return r;
+        }
+        // No DROP: the log being written is the first without the segment.
+        let oldest = self.inner.lock().unwrap().forget_oldest();
+        let Some((seg, fd)) = oldest else {
+            return r;
+        };
+        g.made_room = true;
+        sys::close_fds(fd.as_slice());
+        unlink_quiet(&sys::join(&self.dir, &format::seg_name(seg)));
+        self.rotate(g)
     }
 
     /// `_append`: append records and sync them (log lock held). A lost
@@ -2128,6 +2195,7 @@ impl OwnerPool {
         // The old log is never appended to again: a failed append there no
         // longer matters.
         self.set_log_error(None);
+        g.made_room = false;
         if old >= 0 {
             sys::close(old)?;
         }
@@ -2289,30 +2357,19 @@ impl OwnerPool {
         }
         let _e = self.evict.lock().unwrap();
         let victim = {
-            let inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap();
             if self.is_closed() || self.superseded() != 0 {
                 return Ok(false); // a later owner may index these segments
             }
             if inner.freed != seen {
                 return Ok(true); // room was made meanwhile: place again first
             }
-            let busy: HashSet<SegId> = inner
-                .open
-                .iter()
-                .flatten()
-                .map(|c| c.0)
-                .chain(inner.writing.keys().copied())
-                .collect();
-            let v = inner
-                .segs_in_order()
-                .map(|(s, _)| *s)
-                .find(|s| !busy.contains(s));
-            v
+            inner.forget_oldest()
         };
         match victim {
             None => Ok(false),
-            Some(v) => {
-                self.drop_segment(v)?;
+            Some((v, fd)) => {
+                self.drop_segment(v, fd)?;
                 Ok(true)
             }
         }
@@ -2336,28 +2393,8 @@ impl OwnerPool {
         self.guard.release(&self.real_dir);
     }
 
-    /// `_drop`: forget the segment's objects, publish the drop, then unlink.
-    fn drop_segment(&self, victim: SegId) -> PR<()> {
-        let fd = {
-            let mut inner = self.inner.lock().unwrap();
-            let mut gone: Vec<(Arc<str>, u64)> = Vec::new();
-            if let Some(keys) = inner.segs_pop(&victim) {
-                for k in keys {
-                    if inner.index.get(&k).is_some_and(|s| s.e.seg == victim) {
-                        let s = inner.index.remove(&k).unwrap();
-                        gone.push((s.skey, s.e.alloc()));
-                    }
-                }
-            }
-            inner.size_pop(&victim);
-            inner.dropped_segments += 1;
-            inner.freed += 1;
-            if !gone.is_empty() {
-                let (skeys, sizes) = gone.into_iter().unzip();
-                inner.events.push_back(("dropped", skeys, sizes));
-            }
-            inner.seg_fds.remove(&victim)
-        };
+    /// `_drop`, for a segment just forgotten: publish the drop, then unlink.
+    fn drop_segment(&self, victim: SegId, fd: Option<Fd>) -> PR<()> {
         if let Some(fd) = fd {
             // Before the unlink: no NFS silly rename of our own file.
             if let Err(e) = sys::close(fd) {

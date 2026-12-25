@@ -381,8 +381,8 @@ behind store tasks. `load_priority: false` turns the limit off.
   nonce (above every epoch named on disk, also when both `super` copies are
   torn), replay the newest log by `(epoch, seq)` (PUT, DEL, DROP), keep
   entries whose segment file exists, write a compacted log and a `super`
-  naming it (other logs are unlinked before it is written, so a full mount
-  has room for it), unlink segments the log does not name. If the newest
+  naming it (other logs are unlinked before it is written to make room on a
+  full mount; if that is not enough, the oldest segment drops as below), unlink segments the log does not name. If the newest
   copy's log does not open, the older copy's log is replayed and nothing is
   removed, as the newer log may still appear. The lock is taken without
   waiting; the start's filesystem calls can still block on a hung mount.
@@ -425,7 +425,14 @@ behind store tasks. `load_priority: false` turns the limit off.
   (its next block may have landed); each commit first tries to start a new
   log (at most once a second; a background rotation that finishes meanwhile
   also counts, §4.1), and stores fail until one does (`log_error` in
-  the status). A failure while writing `super` during a rotation leaves it
+  the status). **Full filesystem:** if the new log fails with ENOSPC or
+  EDQUOT, the owner drops its oldest segment that no store is using (after
+  rereading `super`, as for a DROP; it needs no record, as the new log is the
+  first without it) and tries once more. Stores wait for a log before they
+  can evict, so nothing else would free the pool's own space. At most one
+  segment goes this way until a log is named: if that is no help, other
+  users take the space. Object writes that fail with ENOSPC still drop
+  nothing. A failure while writing `super` during a rotation leaves it
   unknown which log a restart follows, so the new log is kept and stores fail
   until a later rotation succeeds. After such a failure the owner rereads
   `super` and keeps only the log it names now. Each rotation keeps the

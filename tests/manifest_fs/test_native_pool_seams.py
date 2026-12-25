@@ -711,6 +711,93 @@ def test_a_failed_drop_append_keeps_a_segment_super_cannot_vouch_for(root, io_pl
     pool.close()
 
 
+class _FullFilesystem:
+    """Counts the 4 KiB blocks each pool file takes: none is free but those
+    of files unlinked from now on (other users hold the rest)."""
+
+    def __init__(self, plan, root):
+        self.free, self.held = 0, {}
+        self.lock = threading.Lock()
+        pdir = os.path.join(root, "pools", "a")
+        for name in os.listdir(pdir):
+            path = os.path.join(pdir, name)
+            self.held[path] = os.stat(path).st_blocks // 8
+        plan.call("pwrite", LOG, self._write, times=None)
+        plan.call("pwrite", SEG_FILE, self._write, times=None)
+        plan.call("unlink", None, self._unlink, times=None)
+
+    def _write(self, op, path, offset, length):
+        n = length // BLOCK
+        with self.lock:
+            if self.free < n:
+                raise OSError(errno.ENOSPC, "full")
+            self.free -= n
+            self.held[path] = self.held.get(path, 0) + n
+
+    def _unlink(self, op, path, offset, length):
+        with self.lock:
+            self.free += self.held.pop(path, 0)
+
+
+@pytest.mark.parametrize("size, n", [(QUARTER, 60), (100, 1500)])
+def test_a_full_pool_on_a_full_filesystem_goes_on_storing(
+    root, monkeypatch, io_plan, size, n
+):
+    """The DROP that would free space, any append and the new log after its
+    failure all need a free block: the pool frees its own oldest segment."""
+    monkeypatch.setattr(pool_mod, "ROTATE_RETRY_S", 0.0)
+    pool = make_pool(root)
+    _fill(pool, 0, 12)
+    gone = []
+    pool.on_dropped = lambda skeys, sizes: gone.extend(map(key_index, skeys))
+    _FullFilesystem(io_plan, root)
+    ok = [i for i in range(20, 20 + n) if pool.store([item(i, size)])[1]]
+    assert len(ok) >= n / 2
+    st = pool.status()
+    assert st["used_bytes"] <= pool.capacity_bytes
+    assert len(pool_files(root, kind="seg.")) == st["segments"]
+    live = {key_index(s) for _, s, _ in pool.live()}
+    assert live == (set(range(12)) | set(ok)) - set(gone)  # every drop is reported
+    pool.close()
+    pool = make_pool(root)
+    assert {key_index(s) for _, s, _ in pool.live()} <= live
+    for _, s, e in pool.live():
+        assert read_back(pool, item(key_index(s), e.length))[0] is None
+    assert any(pool.store([item(i, QUARTER)])[1] for i in range(100, 106))
+    pool.close()
+
+
+def test_a_pool_starts_on_a_full_filesystem(root, io_plan):
+    """A start writes a new log; with no older log to remove, the oldest
+    segment makes the room."""
+    pool = make_pool(root)
+    _fill(pool, 0, 12)
+    pool.close()
+    _FullFilesystem(io_plan, root)
+    pool = make_pool(root)
+    assert {key_index(s) for _, s, _ in pool.live()} == set(range(4, 12))
+    pool.close()
+
+
+def test_a_log_that_never_fits_costs_a_bounded_number_of_segments(
+    root, monkeypatch, io_plan
+):
+    """If the freed space goes elsewhere, dropping more would only empty the
+    pool: one drop by the store, one for the log, then none until a log is
+    named."""
+    monkeypatch.setattr(pool_mod, "ROTATE_RETRY_S", 0.0)
+    pool = make_pool(root, capacity_bytes=8 * SEG, streams=6)
+    _fill(pool, 0, 64)
+    rule = io_plan.fail("pwrite", LOG, errno.ENOSPC, times=None)
+    before = pool.status()["dropped_segments"]
+    for i in range(100, 120):
+        assert pool.store([item(i, QUARTER)]) == ([], False)
+    assert pool.status()["dropped_segments"] - before <= 2
+    io_plan.remove(rule)
+    assert pool.store([item(200, QUARTER)])[1] and pool.log_error is None
+    pool.close()
+
+
 def _fail_segment_writes(plan, err=errno.ENOSPC):
     return plan.fail("pwrite", SEG_FILE, err, times=None)
 
