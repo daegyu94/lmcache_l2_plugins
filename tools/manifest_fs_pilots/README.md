@@ -7,8 +7,10 @@ except `before` in `poll_nudge.out`.
 | Script | Question | Output |
 |---|---|---|
 | `inplace.py` | Can slots be reused in place under running readers without pins or leases? Not part of the engine | `results/inplace*.out` |
+| `lease.py` | Is a read lease enough when the reader's path stalls? The lease service is ideal (in process, no cost). Not part of the engine | `results/lease.out` |
 | `poll_scale.py` | Small reads one server issues to follow N pools | `results/poll_*.out` |
 | `cut.py` | Do loads and stores return when the server stops answering? Needs `sudo iptables` | `results/cut.out` |
 | `serde_matrix.py` | What happens when the serde or key changes? `TAG=1` sets `content_tag` | `results/nfs_*.out` |
 
 `WRITER_MNT` and `READER_MNT` are two mounts of the export (`nosharecache`); `NFS_SERVER` is the address `cut.py` blocks.
+`READER_SERVER` is the address `lease.py` blocks: mount the reader through a second address of the server.
