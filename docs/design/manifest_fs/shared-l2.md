@@ -253,7 +253,9 @@ GlusterFS with default volume options, AFR heal windows and lying device
 flushes all violate; §11.
 
 Own reads are validated the same way; an own object that fails with `short`
-or `crc` is deleted (self-heal).
+or `crc`, or whose segment file does not exist (`absent`), is deleted
+(self-heal), so the key can be stored again. Any other error may pass and
+deletes nothing.
 
 ### 5.1 Loads first
 

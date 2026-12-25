@@ -9,18 +9,21 @@ the original's. The map is in ``engines.PYTHON_ONLY``.
 """
 
 # Standard
+import errno
 import os
 import threading
 import time
 
 # Third Party
 from engines import native_threads, pool_mod
+from native_seams import SEG
 from test_manifest_fs_adapter import (
     Arena,
     _close_within,
     _wait_peer_lookup,
     key,
     load,
+    lookup,
     make_adapter,
     store,
 )
@@ -58,6 +61,32 @@ def test_log_error_reports_unhealthy_until_a_new_log_works(root, monkeypatch, io
     finally:
         monkeypatch.undo()
         io_plan.rules.clear()
+        adapter.close()
+
+
+def test_an_own_object_whose_file_is_gone_can_be_stored_again(root, io_plan):
+    """A segment file somebody removed: its keys must not stay lookup hits
+    that no load can read and every store skips. An open that fails otherwise
+    deletes nothing."""
+    arena = Arena()
+    adapter = make_adapter(root, arena.desc())
+    assert store(adapter, [key(1)], [arena.obj((4, 256), fill=3.0)])
+    adapter.close()
+    adapter = make_adapter(root, arena.desc())  # its file is not open yet
+    try:
+        busy = io_plan.fail("open", SEG, errno.EMFILE, times=None)
+        assert load(adapter, [key(1)], [arena.obj((4, 256))]) == [False]
+        io_plan.remove(busy)
+        assert lookup(adapter, [key(1)]) == [True]
+        pdir = os.path.join(root, "pools", "a")
+        (seg,) = [n for n in os.listdir(pdir) if SEG.search("/" + n)]
+        os.unlink(os.path.join(pdir, seg))
+        assert load(adapter, [key(1)], [arena.obj((4, 256))]) == [False]
+        assert adapter.report_status()["misses"] == {"errno": 1, "absent": 1}
+        assert lookup(adapter, [key(1)]) == [False]
+        assert store(adapter, [key(1)], [arena.obj((4, 256), fill=3.0)])
+        assert load(adapter, [key(1)], [arena.obj((4, 256))]) == [True]
+    finally:
         adapter.close()
 
 

@@ -491,9 +491,10 @@ impl Engine {
         let dst = unsafe { item.buf.as_mut_slice() };
         if let Some(e) = self.pool.lookup(khash) {
             let reason = self.pool.read(khash, &e, dst, item.fp, Some(deadline));
-            if matches!(reason, Some("short") | Some("crc")) {
-                // Self-heal: the stored bytes are not this object. Reported
-                // through on_deleted.
+            if matches!(reason, Some("short") | Some("crc") | Some("absent")) {
+                // Self-heal: the stored bytes are not this object, or gone with
+                // their file. Any other error may pass. Reported through
+                // on_deleted.
                 self.pool.discard(khash, &e).map_err(|x| x.to_string())?;
             }
             return Ok((reason, true));

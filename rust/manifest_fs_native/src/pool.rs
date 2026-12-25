@@ -1371,7 +1371,8 @@ impl OwnerPool {
     ) -> Option<&'static str> {
         match self.seg_fd(e.seg) {
             Ok(fd) => read_object(fd, khash, e, dst, fmt_fp, Some(&self.gate), deadline),
-            Err(_) => Some("errno"), // its segment dropped meanwhile
+            Err(e) if e.errno == libc::ENOENT => Some("absent"), // its file is gone
+            Err(_) => Some("errno"),                             // its segment dropped meanwhile
         }
     }
 
